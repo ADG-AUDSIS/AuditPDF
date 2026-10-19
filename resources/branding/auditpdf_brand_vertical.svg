@@ -1,0 +1,9 @@
+<svg viewBox="0 0 120 140" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <g transform="translate(10, 5)">
+        <path d="M50 10 L90 50 L50 90 L10 50 Z" fill="#3d5a80"/>
+        <path d="M10 50 L50 50 L50 90 Z" fill="#293241"/>
+        <path d="M50 10 L90 50 L50 50 Z" fill="#fc814a"/>
+        <path d="M10 50 L30 30 L50 50 Z" fill="#7dcd85"/>
+    </g>
+    <text x="60" y="122" text-anchor="middle" font-family="'Barlow Semi Condensed', sans-serif" font-weight="800" font-size="20" fill="#293241">Audit<tspan fill="#fc814a">PDF</tspan></text>
+</svg>

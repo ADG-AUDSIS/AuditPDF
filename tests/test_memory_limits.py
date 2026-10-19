@@ -1,0 +1,47 @@
+"""
+Testes de estresse e conformidade com limites de memória RAM (< 2,0 GB).
+Garante conformidade com SAD v1.0 / RNF03 / RF06.
+"""
+import pytest
+from src.core.chunk_streamer import ChunkStreamer
+from src.core.memory_governor import MemoryGovernor
+from src.config.constants import RAM_HARD_LIMIT_MB
+
+class TestMemoryLimits:
+    """Verifica fatiamento em streaming e monitoramento de memória."""
+
+    def test_chunk_streamer_50_pages_batch(self):
+        # Processo de 342 páginas
+        total_pages = 342
+        chunks = list(ChunkStreamer.get_chunks(total_pages, batch_size=50))
+
+        # 342 páginas em lotes de 50 -> 7 lotes (6x50 + 1x42)
+        assert len(chunks) == 7
+        assert chunks[0].start_page == 1
+        assert chunks[0].end_page == 50
+        assert len(chunks[0].page_indices) == 50
+
+        assert chunks[-1].start_page == 301
+        assert chunks[-1].end_page == 342
+        assert len(chunks[-1].page_indices) == 42
+
+    def test_chunk_streamer_large_scale(self):
+        # Processo de 1.000 páginas
+        total_pages = 1000
+        chunks = list(ChunkStreamer.get_chunks(total_pages, batch_size=50))
+        assert len(chunks) == 20
+        assert chunks[-1].end_page == 1000
+
+    def test_memory_governor_rss_below_hard_limit(self):
+        current_rss = MemoryGovernor.get_current_rss_mb()
+        assert current_rss > 0
+        # O consumo atual do processo de teste deve estar muito abaixo de 2048 MB
+        assert current_rss < RAM_HARD_LIMIT_MB
+        assert current_rss < 1000 # Geralmente < 400 MB
+
+    def test_memory_reclaim_execution(self):
+        current_rss, reclaimed = MemoryGovernor.check_and_reclaim()
+        assert current_rss > 0
+        # Coleta de lixo forçada não deve levantar erros
+        after_clean = MemoryGovernor.enforce_clean_cycle()
+        assert after_clean > 0

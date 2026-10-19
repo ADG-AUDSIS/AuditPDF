@@ -1,0 +1,2380 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AuditPDF - Wireframe Versão 2 (Área Central Focada / In-Place Replace Pattern)</title>
+    <!-- Google Fonts & Fallback Local Barlow -->
+    <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @font-face {
+            font-family: 'Barlow Semi Condensed';
+            font-style: normal;
+            font-weight: 400;
+            src: local('Barlow Semi Condensed'), local('BarlowSemiCondensed-Regular'),
+                 url('../../Pack CGM/fontes/Barlow_Semi_Condensed/BarlowSemiCondensed-Regular.ttf') format('truetype');
+        }
+        @font-face {
+            font-family: 'Barlow Semi Condensed';
+            font-style: normal;
+            font-weight: 600;
+            src: local('Barlow Semi Condensed SemiBold'), local('BarlowSemiCondensed-SemiBold'),
+                 url('../../Pack CGM/fontes/Barlow_Semi_Condensed/BarlowSemiCondensed-SemiBold.ttf') format('truetype');
+        }
+        @font-face {
+            font-family: 'Barlow Semi Condensed';
+            font-style: normal;
+            font-weight: 700;
+            src: local('Barlow Semi Condensed Bold'), local('BarlowSemiCondensed-Bold'),
+                 url('../../Pack CGM/fontes/Barlow_Semi_Condensed/BarlowSemiCondensed-Bold.ttf') format('truetype');
+        }
+
+        :root {
+            /* Paleta Oficial CGM */
+            --cgm-navy: #293241;
+            --cgm-navy-hover: #1e2530;
+            --cgm-blue: #3d5a80;
+            --cgm-light-blue: #aab9cf;
+            --cgm-orange: #fc814a;
+            --cgm-light-orange: #ffac81;
+            --cgm-green: #7dcd85;
+            --cgm-yellow: #d6c841;
+
+            /* Cores de Interface */
+            --bg-color: #f8f9fa;
+            --sidebar-bg: #ffffff;
+            --border-color: #e2e8f0;
+            --border-hover: #cbd5e1;
+            --text-main: #293241;
+            --text-muted: #64748b;
+            --text-subtle: #94a3b8;
+            --hover-bg: #f1f5f9;
+            --active-bg: #e2e8f0;
+            
+            --font-main: 'Barlow Semi Condensed', -apple-system, BlinkMacSystemFont, sans-serif;
+            --shadow-sm: 0 1px 3px rgba(0,0,0,0.06);
+            --shadow-md: 0 4px 6px -1px rgba(0,0,0,0.08), 0 2px 4px -2px rgba(0,0,0,0.04);
+            --shadow-lg: 0 10px 15px -3px rgba(0,0,0,0.1), 0 4px 6px -4px rgba(0,0,0,0.05);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: var(--font-main);
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            overflow: hidden;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* Se embutido em iframe, esconde barra redundante para não duplicar cabeçalhos */
+        body.is-embedded .version-bar {
+            display: none !important;
+        }
+
+        body.is-embedded .app-container {
+            height: 100vh !important;
+        }
+
+        /* --- Barra Superior de Controle de Versões (Standalone) --- */
+        .version-bar {
+            height: 44px;
+            background-color: var(--cgm-navy);
+            color: #ffffff;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 20px;
+            font-size: 0.9rem;
+            z-index: 100;
+            border-bottom: 2px solid var(--cgm-orange);
+            user-select: none;
+            flex-shrink: 0;
+        }
+
+        .version-bar-left {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .version-badge {
+            background-color: var(--cgm-orange);
+            color: #fff;
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            font-weight: 700;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+        }
+
+        .version-bar-title {
+            font-weight: 600;
+            letter-spacing: 0.3px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .version-switcher {
+            display: flex;
+            align-items: center;
+            background-color: rgba(255, 255, 255, 0.12);
+            padding: 3px;
+            border-radius: 20px;
+            gap: 4px;
+        }
+
+        .version-tab {
+            padding: 4px 14px;
+            border-radius: 16px;
+            font-size: 0.85rem;
+            font-weight: 600;
+            text-decoration: none;
+            color: #d1d5db;
+            transition: all 0.2s ease;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            cursor: pointer;
+            border: none;
+            background: transparent;
+            font-family: var(--font-main);
+        }
+
+        .version-tab:hover {
+            color: #ffffff;
+            background-color: rgba(255, 255, 255, 0.08);
+        }
+
+        .version-tab.active {
+            background-color: #ffffff;
+            color: var(--cgm-navy);
+            box-shadow: 0 2px 4px rgba(0,0,0,0.15);
+        }
+
+        .version-tab.hub-link {
+            color: var(--cgm-light-orange);
+        }
+
+        .version-tab.hub-link:hover {
+            color: #ffffff;
+        }
+
+        .version-bar-right {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .btn-ux-guide {
+            background-color: transparent;
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            color: #ffffff;
+            padding: 4px 12px;
+            border-radius: 6px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            font-family: var(--font-main);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .btn-ux-guide:hover {
+            background-color: rgba(255, 255, 255, 0.15);
+            border-color: rgba(255, 255, 255, 0.4);
+        }
+
+        /* --- Layout Principal --- */
+        .app-container {
+            display: flex;
+            flex: 1;
+            height: calc(100vh - 44px);
+            overflow: hidden;
+            position: relative;
+        }
+
+        /* --- Coluna 1: Trilho de Ícones Esquerdo --- */
+        .nav-icons {
+            width: 60px;
+            background-color: var(--sidebar-bg);
+            border-right: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 14px 0;
+            z-index: 20;
+            flex-shrink: 0;
+        }
+
+        .nav-logo-icon {
+            width: 40px;
+            height: 40px;
+            margin-bottom: 20px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            border-radius: 8px;
+            transition: transform 0.2s;
+        }
+
+        .nav-logo-icon:hover {
+            transform: scale(1.08);
+        }
+        
+        .nav-logo-icon svg {
+            width: 30px;
+            height: 30px;
+        }
+
+        .nav-item {
+            width: 40px;
+            height: 40px;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--text-muted);
+            margin-bottom: 6px;
+            cursor: pointer;
+            transition: all 0.2s;
+            border: none;
+            background: transparent;
+            position: relative;
+        }
+
+        .nav-item:hover {
+            background-color: var(--hover-bg);
+            color: var(--cgm-navy);
+        }
+
+        .nav-item.active {
+            background-color: var(--hover-bg);
+            color: var(--cgm-blue);
+            font-weight: 700;
+        }
+
+        .nav-item.active::before {
+            content: '';
+            position: absolute;
+            left: 0;
+            top: 8px;
+            bottom: 8px;
+            width: 3px;
+            background-color: var(--cgm-blue);
+            border-radius: 0 4px 4px 0;
+        }
+        
+        .nav-bottom {
+            margin-top: auto;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .nav-avatar {
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            background-color: var(--cgm-blue);
+            color: white;
+            font-size: 0.8rem;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-top: 6px;
+            cursor: pointer;
+        }
+
+        /* --- Coluna 2: Biblioteca Lateral Esquerda --- */
+        .nav-library {
+            width: 250px;
+            background-color: var(--sidebar-bg);
+            border-right: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+            padding: 18px 14px;
+            z-index: 10;
+            flex-shrink: 0;
+            transition: width 0.2s ease, padding 0.2s ease, opacity 0.2s ease;
+            overflow: hidden;
+        }
+
+        .nav-library.collapsed {
+            width: 0;
+            padding: 0;
+            opacity: 0;
+            border-right: none;
+            pointer-events: none;
+        }
+
+        .brand-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 20px;
+            padding-bottom: 12px;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .brand-title {
+            font-size: 1.35rem;
+            font-weight: 800;
+            color: var(--cgm-navy);
+            letter-spacing: -0.3px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .brand-title span {
+            color: var(--cgm-orange);
+        }
+
+        .badge-version-tag {
+            font-size: 0.7rem;
+            font-weight: 700;
+            background-color: #f1f5f9;
+            color: var(--cgm-blue);
+            padding: 2px 6px;
+            border-radius: 4px;
+            border: 1px solid var(--border-color);
+        }
+
+        .library-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 14px;
+        }
+
+        .library-title {
+            font-size: 0.9rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: var(--text-muted);
+        }
+
+        .library-actions {
+            display: flex;
+            gap: 6px;
+            color: var(--text-muted);
+        }
+
+        .library-actions button {
+            background: transparent;
+            border: none;
+            color: var(--text-muted);
+            cursor: pointer;
+            padding: 4px;
+            border-radius: 4px;
+            display: flex;
+            align-items: center;
+        }
+
+        .library-actions button:hover {
+            color: var(--cgm-navy);
+            background-color: var(--hover-bg);
+        }
+
+        .library-list {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            overflow-y: auto;
+            flex: 1;
+        }
+
+        .file-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 10px;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.15s;
+            border: 1px solid transparent;
+        }
+
+        .file-item:hover {
+            background-color: var(--hover-bg);
+            border-color: var(--border-color);
+        }
+
+        .file-item.active {
+            background-color: #eef2f6;
+            border-color: var(--cgm-light-blue);
+        }
+
+        .file-item-icon {
+            color: #dc2626;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+        }
+
+        .file-item-info {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .file-item-name {
+            font-size: 0.88rem;
+            font-weight: 600;
+            color: var(--text-main);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .file-item-meta {
+            font-size: 0.74rem;
+            color: var(--text-muted);
+            display: flex;
+            gap: 6px;
+        }
+
+        /* --- Coluna 3: Área Central (PADRÃO IN-PLACE: LOGO SUBSTITUÍDA PELAS OPÇÕES DA FUNÇÃO) --- */
+        .main-content {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            background-color: var(--bg-color);
+            overflow: hidden;
+            position: relative;
+        }
+
+        .top-search-container {
+            padding: 10px 24px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border-bottom: 1px solid var(--border-color);
+            background-color: #ffffff;
+            flex-shrink: 0;
+            z-index: 5;
+        }
+
+        .top-left-controls {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex: 1;
+            max-width: 500px;
+        }
+
+        .btn-toggle-library {
+            background: transparent;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            padding: 6px 10px;
+            cursor: pointer;
+            color: var(--text-muted);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-family: var(--font-main);
+            font-size: 0.82rem;
+            font-weight: 600;
+            transition: all 0.15s;
+        }
+
+        .btn-toggle-library:hover {
+            color: var(--cgm-navy);
+            background: var(--hover-bg);
+            border-color: var(--border-hover);
+        }
+
+        .search-bar {
+            position: relative;
+            flex: 1;
+        }
+        
+        .search-bar input {
+            width: 100%;
+            height: 36px;
+            padding: 0 16px 0 36px;
+            border-radius: 8px;
+            border: 1px solid var(--border-color);
+            background-color: var(--bg-color);
+            font-family: var(--font-main);
+            font-size: 0.9rem;
+            color: var(--text-main);
+            outline: none;
+            transition: all 0.2s;
+        }
+        
+        .search-bar input:focus {
+            border-color: var(--cgm-blue);
+            background-color: #ffffff;
+            box-shadow: 0 0 0 3px rgba(61, 90, 128, 0.12);
+        }
+        
+        .search-bar .icon-search {
+            position: absolute;
+            left: 10px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: var(--text-muted);
+            width: 16px;
+            height: 16px;
+        }
+
+        .search-shortcut {
+            position: absolute;
+            right: 8px;
+            top: 50%;
+            transform: translateY(-50%);
+            font-size: 0.7rem;
+            background: #e2e8f0;
+            color: var(--text-muted);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-weight: 600;
+        }
+
+        .top-status-indicator {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .cgm-seal {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.8rem;
+            font-weight: 700;
+            color: var(--cgm-blue);
+            background: rgba(61, 90, 128, 0.08);
+            padding: 4px 10px;
+            border-radius: 20px;
+        }
+
+        /* Container do Palco Central */
+        .workspace-stage {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            padding: 24px 36px;
+            align-items: center;
+            justify-content: flex-start;
+            overflow-y: auto;
+            position: relative;
+        }
+
+        /* ESTADO 1: LOGO AUDITPDF INICIAL (Substituído ao clicar na ferramenta) */
+        .central-home-view {
+            width: 100%;
+            max-width: 820px;
+            margin: auto 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            animation: fadeIn 0.25s ease;
+        }
+
+        .dropzone-logo-svg {
+            width: 88px;
+            height: 88px;
+            margin-bottom: 18px;
+            filter: drop-shadow(0 4px 6px rgba(0,0,0,0.06));
+        }
+
+        .dropzone-title {
+            font-size: 2.6rem;
+            font-weight: 800;
+            color: var(--cgm-navy);
+            letter-spacing: -0.5px;
+            margin-bottom: 8px;
+        }
+
+        .dropzone-subtitle {
+            font-size: 1.05rem;
+            color: var(--text-muted);
+            max-width: 540px;
+            margin-bottom: 24px;
+            line-height: 1.45;
+        }
+
+        .action-buttons-group {
+            display: flex;
+            gap: 12px;
+            flex-wrap: wrap;
+            justify-content: center;
+            margin-bottom: 24px;
+        }
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 10px 20px;
+            border-radius: 8px;
+            font-family: var(--font-main);
+            font-size: 0.95rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            border: 1px solid transparent;
+            text-decoration: none;
+        }
+
+        .btn-primary {
+            background-color: var(--cgm-navy);
+            color: white;
+            box-shadow: 0 2px 4px rgba(41, 50, 65, 0.2);
+        }
+
+        .btn-primary:hover {
+            background-color: var(--cgm-navy-hover);
+            transform: translateY(-1px);
+            box-shadow: 0 4px 8px rgba(41, 50, 65, 0.25);
+        }
+
+        .btn-secondary {
+            background-color: white;
+            color: var(--cgm-navy);
+            border-color: var(--border-color);
+        }
+
+        .btn-secondary:hover {
+            background-color: var(--hover-bg);
+            border-color: var(--border-hover);
+        }
+
+        /* Cartão de Arquivo em Palco (Estado Inicial) */
+        .home-staged-file-card {
+            width: 100%;
+            max-width: 760px;
+            background-color: #ffffff;
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+            padding: 12px 18px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            box-shadow: var(--shadow-sm);
+        }
+
+        .home-staged-file-left {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .home-staged-thumb {
+            width: 38px;
+            height: 44px;
+            background: #fee2e2;
+            border: 1px solid #fca5a5;
+            border-radius: 6px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #ef4444;
+            font-weight: 800;
+            font-size: 0.72rem;
+        }
+
+        .home-staged-meta h4 {
+            font-size: 0.92rem;
+            font-weight: 700;
+            color: var(--text-main);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .home-staged-meta p {
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            margin-top: 2px;
+        }
+
+        .staged-badge {
+            background: #dcfce7;
+            color: #15803d;
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 2px 6px;
+            border-radius: 4px;
+        }
+
+        /* ESTADO 2: FUNÇÃO SUBSTITUINDO A LOGO AUDITPDF (Padrão Versão 2) */
+        .central-tool-focus-view {
+            width: 100%;
+            max-width: 860px;
+            display: none;
+            flex-direction: column;
+            gap: 18px;
+            animation: slideUp 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+            margin: auto 0;
+        }
+
+        /* Cabeçalho In-Place da Função */
+        .tool-in-place-header {
+            background: #ffffff;
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 18px 22px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            box-shadow: var(--shadow-sm);
+        }
+
+        .tool-header-left {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+
+        .tool-icon-circle {
+            width: 46px;
+            height: 46px;
+            border-radius: 10px;
+            background: linear-gradient(135deg, var(--cgm-blue) 0%, var(--cgm-navy) 100%);
+            color: #ffffff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 3px 6px rgba(41, 50, 65, 0.15);
+            flex-shrink: 0;
+        }
+
+        .tool-header-titles h2 {
+            font-size: 1.35rem;
+            font-weight: 800;
+            color: var(--cgm-navy);
+            letter-spacing: -0.3px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .tool-cat-badge {
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            padding: 2px 8px;
+            border-radius: 4px;
+            background: #f1f5f9;
+            color: var(--cgm-blue);
+        }
+
+        .tool-header-titles p {
+            font-size: 0.88rem;
+            color: var(--text-muted);
+            margin-top: 3px;
+            max-width: 580px;
+            line-height: 1.35;
+        }
+
+        .btn-close-tool {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            background: transparent;
+            border: 1px solid var(--border-color);
+            color: var(--text-muted);
+            padding: 7px 12px;
+            border-radius: 6px;
+            font-family: var(--font-main);
+            font-size: 0.85rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+
+        .btn-close-tool:hover {
+            background: #fee2e2;
+            color: #dc2626;
+            border-color: #fca5a5;
+        }
+
+        /* Cartão de Opções e Caixas de Seleção no Centro */
+        .tool-options-card {
+            background-color: #ffffff;
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 22px 26px;
+            box-shadow: var(--shadow-sm);
+        }
+
+        .tool-options-card-title {
+            font-size: 1.05rem;
+            font-weight: 800;
+            color: var(--cgm-navy);
+            margin-bottom: 16px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .options-form-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 16px;
+        }
+
+        .form-group-v2 {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .form-group-v2 label {
+            font-size: 0.9rem;
+            font-weight: 700;
+            color: var(--cgm-navy);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .form-control-v2 {
+            width: 100%;
+            padding: 9px 12px;
+            border: 1px solid var(--border-color);
+            border-radius: 7px;
+            font-family: var(--font-main);
+            font-size: 0.92rem;
+            background-color: #f8fafc;
+            color: var(--text-main);
+            outline: none;
+            transition: all 0.15s;
+        }
+
+        .form-control-v2:focus {
+            background-color: #ffffff;
+            border-color: var(--cgm-blue);
+            box-shadow: 0 0 0 3px rgba(61, 90, 128, 0.12);
+        }
+
+        .checkbox-item-v2 {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            padding: 9px 12px;
+            background-color: #f8fafc;
+            border: 1px solid var(--border-color);
+            border-radius: 7px;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+
+        .checkbox-item-v2:hover {
+            background-color: #f1f5f9;
+            border-color: var(--cgm-light-blue);
+        }
+
+        .checkbox-item-v2 input[type="checkbox"] {
+            margin-top: 3px;
+            width: 16px;
+            height: 16px;
+            accent-color: var(--cgm-navy);
+            cursor: pointer;
+        }
+
+        .checkbox-item-v2 label {
+            font-size: 0.9rem;
+            font-weight: 600;
+            color: var(--text-main);
+            cursor: pointer;
+            line-height: 1.35;
+        }
+
+        .checkbox-sub-v2 {
+            font-size: 0.76rem;
+            color: var(--text-muted);
+            margin-top: 2px;
+        }
+
+        /* Barra Integrada de Confirmação e Execução da Função no Centro */
+        .tool-bottom-execution-bar {
+            background-color: #ffffff;
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 16px 22px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            box-shadow: var(--shadow-sm);
+        }
+
+        .tool-execution-left {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .tool-file-chip {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            background: #f1f5f9;
+            border: 1px solid var(--border-color);
+            padding: 6px 12px;
+            border-radius: 6px;
+            font-size: 0.86rem;
+            font-weight: 700;
+            color: var(--cgm-navy);
+        }
+
+        .tool-execution-actions {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        /* --- Coluna 4: Barra Lateral Direita (CATÁLOGO PERMANENTE COM SELEÇÃO ATIVA) --- */
+        .sidebar-right {
+            width: 330px;
+            background-color: var(--sidebar-bg);
+            border-left: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            position: relative;
+            flex-shrink: 0;
+            z-index: 15;
+        }
+
+        .processor-status-card {
+            padding: 14px 18px;
+            background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .processor-status-title {
+            font-size: 0.92rem;
+            font-weight: 700;
+            color: var(--cgm-navy);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .processor-status-desc {
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            margin-top: 1px;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: var(--cgm-green);
+            display: inline-block;
+        }
+
+        .tools-header {
+            padding: 14px 18px 10px 18px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .tools-header h2 {
+            font-size: 1.05rem;
+            font-weight: 800;
+            color: var(--cgm-navy);
+        }
+
+        .tools-search-box {
+            position: relative;
+            margin: 10px 14px 4px 14px;
+        }
+
+        .tools-search-box input {
+            width: 100%;
+            height: 34px;
+            padding: 0 12px 0 32px;
+            border-radius: 6px;
+            border: 1px solid var(--border-color);
+            background: #f8fafc;
+            font-family: var(--font-main);
+            font-size: 0.88rem;
+            color: var(--text-main);
+            outline: none;
+            transition: all 0.15s;
+        }
+
+        .tools-search-box input:focus {
+            border-color: var(--cgm-blue);
+            background: #ffffff;
+        }
+
+        .tools-search-box i, .tools-search-box svg {
+            position: absolute;
+            left: 10px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: var(--text-muted);
+            width: 14px;
+            height: 14px;
+        }
+
+        .tools-scroll-area {
+            flex: 1;
+            overflow-y: auto;
+            padding: 10px 14px 20px 14px;
+        }
+
+        .tools-group {
+            margin-bottom: 18px;
+        }
+
+        .tools-group-title {
+            font-size: 0.74rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            color: var(--text-muted);
+            letter-spacing: 0.8px;
+            margin-bottom: 6px;
+            padding-left: 6px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .tool-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 8px 10px;
+            border-radius: 7px;
+            color: var(--text-main);
+            transition: all 0.18s;
+            cursor: pointer;
+            font-size: 0.92rem;
+            font-weight: 600;
+            margin-bottom: 3px;
+            border: 1px solid transparent;
+            position: relative;
+        }
+
+        .tool-item-left {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .tool-item-icon {
+            width: 28px;
+            height: 28px;
+            border-radius: 6px;
+            background: #f1f5f9;
+            color: var(--cgm-blue);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.18s;
+        }
+
+        .tool-item:hover {
+            background-color: var(--hover-bg);
+            border-color: var(--border-color);
+        }
+
+        /* Item Ativo na Barra Lateral (Permanente em V2 com indicador CGM) */
+        .tool-item.active {
+            background-color: rgba(41, 50, 65, 0.08);
+            color: var(--cgm-navy);
+            font-weight: 700;
+            border-color: var(--cgm-light-blue);
+        }
+
+        .tool-item.active .tool-item-icon {
+            background-color: var(--cgm-navy);
+            color: #ffffff;
+        }
+
+        .tool-item.active::before {
+            content: '';
+            position: absolute;
+            left: 0;
+            top: 6px;
+            bottom: 6px;
+            width: 3px;
+            background-color: var(--cgm-orange);
+            border-radius: 0 4px 4px 0;
+        }
+
+        .active-dot-badge {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background-color: var(--cgm-orange);
+            display: none;
+        }
+
+        .tool-item.active .active-dot-badge {
+            display: block;
+        }
+
+        .empty-filter-state {
+            padding: 24px 16px;
+            text-align: center;
+            color: var(--text-muted);
+            font-size: 0.88rem;
+            display: none;
+        }
+
+        /* Toast de Feedback */
+        .toast-notification {
+            position: fixed;
+            bottom: 24px;
+            left: 50%;
+            transform: translateX(-50%) translateY(100px);
+            background-color: var(--cgm-navy);
+            color: white;
+            padding: 12px 24px;
+            border-radius: 8px;
+            font-size: 0.92rem;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            box-shadow: var(--shadow-lg);
+            border-left: 4px solid var(--cgm-green);
+            transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            z-index: 999;
+            pointer-events: none;
+        }
+
+        .toast-notification.show {
+            transform: translateX(-50%) translateY(0);
+        }
+
+        /* Modal UX */
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background: rgba(15, 23, 42, 0.6);
+            backdrop-filter: blur(4px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+            padding: 20px;
+        }
+
+        .modal-overlay.open {
+            display: flex;
+            animation: fadeIn 0.2s ease;
+        }
+
+        .modal-box {
+            background: #ffffff;
+            border-radius: 12px;
+            width: 100%;
+            max-width: 720px;
+            max-height: 90vh;
+            overflow-y: auto;
+            box-shadow: var(--shadow-lg);
+            border: 1px solid var(--border-color);
+        }
+
+        .modal-header {
+            padding: 18px 22px;
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .modal-header h3 {
+            font-size: 1.25rem;
+            font-weight: 800;
+            color: var(--cgm-navy);
+        }
+
+        .modal-close-btn {
+            background: transparent;
+            border: none;
+            color: var(--text-muted);
+            cursor: pointer;
+            font-size: 1.2rem;
+            padding: 4px;
+            border-radius: 6px;
+        }
+
+        .modal-body {
+            padding: 22px;
+        }
+
+        .comparison-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 18px;
+            margin-top: 14px;
+        }
+
+        .comparison-col {
+            background: #f8fafc;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 16px;
+        }
+
+        .comparison-col.highlighted {
+            border-color: var(--cgm-blue);
+            background: #f0f7ff;
+        }
+
+        .comparison-col h4 {
+            font-size: 1.05rem;
+            font-weight: 800;
+            color: var(--cgm-navy);
+            margin-bottom: 8px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .comparison-col ul {
+            list-style: none;
+            margin-top: 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            font-size: 0.86rem;
+        }
+
+        .comparison-col ul li {
+            display: flex;
+            align-items: flex-start;
+            gap: 8px;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+
+        @keyframes slideUp {
+            from { opacity: 0; transform: translateY(12px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Barra Superior de Controle e Teste de Versões (Standalone) -->
+    <header class="version-bar" id="top-version-bar">
+        <div class="version-bar-left">
+            <span class="version-badge">Protótipo UI/UX</span>
+            <div class="version-bar-title">
+                <span>AuditPDF CGM</span>
+                <span style="opacity: 0.6;">•</span>
+                <span style="font-size: 0.85rem; font-weight: 500;">Padrão 2: Área Central (In-Place)</span>
+            </div>
+        </div>
+
+        <nav class="version-switcher">
+            <a href="wireframes-v1.html" class="version-tab" title="Gaveta Lateral: opções na barra lateral com botão Voltar">
+                <i data-lucide="sidebar"></i> Versão 1: Gaveta Lateral
+            </a>
+            <a href="wireframes-v2.html" class="version-tab active" title="Área Central: opções substituem a logo AuditPDF no centro">
+                <i data-lucide="layout-template"></i> Versão 2: Área Central
+            </a>
+            <a href="wireframes.html" class="version-tab hub-link" title="Ir para a Central de Comparação Lado a Lado e Matriz de Decisão">
+                <i data-lucide="columns"></i> Hub de Comparação ↗
+            </a>
+        </nav>
+
+        <div class="version-bar-right">
+            <button class="btn-ux-guide" id="btn-open-modal">
+                <i data-lucide="help-circle"></i> Entenda o Padrão V2
+            </button>
+        </div>
+    </header>
+
+    <div class="app-container">
+        <!-- Coluna 1: Trilho de Ícones Esquerdo -->
+        <nav class="nav-icons">
+            <div class="nav-logo-icon" id="btn-home-icon" title="Voltar para a Página Inicial (Logo AuditPDF)">
+                <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M50 10 L90 50 L50 90 L10 50 Z" fill="#3d5a80"/>
+                    <path d="M10 50 L50 50 L50 90 Z" fill="#293241"/>
+                    <path d="M50 10 L90 50 L50 50 Z" fill="#fc814a"/>
+                    <path d="M10 50 L30 30 L50 50 Z" fill="#7dcd85"/>
+                </svg>
+            </div>
+            
+            <button class="nav-item active" id="rail-btn-library" title="Alternar Biblioteca PDF" onclick="toggleLibrarySidebar()">
+                <i data-lucide="book-open"></i>
+            </button>
+            <button class="nav-item" title="Editor PDF">
+                <i data-lucide="edit-3"></i>
+            </button>
+            <button class="nav-item" title="Processamento em Lote">
+                <i data-lucide="cpu"></i>
+            </button>
+            <button class="nav-item" title="Upload de Arquivos" onclick="triggerSimulatedUpload()">
+                <i data-lucide="file-up"></i>
+            </button>
+            <button class="nav-item" title="Repositórios de Auditoria">
+                <i data-lucide="folder"></i>
+            </button>
+            
+            <div class="nav-bottom">
+                <button class="nav-item" title="Alertas e Notificações">
+                    <i data-lucide="bell"></i>
+                </button>
+                <button class="nav-item" title="Documentação e Suporte" onclick="openModal()">
+                    <i data-lucide="help-circle"></i>
+                </button>
+                <div class="nav-avatar" title="Auditor CGM">AG</div>
+            </div>
+        </nav>
+
+        <!-- Coluna 2: Biblioteca Lateral Esquerda -->
+        <aside class="nav-library" id="nav-library-panel">
+            <div class="brand-header">
+                <div class="brand-title" id="btn-home-brand" onclick="clearSelectedTool()">
+                    Audit<span>PDF</span>
+                </div>
+            </div>
+            
+            <div class="library-header">
+                <span class="library-title">Biblioteca PDF</span>
+                <div class="library-actions">
+                    <button title="Pesquisar na biblioteca" onclick="focusGlobalSearch()"><i data-lucide="search" size="15"></i></button>
+                    <button title="Importar novo documento" onclick="triggerSimulatedUpload()"><i data-lucide="plus" size="15"></i></button>
+                </div>
+            </div>
+            
+            <div class="library-list" id="library-files-container">
+                <div class="file-item active" onclick="loadSampleFile('Relatorio_Auditoria_CGM_2024.pdf', '3.4 MB', 12)">
+                    <div class="file-item-icon"><i data-lucide="file-text" size="18"></i></div>
+                    <div class="file-item-info">
+                        <div class="file-item-name">Relatorio_Auditoria_CGM_2024.pdf</div>
+                        <div class="file-item-meta"><span>12 págs</span><span>•</span><span>3.4 MB</span></div>
+                    </div>
+                </div>
+
+                <div class="file-item" onclick="loadSampleFile('Contrato_Prestacao_Servicos_082.pdf', '8.1 MB', 45)">
+                    <div class="file-item-icon"><i data-lucide="file-text" size="18"></i></div>
+                    <div class="file-item-info">
+                        <div class="file-item-name">Contrato_Prestacao_Servicos_082.pdf</div>
+                        <div class="file-item-meta"><span>45 págs</span><span>•</span><span>8.1 MB</span></div>
+                    </div>
+                </div>
+
+                <div class="file-item" onclick="loadSampleFile('Demonstrativo_Fiscal_Q3_Digitalizado.pdf', '1.2 MB', 6)">
+                    <div class="file-item-icon"><i data-lucide="file-text" size="18"></i></div>
+                    <div class="file-item-info">
+                        <div class="file-item-name">Demonstrativo_Fiscal_Q3_Digitalizado.pdf</div>
+                        <div class="file-item-meta"><span>6 págs</span><span>•</span><span>1.2 MB</span></div>
+                    </div>
+                </div>
+            </div>
+
+            <div style="margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border-color);">
+                <button class="btn btn-secondary" style="width: 100%; justify-content: center; font-size: 0.82rem; padding: 7px 10px;" onclick="triggerSimulatedUpload()">
+                    <i data-lucide="upload" size="15"></i> Novo Arquivo
+                </button>
+            </div>
+        </aside>
+
+        <!-- Coluna 3: Área Central (PADRÃO IN-PLACE: LOGO SUBSTITUÍDA PELAS OPÇÕES DA FUNÇÃO) -->
+        <main class="main-content">
+            <div class="top-search-container">
+                <div class="top-left-controls">
+                    <button class="btn-toggle-library" onclick="toggleLibrarySidebar()" title="Ocultar/Exibir Biblioteca">
+                        <i data-lucide="sidebar" size="15"></i>
+                        <span id="toggle-library-text">Biblioteca</span>
+                    </button>
+
+                    <div class="search-bar">
+                        <i data-lucide="search" class="icon-search"></i>
+                        <input type="text" id="global-search" placeholder="Pesquisar documentos ou filtrar ferramentas...">
+                    </div>
+                </div>
+
+                <div class="top-status-indicator">
+                    <div class="cgm-seal">
+                        <i data-lucide="shield-check" size="15"></i> Ambiente Seguro CGM
+                    </div>
+                </div>
+            </div>
+
+            <div class="workspace-stage">
+                
+                <!-- ESTADO INICIAL: LOGO AUDITPDF (Substituído ao clicar na ferramenta) -->
+                <div class="central-home-view" id="home-view-container">
+                    <div class="dropzone-logo-svg">
+                        <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M50 10 L90 50 L50 90 L10 50 Z" fill="#3d5a80"/>
+                            <path d="M10 50 L50 50 L50 90 Z" fill="#293241"/>
+                            <path d="M50 10 L90 50 L50 50 Z" fill="#fc814a"/>
+                            <path d="M10 50 L30 30 L50 50 Z" fill="#7dcd85"/>
+                        </svg>
+                    </div>
+                    <h1 class="dropzone-title">AuditPDF</h1>
+                    <p class="dropzone-subtitle">
+                        Selecione uma função na barra lateral direita. As opções substituirão esta logo diretamente no centro, permitindo alternar de ferramenta com apenas 1 clique.
+                    </p>
+                    
+                    <div class="action-buttons-group">
+                        <button class="btn btn-primary" onclick="triggerSimulatedUpload()">
+                            <i data-lucide="plus" size="17"></i> Adicionar Arquivos
+                        </button>
+                        <button class="btn btn-secondary" onclick="triggerSimulatedUpload('pasta')">
+                            <i data-lucide="folder-plus" size="17"></i> Processar uma Pasta
+                        </button>
+                    </div>
+
+                    <!-- Cartão do Arquivo Selecionado em Palco na Home -->
+                    <div class="home-staged-file-card" id="home-staged-card">
+                        <div class="home-staged-file-left">
+                            <div class="home-staged-thumb">PDF</div>
+                            <div class="home-staged-meta">
+                                <h4>
+                                    <span id="staged-file-title-home">Relatorio_Auditoria_CGM_2024.pdf</span>
+                                    <span class="staged-badge" id="staged-file-badge-home">Pronto</span>
+                                </h4>
+                                <p id="staged-file-desc-home">12 páginas • 3.4 MB • Autuado no SEI</p>
+                            </div>
+                        </div>
+                        <div style="display: flex; gap: 8px;">
+                            <button class="btn btn-secondary" style="padding: 5px 10px; font-size: 0.8rem;" onclick="triggerSimulatedUpload()">
+                                <i data-lucide="refresh-cw" size="13"></i> Trocar
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ESTADO FOCADO: AS OPÇÕES DA FUNÇÃO SUBSTITUEM A LOGO AUDITPDF NO CENTRO -->
+                <div class="central-tool-focus-view" id="tool-focus-container">
+                    
+                    <!-- Cabeçalho da Função Selecionada substituindo a Logo -->
+                    <div class="tool-in-place-header">
+                        <div class="tool-header-left">
+                            <div class="tool-icon-circle" id="in-place-icon">
+                                <i data-lucide="scan-text" size="22"></i>
+                            </div>
+                            <div class="tool-header-titles">
+                                <h2>
+                                    <span id="in-place-title">Processamento de OCR</span>
+                                    <span class="tool-cat-badge" id="in-place-cat">Recomendado</span>
+                                </h2>
+                                <p id="in-place-desc">
+                                    Realiza o reconhecimento ótico de caracteres (OCR) para tornar o texto pesquisável e converte para PDF/A para arquivamento de longo prazo.
+                                </p>
+                            </div>
+                        </div>
+
+                        <button class="btn-close-tool" title="Fechar ferramenta e voltar à página inicial (Esc)" onclick="clearSelectedTool()">
+                            <i data-lucide="x" size="16"></i> Fechar Ferramenta
+                        </button>
+                    </div>
+
+                    <!-- Bloco de Opções e Caixas de Seleção no Centro -->
+                    <div class="tool-options-card">
+                        <div class="tool-options-card-title">
+                            <i data-lucide="sliders" size="17" style="color: var(--cgm-blue);"></i> Opções da Ferramenta Selecionada
+                        </div>
+                        <div class="options-form-grid" id="in-place-dynamic-options">
+                            <!-- Injetado dinamicamente via JS -->
+                        </div>
+                    </div>
+
+                    <!-- Barra Integrada de Confirmação de Arquivo e Execução -->
+                    <div class="tool-bottom-execution-bar">
+                        <div class="tool-execution-left">
+                            <span style="font-size: 0.82rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Arquivo:</span>
+                            <div class="tool-file-chip">
+                                <i data-lucide="file-text" size="15" style="color: var(--cgm-blue);"></i>
+                                <span id="in-place-filename">Relatorio_Auditoria_CGM_2024.pdf</span>
+                                <span class="staged-badge" id="in-place-status-badge">Pronto</span>
+                            </div>
+                            <button class="btn btn-secondary" style="padding: 6px 10px; font-size: 0.8rem;" onclick="triggerSimulatedUpload()">
+                                <i data-lucide="refresh-cw" size="13"></i> Trocar
+                            </button>
+                        </div>
+
+                        <div class="tool-execution-actions">
+                            <button class="btn btn-primary" id="btn-in-place-execute" onclick="executeCurrentToolAction()">
+                                <i data-lucide="play" size="16"></i> <span id="btn-in-place-label">Processar OCR</span>
+                            </button>
+                        </div>
+                    </div>
+
+                </div>
+
+            </div>
+        </main>
+
+        <!-- Coluna 4: Barra Lateral Direita (CATÁLOGO PERMANENTE COM SELEÇÃO ATIVA) -->
+        <aside class="sidebar-right">
+            <div class="processor-status-card">
+                <div>
+                    <div class="processor-status-title">
+                        <span class="status-dot"></span> Processador PDF
+                    </div>
+                    <span class="processor-status-desc">Catálogo Permanente Ativo</span>
+                </div>
+                <i data-lucide="layers" size="18" style="color: var(--text-muted);"></i>
+            </div>
+
+            <div class="tools-header">
+                <h2>Ferramentas PDF</h2>
+                <span style="font-size: 0.8rem; font-weight: 700; color: var(--cgm-blue);" id="tools-counter">14 ferramentas</span>
+            </div>
+
+            <div class="tools-search-box">
+                <i data-lucide="search"></i>
+                <input type="text" id="tools-filter-input" placeholder="Filtrar ferramentas...">
+            </div>
+
+            <div class="tools-scroll-area" id="tools-list-container">
+                <!-- Grupo 1: Recomendado -->
+                <div class="tools-group" data-group="recomendado">
+                    <div class="tools-group-title">
+                        <i data-lucide="sparkles" size="13"></i> Recomendado
+                    </div>
+                    <div class="tool-item" id="tool-btn-ocr" onclick="selectTool('ocr')">
+                        <div class="tool-item-left">
+                            <div class="tool-item-icon"><i data-lucide="scan-text" size="15"></i></div>
+                            <span>Processamento de OCR</span>
+                        </div>
+                        <span class="active-dot-badge"></span>
+                    </div>
+                    <div class="tool-item" id="tool-btn-tables" onclick="selectTool('tables')">
+                        <div class="tool-item-left">
+                            <div class="tool-item-icon"><i data-lucide="table" size="15"></i></div>
+                            <span>Extrair Tabelas</span>
+                        </div>
+                        <span class="active-dot-badge"></span>
+                    </div>
+                    <div class="tool-item" id="tool-btn-auditner" onclick="selectTool('auditner')">
+                        <div class="tool-item-left">
+                            <div class="tool-item-icon"><i data-lucide="file-search" size="15"></i></div>
+                            <span>AuditNER</span>
+                        </div>
+                        <span class="active-dot-badge"></span>
+                    </div>
+                    <div class="tool-item" id="tool-btn-local-ai" onclick="selectTool('local-ai')">
+                        <div class="tool-item-left">
+                            <div class="tool-item-icon"><i data-lucide="bot" size="15"></i></div>
+                            <span>IA Local</span>
+                        </div>
+                        <span class="active-dot-badge"></span>
+                    </div>
+                </div>
+
+                <!-- Grupo 2: Edição de Documentos -->
+                <div class="tools-group" data-group="documentos">
+                    <div class="tools-group-title">
+                        <i data-lucide="files" size="13"></i> Edição de Documentos
+                    </div>
+                    <div class="tool-item" id="tool-btn-merge" onclick="selectTool('merge')">
+                        <div class="tool-item-left">
+                            <div class="tool-item-icon"><i data-lucide="combine" size="15"></i></div>
+                            <span>Juntar</span>
+                        </div>
+                        <span class="active-dot-badge"></span>
+                    </div>
+                    <div class="tool-item" id="tool-btn-compare" onclick="selectTool('compare')">
+                        <div class="tool-item-left">
+                            <div class="tool-item-icon"><i data-lucide="git-compare" size="15"></i></div>
+                            <span>Comparar</span>
+                        </div>
+                        <span class="active-dot-badge"></span>
+                    </div>
+                    <div class="tool-item" id="tool-btn-compress" onclick="selectTool('compress')">
+                        <div class="tool-item-left">
+                            <div class="tool-item-icon"><i data-lucide="minimize" size="15"></i></div>
+                            <span>Comprimir</span>
+                        </div>
+                        <span class="active-dot-badge"></span>
+                    </div>
+                    <div class="tool-item" id="tool-btn-convert" onclick="selectTool('convert')">
+                        <div class="tool-item-left">
+                            <div class="tool-item-icon"><i data-lucide="arrow-right-left" size="15"></i></div>
+                            <span>Converter</span>
+                        </div>
+                        <span class="active-dot-badge"></span>
+                    </div>
+                </div>
+
+                <!-- Grupo 3: Edição de PDF -->
+                <div class="tools-group" data-group="pdf">
+                    <div class="tools-group-title">
+                        <i data-lucide="sliders" size="13"></i> Edição de PDF
+                    </div>
+                    <div class="tool-item" id="tool-btn-crop" onclick="selectTool('crop')">
+                        <div class="tool-item-left">
+                            <div class="tool-item-icon"><i data-lucide="crop" size="15"></i></div>
+                            <span>Recortar</span>
+                        </div>
+                        <span class="active-dot-badge"></span>
+                    </div>
+                    <div class="tool-item" id="tool-btn-rotate" onclick="selectTool('rotate')">
+                        <div class="tool-item-left">
+                            <div class="tool-item-icon"><i data-lucide="rotate-cw" size="15"></i></div>
+                            <span>Girar</span>
+                        </div>
+                        <span class="active-dot-badge"></span>
+                    </div>
+                    <div class="tool-item" id="tool-btn-split" onclick="selectTool('split')">
+                        <div class="tool-item-left">
+                            <div class="tool-item-icon"><i data-lucide="split-square-horizontal" size="15"></i></div>
+                            <span>Dividir</span>
+                        </div>
+                        <span class="active-dot-badge"></span>
+                    </div>
+                    <div class="tool-item" id="tool-btn-redact" onclick="selectTool('redact')">
+                        <div class="tool-item-left">
+                            <div class="tool-item-icon"><i data-lucide="shield-alert" size="15"></i></div>
+                            <span>Tarja</span>
+                        </div>
+                        <span class="active-dot-badge"></span>
+                    </div>
+                    <div class="tool-item" id="tool-btn-remove-pages" onclick="selectTool('remove-pages')">
+                        <div class="tool-item-left">
+                            <div class="tool-item-icon"><i data-lucide="file-minus" size="15"></i></div>
+                            <span>Remover Páginas</span>
+                        </div>
+                        <span class="active-dot-badge"></span>
+                    </div>
+                    <div class="tool-item" id="tool-btn-visual-adjust" onclick="selectTool('visual-adjust')">
+                        <div class="tool-item-left">
+                            <div class="tool-item-icon"><i data-lucide="sliders" size="15"></i></div>
+                            <span>Ajuste Visual</span>
+                        </div>
+                        <span class="active-dot-badge"></span>
+                    </div>
+                </div>
+
+                <!-- Mensagem de Nenhuma Ferramenta Encontrada -->
+                <div class="empty-filter-state" id="tools-empty-message">
+                    Nenhuma ferramenta encontrada com este termo.
+                </div>
+
+            </div>
+        </aside>
+    </div>
+
+    <!-- Toast Notification -->
+    <div class="toast-notification" id="toast-notify">
+        <i data-lucide="check-circle" size="20" style="color: var(--cgm-green);"></i>
+        <span id="toast-message">Ação executada com sucesso!</span>
+    </div>
+
+    <!-- Modal Explicativo de UX -->
+    <div class="modal-overlay" id="ux-modal">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3>Avaliação UI/UX: Versão 2 (Área Central Focada / In-Place Replace)</h3>
+                <button class="modal-close-btn" onclick="closeModal()"><i data-lucide="x" size="20"></i></button>
+            </div>
+            <div class="modal-body">
+                <p style="font-size: 0.95rem; line-height: 1.5; color: var(--text-main); margin-bottom: 16px;">
+                    Nesta <strong>Versão 2</strong>, ao clicar em qualquer ferramenta na barra lateral direita, ela <strong>substitui a logo AuditPDF diretamente no centro</strong> da tela, mantendo a lista de ferramentas sempre visível para alternância rápida em 1 clique.
+                </p>
+
+                <div class="comparison-grid">
+                    <div class="comparison-col highlighted">
+                        <h4><i data-lucide="check-circle" style="color: #16a34a;"></i> Vantagens da Versão 2</h4>
+                        <ul>
+                            <li><strong>Alternância Instantânea (1-Clique):</strong> O catálogo de ferramentas permanece aberto à direita. O auditor pula de <em>OCR</em> para <em>Comprimir</em> ou <em>Tarja</em> com apenas 1 clique direto, sem precisar voltar.</li>
+                            <li><strong>Foco Central Ergonômico:</strong> Todas as opções da ferramenta ficam no campo visual primário (centro), com largura confortável para formulários complexos em 2 colunas.</li>
+                            <li><strong>Eliminação de Redundância:</strong> A logo de boas-vindas dá lugar imediato e limpo às opções da ferramenta selecionada.</li>
+                        </ul>
+                    </div>
+
+                    <div class="comparison-col">
+                        <h4><i data-lucide="sliders" style="color: var(--cgm-blue);"></i> O que considerar no teste</h4>
+                        <ul>
+                            <li>A barra lateral direita permanece ocupada com o catálogo de ferramentas enquanto você configura a função no centro.</li>
+                            <li>Para voltar à tela inicial com a logo AuditPDF, basta clicar em <em>"Fechar Ferramenta"</em> ou na logo superior.</li>
+                        </ul>
+                    </div>
+                </div>
+
+                <div style="margin-top: 22px; display: flex; justify-content: flex-end; gap: 10px;">
+                    <a href="wireframes-v1.html" class="btn btn-secondary">
+                        Testar Versão 1 (Gaveta Lateral) ↗
+                    </a>
+                    <button class="btn btn-primary" onclick="closeModal()">
+                        Continuar Testando Versão 2
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Detecção de Ambiente Embutido (iframe em wireframes.html)
+        if (window.self !== window.top) {
+            document.body.classList.add('is-embedded');
+        }
+
+        // Definição Completa das 14 Ferramentas e suas Opções Específicas
+        const toolsData = {
+            'ocr': {
+                name: 'Processamento de OCR',
+                icon: 'scan-text',
+                category: 'Recomendado',
+                desc: 'Realiza o reconhecimento ótico de caracteres (OCR) para tornar o texto pesquisável e converte para PDF/A para preservação digital.',
+                btnLabel: 'Processar OCR',
+                optionsHtml: `
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+                        <div class="form-group-v2">
+                            <label>Idioma do Documento</label>
+                            <select class="form-control-v2">
+                                <option>Português (Brasil)</option>
+                                <option>Inglês</option>
+                                <option>Espanhol</option>
+                                <option>Múltiplos (Auto-detectar)</option>
+                            </select>
+                        </div>
+                        <div class="form-group-v2">
+                            <label>Perfil PDF/A de Saída</label>
+                            <select class="form-control-v2">
+                                <option>PDF/A-2b (Padrão de Preservação Digital CGM)</option>
+                                <option>PDF/A-3b</option>
+                                <option>Manter formato atual sem conversão PDF/A</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+                        <div class="checkbox-item-v2">
+                            <input type="checkbox" id="v2-force-ocr" checked>
+                            <div>
+                                <label for="v2-force-ocr">Forçar OCR</label>
+                                <div class="checkbox-sub-v2">Reprocessa inclusive páginas com camadas parciais de texto</div>
+                            </div>
+                        </div>
+                        <div class="checkbox-item-v2">
+                            <input type="checkbox" id="v2-clean-ocr" checked>
+                            <div>
+                                <label for="v2-clean-ocr">Pré-limpeza automática</label>
+                                <div class="checkbox-sub-v2">Alinha folhas tortas e melhora nitidez antes do OCR</div>
+                            </div>
+                        </div>
+                    </div>
+                `
+            },
+            'tables': {
+                name: 'Extrair Tabelas',
+                icon: 'table',
+                category: 'Recomendado',
+                desc: 'Identifica automaticamente tabelas em documentos PDF e as extrai para formatos de planilha (Excel, CSV).',
+                btnLabel: 'Extrair Tabelas',
+                optionsHtml: `
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+                        <div class="form-group-v2">
+                            <label>Formato de Saída</label>
+                            <select class="form-control-v2">
+                                <option>Excel (.xlsx)</option>
+                                <option>CSV (.csv)</option>
+                            </select>
+                        </div>
+                        <div class="form-group-v2">
+                            <label>Modo de Extração</label>
+                            <select class="form-control-v2">
+                                <option>Automático (Recomendado)</option>
+                                <option>Lattice (Tabelas com bordas visíveis)</option>
+                                <option>Stream (Tabelas sem bordas / alinhamento por espaços)</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="checkbox-item-v2">
+                        <input type="checkbox" id="v2-merge-tables" checked>
+                        <div>
+                            <label for="v2-merge-tables">Unir todas as tabelas em uma única aba/planilha</label>
+                            <div class="checkbox-sub-v2">Facilita a consolidação de relatórios extensos de medição ou prestação de contas</div>
+                        </div>
+                    </div>
+                `
+            },
+            'auditner': {
+                name: 'AuditNER',
+                icon: 'file-search',
+                category: 'Recomendado',
+                desc: 'Reconhecimento de Entidades Nomeadas focado em auditoria. Extrai CPFs, CNPJs, valores monetários, datas e órgãos automaticamente.',
+                btnLabel: 'Analisar Entidades',
+                optionsHtml: `
+                    <div class="form-group-v2">
+                        <label>Entidades a Identificar e Extrair</label>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                            <div class="checkbox-item-v2">
+                                <input type="checkbox" id="v2-ner-cpf" checked>
+                                <label for="v2-ner-cpf">CPF / CNPJ</label>
+                            </div>
+                            <div class="checkbox-item-v2">
+                                <input type="checkbox" id="v2-ner-val" checked>
+                                <label for="v2-ner-val">Valores Monetários (R$)</label>
+                            </div>
+                            <div class="checkbox-item-v2">
+                                <input type="checkbox" id="v2-ner-dates" checked>
+                                <label for="v2-ner-dates">Datas e Prazos</label>
+                            </div>
+                            <div class="checkbox-item-v2">
+                                <input type="checkbox" id="v2-ner-org" checked>
+                                <label for="v2-ner-org">Organizações e Órgãos</label>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="form-group-v2">
+                        <label>Formato do Relatório de Saída</label>
+                        <select class="form-control-v2">
+                            <option>Planilha Excel (.xlsx) com sumário e abas por tipo</option>
+                            <option>Relatório JSON Estruturado para cruzamento de dados</option>
+                            <option>PDF com Marcações e Anotações Visuais (Highlights)</option>
+                        </select>
+                    </div>
+                `
+            },
+            'local-ai': {
+                name: 'IA Local',
+                icon: 'bot',
+                category: 'Recomendado',
+                desc: 'Interaja com seus documentos de forma privada utilizando modelos de IA executados 100% offline na máquina.',
+                btnLabel: 'Processar com IA Local',
+                optionsHtml: `
+                    <div class="form-group-v2">
+                        <label>Modelo Local (LLM Offline)</label>
+                        <select class="form-control-v2">
+                            <option>Llama 3 (8B) - Equilibrado (Recomendado para relatórios)</option>
+                            <option>Mistral (7B) - Rápido</option>
+                            <option>Gemma 2 (9B) - Alta Precisão em análise técnica</option>
+                        </select>
+                    </div>
+                    <div class="form-group-v2">
+                        <label>Prompt / Pergunta para a IA sobre o Documento</label>
+                        <textarea class="form-control-v2" rows="3" placeholder="Ex: Qual é o objeto deste contrato, quem são as partes e qual o valor total pactuado?"></textarea>
+                    </div>
+                    <div class="checkbox-item-v2">
+                        <input type="checkbox" id="v2-ai-json" checked>
+                        <div>
+                            <label for="v2-ai-json">Retornar resposta em JSON estruturado</label>
+                            <div class="checkbox-sub-v2">Permite alimentar diretamente ferramentas de auditoria e BI</div>
+                        </div>
+                    </div>
+                `
+            },
+            'merge': {
+                name: 'Juntar',
+                icon: 'combine',
+                category: 'Edição de Documentos',
+                desc: 'Combine múltiplos arquivos PDF ou imagens em um único documento contínuo e organizado.',
+                btnLabel: 'Juntar Arquivos',
+                optionsHtml: `
+                    <div class="form-group-v2">
+                        <label>Critério de Ordenação de Páginas</label>
+                        <select class="form-control-v2">
+                            <option>Ordem de inserção / Seleção manual</option>
+                            <option>Ordem alfabética pelo nome dos arquivos</option>
+                            <option>Intercalar páginas alternadas (frente e verso digitalizados)</option>
+                        </select>
+                    </div>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                        <div class="checkbox-item-v2">
+                            <input type="checkbox" id="v2-merge-a4" checked>
+                            <label for="v2-merge-a4">Normalizar dimensões para formato A4</label>
+                        </div>
+                        <div class="checkbox-item-v2">
+                            <input type="checkbox" id="v2-merge-bm" checked>
+                            <label for="v2-merge-bm">Preservar marcadores e sumários originais</label>
+                        </div>
+                    </div>
+                `
+            },
+            'compare': {
+                name: 'Comparar',
+                icon: 'git-compare',
+                category: 'Edição de Documentos',
+                desc: 'Compare duas versões de um documento PDF para identificar alterações de texto, valores ou elementos visuais lado a lado.',
+                btnLabel: 'Comparar Documentos',
+                optionsHtml: `
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+                        <div class="form-group-v2">
+                            <label>Modalidade de Comparação</label>
+                            <select class="form-control-v2">
+                                <option>Comparação Visual Lado a Lado (destaque gráfico de modificações)</option>
+                                <option>Comparação de Conteúdo Textual (diff rigoroso de palavras e tabelas)</option>
+                            </select>
+                        </div>
+                        <div class="form-group-v2">
+                            <label>Segundo Documento para Comparação</label>
+                            <select class="form-control-v2">
+                                <option>Contrato_Prestacao_Servicos_082.pdf</option>
+                                <option>Demonstrativo_Fiscal_Q3_Digitalizado.pdf</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="checkbox-item-v2">
+                        <input type="checkbox" id="v2-compare-highlight" checked>
+                        <div>
+                            <label for="v2-compare-highlight">Destacar adições em verde e exclusões em vermelho</label>
+                            <div class="checkbox-sub-v2">Gera relatório visual pronto para anexação no processo</div>
+                        </div>
+                    </div>
+                `
+            },
+            'compress': {
+                name: 'Comprimir',
+                icon: 'minimize',
+                category: 'Edição de Documentos',
+                desc: 'Reduza o tamanho do arquivo PDF mantendo a qualidade visual ideal para armazenamento ou anexos no SEI.',
+                btnLabel: 'Comprimir PDF',
+                optionsHtml: `
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+                        <div class="form-group-v2">
+                            <label>Nível de Otimização / Compressão</label>
+                            <select class="form-control-v2">
+                                <option>Recomendada (Equilíbrio ideal entre tamanho e qualidade)</option>
+                                <option>Alta Compressão (Menor tamanho possível - ideal p/ e-mail e SEI)</option>
+                                <option>Baixa Compressão (Alta qualidade de imagem preservada)</option>
+                            </select>
+                        </div>
+                        <div class="form-group-v2">
+                            <label>Resolução Máxima de Imagens (DPI)</label>
+                            <select class="form-control-v2">
+                                <option>150 DPI (Recomendado para tela e auditoria)</option>
+                                <option>72 DPI (Leitura rápida)</option>
+                                <option>300 DPI (Qualidade de impressão)</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="checkbox-item-v2">
+                        <input type="checkbox" id="v2-compress-meta" checked>
+                        <label for="v2-compress-meta">Remover metadados e miniaturas redundantes para economizar bytes</label>
+                    </div>
+                `
+            },
+            'convert': {
+                name: 'Converter',
+                icon: 'arrow-right-left',
+                category: 'Edição de Documentos',
+                desc: 'Converta arquivos PDF para formatos editáveis (Word, Excel, Texto) ou transforme outros documentos em PDF padronizado.',
+                btnLabel: 'Converter Documento',
+                optionsHtml: `
+                    <div class="form-group-v2">
+                        <label>Formato de Destino</label>
+                        <select class="form-control-v2">
+                            <option>Microsoft Word (.docx)</option>
+                            <option>Microsoft Excel (.xlsx)</option>
+                            <option>Imagens (.png / .jpeg em arquivo zip)</option>
+                            <option>Texto Simples / Markdown (.txt / .md)</option>
+                            <option>PDF/A Arquivamento Longo Prazo (.pdf)</option>
+                        </select>
+                    </div>
+                    <div class="checkbox-item-v2">
+                        <input type="checkbox" id="v2-convert-ocr" checked>
+                        <div>
+                            <label for="v2-convert-ocr">Utilizar OCR em páginas digitalizadas durante a conversão</label>
+                            <div class="checkbox-sub-v2">Garante que imagens sejam convertidas em textos editáveis</div>
+                        </div>
+                    </div>
+                `
+            },
+            'crop': {
+                name: 'Recortar',
+                icon: 'crop',
+                category: 'Edição de PDF',
+                desc: 'Ajuste e recorte as margens de páginas do PDF para eliminar bordas brancas excessivas ou enquadrar o conteúdo útil.',
+                btnLabel: 'Recortar Páginas',
+                optionsHtml: `
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+                        <div class="form-group-v2">
+                            <label>Modo de Recorte</label>
+                            <select class="form-control-v2">
+                                <option>Automático (Detectar margens de conteúdo útil)</option>
+                                <option>Personalizado (Definir margens manuais)</option>
+                            </select>
+                        </div>
+                        <div class="form-group-v2">
+                            <label>Aplicar às Páginas</label>
+                            <select class="form-control-v2">
+                                <option>Todas as páginas</option>
+                                <option>Apenas página atual</option>
+                                <option>Intervalo personalizado (ex: 1-5, 8)</option>
+                            </select>
+                        </div>
+                    </div>
+                `
+            },
+            'rotate': {
+                name: 'Girar',
+                icon: 'rotate-cw',
+                category: 'Edição de PDF',
+                desc: 'Rotacione páginas individuais ou em lote para a orientação correta de leitura (retrato ou paisagem).',
+                btnLabel: 'Girar Páginas',
+                optionsHtml: `
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+                        <div class="form-group-v2">
+                            <label>Ângulo de Rotação</label>
+                            <select class="form-control-v2">
+                                <option>90° no Sentido Horário</option>
+                                <option>90° no Sentido Anti-Horário</option>
+                                <option>180° (Inverter)</option>
+                            </select>
+                        </div>
+                        <div class="form-group-v2">
+                            <label>Páginas Afetadas</label>
+                            <select class="form-control-v2">
+                                <option>Todas as páginas</option>
+                                <option>Apenas páginas em orientação paisagem</option>
+                                <option>Apenas páginas em orientação retrato</option>
+                                <option>Páginas pares</option>
+                                <option>Páginas ímpares</option>
+                            </select>
+                        </div>
+                    </div>
+                `
+            },
+            'split': {
+                name: 'Dividir',
+                icon: 'split-square-horizontal',
+                category: 'Edição de PDF',
+                desc: 'Separe autos ou processos extensos em volumes menores por intervalo de folhas, tamanho em MB ou marcadores.',
+                btnLabel: 'Dividir PDF',
+                optionsHtml: `
+                    <div class="form-group-v2">
+                        <label>Método de Divisão</label>
+                        <select class="form-control-v2">
+                            <option>Por intervalos de páginas (ex: 1-5, 6-12)</option>
+                            <option>Extrair cada página em um arquivo individual</option>
+                            <option>Dividir a cada N páginas (ex: a cada 50 páginas)</option>
+                            <option>Dividir por tamanho máximo (ex: até 50 MB por volume)</option>
+                        </select>
+                    </div>
+                    <div class="form-group-v2">
+                        <label>Definição dos Intervalos de Páginas</label>
+                        <input type="text" class="form-control-v2" placeholder="Ex: 1-5, 6-12" value="1-5, 6-12">
+                    </div>
+                `
+            },
+            'redact': {
+                name: 'Tarja',
+                icon: 'shield-alert',
+                category: 'Edição de PDF',
+                desc: 'Aplique tarjamento definitivo (redaction) na camada visual e na camada de OCR para conformidade estrita com a LGPD e LAI.',
+                btnLabel: 'Aplicar Tarjamento Definitivo',
+                optionsHtml: `
+                    <div class="form-group-v2">
+                        <label>Estilo Visual do Tarjamento</label>
+                        <select class="form-control-v2">
+                            <option>Tarja Preta Opaca (remoção permanente dos dados subjacentes)</option>
+                            <option>Tarja Branca Limpa (remoção permanente)</option>
+                        </select>
+                    </div>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                        <div class="checkbox-item-v2">
+                            <input type="checkbox" id="v2-redact-cpf" checked>
+                            <label for="v2-redact-cpf">Tarjar automaticamente CPFs e dados bancários</label>
+                        </div>
+                        <div class="checkbox-item-v2">
+                            <input type="checkbox" id="v2-redact-meta" checked>
+                            <label for="v2-redact-meta">Expurgar metadados ocultos e histórico</label>
+                        </div>
+                    </div>
+                `
+            },
+            'remove-pages': {
+                name: 'Remover Páginas',
+                icon: 'file-minus',
+                category: 'Edição de PDF',
+                desc: 'Exclua páginas específicas, páginas em branco detectadas ou anexos desnecessários mantendo a integridade do restante do arquivo.',
+                btnLabel: 'Remover Páginas Selecionadas',
+                optionsHtml: `
+                    <div class="form-group-v2">
+                        <label>Páginas a Excluir</label>
+                        <input type="text" class="form-control-v2" placeholder="Ex: 3, 5-7, 12, 45" value="3, 7">
+                    </div>
+                    <div class="checkbox-item-v2">
+                        <input type="checkbox" id="v2-del-blank" checked>
+                        <div>
+                            <label for="v2-del-blank">Detectar e remover automaticamente páginas em branco</label>
+                            <div class="checkbox-sub-v2">Analisa densidade de texto e manchas na folha</div>
+                        </div>
+                    </div>
+                `
+            },
+            'visual-adjust': {
+                name: 'Ajuste Visual',
+                icon: 'sliders',
+                category: 'Edição de PDF',
+                desc: 'Otimize a qualidade visual de digitalizações antigas com correção de inclinação, nitidez, contraste e eliminação de ruídos gráficos.',
+                btnLabel: 'Aplicar Ajuste Visual',
+                optionsHtml: `
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                        <div class="checkbox-item-v2">
+                            <input type="checkbox" id="v2-deskew" checked>
+                            <label for="v2-deskew">Auto-Deskew (Alinhar folhas tortas/inclinadas)</label>
+                        </div>
+                        <div class="checkbox-item-v2">
+                            <input type="checkbox" id="v2-despeckle" checked>
+                            <label for="v2-despeckle">Despeckle (Limpar ruídos e pontos escuros)</label>
+                        </div>
+                    </div>
+                    <div class="form-group-v2">
+                        <label>Tratamento Cromático e Contraste</label>
+                        <select class="form-control-v2">
+                            <option>Realce Adaptativo de Texto (Aumenta legibilidade de assinaturas e carimbos)</option>
+                            <option>Binarização (Preto e Branco Puro / Alto Contraste)</option>
+                            <option>Conversão para Escala de Cinza Limpa</option>
+                            <option>Manter cores originais com ganho de nitidez</option>
+                        </select>
+                    </div>
+                `
+            }
+        };
+
+        let currentActiveToolKey = null;
+        let isLibraryCollapsed = false;
+
+        // Seleção de Ferramenta no Painel Lateral (Substitui Logo Central no Ato)
+        function selectTool(toolKey) {
+            // Se clicar na ferramenta já ativa, desseleciona e volta para a logo
+            if (currentActiveToolKey === toolKey) {
+                clearSelectedTool();
+                return;
+            }
+
+            const data = toolsData[toolKey];
+            if (!data) return;
+
+            currentActiveToolKey = toolKey;
+
+            // 1. Atualiza Estados na Barra Lateral Direita
+            document.querySelectorAll('#tools-list-container .tool-item').forEach(item => {
+                item.classList.remove('active');
+            });
+            const activeBtn = document.getElementById(`tool-btn-${toolKey}`);
+            if (activeBtn) activeBtn.classList.add('active');
+
+            // 2. Transição no Centro: Esconde a Logo Inicial e Mostra as Opções da Ferramenta
+            document.getElementById('home-view-container').style.display = 'none';
+            const focusContainer = document.getElementById('tool-focus-container');
+            focusContainer.style.display = 'flex';
+
+            // 3. Preenche Dados da Função
+            document.getElementById('in-place-title').textContent = data.name;
+            document.getElementById('in-place-cat').textContent = data.category;
+            document.getElementById('in-place-desc').textContent = data.desc;
+            document.getElementById('btn-in-place-label').textContent = data.btnLabel;
+            document.getElementById('in-place-icon').innerHTML = `<i data-lucide="${data.icon}" size="22"></i>`;
+            document.getElementById('in-place-dynamic-options').innerHTML = data.optionsHtml;
+
+            createIconsSafely();
+        }
+
+        // Limpa a seleção e traz de volta a logo AuditPDF
+        function clearSelectedTool() {
+            currentActiveToolKey = null;
+
+            // Remove destaque ativo da barra lateral
+            document.querySelectorAll('#tools-list-container .tool-item').forEach(item => {
+                item.classList.remove('active');
+            });
+
+            // Traz de volta a logo AuditPDF
+            document.getElementById('tool-focus-container').style.display = 'none';
+            document.getElementById('home-view-container').style.display = 'flex';
+
+            createIconsSafely();
+        }
+
+        // Execução da Ação
+        function executeCurrentToolAction() {
+            if (!currentActiveToolKey) return;
+            const data = toolsData[currentActiveToolKey];
+            const currentFileName = document.getElementById('in-place-filename').textContent;
+            showToast(`${data.name} processado com sucesso em "${currentFileName}"!`);
+
+            const badge1 = document.getElementById('in-place-status-badge');
+            if (badge1) {
+                badge1.textContent = 'Processado';
+                badge1.style.backgroundColor = '#dcfce7';
+                badge1.style.color = '#15803d';
+            }
+            const badgeHome = document.getElementById('staged-file-badge-home');
+            if (badgeHome) {
+                badgeHome.textContent = 'Processado';
+                badgeHome.style.backgroundColor = '#dcfce7';
+                badgeHome.style.color = '#15803d';
+            }
+        }
+
+        // Alternar visualização da barra de biblioteca esquerda
+        function toggleLibrarySidebar() {
+            const library = document.getElementById('nav-library-panel');
+            const btnText = document.getElementById('toggle-library-text');
+            const railBtn = document.getElementById('rail-btn-library');
+
+            isLibraryCollapsed = !isLibraryCollapsed;
+            if (isLibraryCollapsed) {
+                library.classList.add('collapsed');
+                if (btnText) btnText.textContent = 'Expandir Biblioteca';
+                if (railBtn) railBtn.classList.remove('active');
+            } else {
+                library.classList.remove('collapsed');
+                if (btnText) btnText.textContent = 'Biblioteca';
+                if (railBtn) railBtn.classList.add('active');
+            }
+            createIconsSafely();
+        }
+
+        function showToast(message) {
+            const toast = document.getElementById('toast-notify');
+            document.getElementById('toast-message').textContent = message;
+            toast.classList.add('show');
+            setTimeout(() => {
+                toast.classList.remove('show');
+            }, 3200);
+        }
+
+        // Amostra de Arquivos
+        function loadSampleFile(fileName, size, pages) {
+            document.getElementById('in-place-filename').textContent = fileName;
+            document.getElementById('staged-file-title-home').textContent = fileName;
+            document.getElementById('staged-file-desc-home').textContent = `${pages} páginas • ${size} • Autuado no SEI`;
+
+            document.querySelectorAll('#library-files-container .file-item').forEach(item => {
+                item.classList.remove('active');
+                if (item.textContent.includes(fileName)) {
+                    item.classList.add('active');
+                }
+            });
+
+            showToast(`Arquivo selecionado: ${fileName}`);
+        }
+
+        function triggerSimulatedUpload(type = 'arquivo') {
+            const mockName = type === 'pasta' ? 'Processo_SEI_6014_2024 (Lote)' : 'Nota_Tecnica_Auditoria_Fevereiro.pdf';
+            const mockSize = type === 'pasta' ? '28.4 MB (6 arquivos)' : '2.1 MB';
+            const mockPages = type === 'pasta' ? 142 : 18;
+            loadSampleFile(mockName, mockSize, mockPages);
+        }
+
+        function focusGlobalSearch() {
+            const input = document.getElementById('global-search');
+            if (input) input.focus();
+        }
+
+        // Filtro em tempo real das ferramentas na barra lateral e tratamento de grupos
+        const filterInput = document.getElementById('tools-filter-input');
+        filterInput.addEventListener('input', (e) => {
+            filterToolsCatalogue(e.target.value.toLowerCase().trim());
+        });
+
+        function filterToolsCatalogue(query) {
+            const groups = document.querySelectorAll('#tools-list-container .tools-group');
+            let totalVisible = 0;
+
+            groups.forEach(group => {
+                let groupVisibleCount = 0;
+                const items = group.querySelectorAll('.tool-item');
+                items.forEach(item => {
+                    const text = item.textContent.toLowerCase();
+                    if (!query || text.includes(query)) {
+                        item.style.display = 'flex';
+                        groupVisibleCount++;
+                        totalVisible++;
+                    } else {
+                        item.style.display = 'none';
+                    }
+                });
+
+                group.style.display = groupVisibleCount > 0 ? 'block' : 'none';
+            });
+
+            document.getElementById('tools-counter').textContent = `${totalVisible} ferramentas`;
+            const emptyMsg = document.getElementById('tools-empty-message');
+            if (emptyMsg) {
+                emptyMsg.style.display = totalVisible === 0 ? 'block' : 'none';
+            }
+        }
+
+        // Pesquisa global (Ctrl+K)
+        const globalSearch = document.getElementById('global-search');
+        globalSearch.addEventListener('input', (e) => {
+            const query = e.target.value.toLowerCase().trim();
+            filterToolsCatalogue(query);
+
+            const files = document.querySelectorAll('#library-files-container .file-item');
+            files.forEach(f => {
+                const text = f.textContent.toLowerCase();
+                f.style.display = (!query || text.includes(query)) ? 'flex' : 'none';
+            });
+        });
+
+        // Tecla ESC para fechar modal ou desselecionar ferramenta
+        window.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+                e.preventDefault();
+                focusGlobalSearch();
+            }
+            if (e.key === 'Escape') {
+                const modal = document.getElementById('ux-modal');
+                if (modal.classList.contains('open')) {
+                    closeModal();
+                } else if (currentActiveToolKey) {
+                    clearSelectedTool();
+                }
+            }
+        });
+
+        // Modal UX
+        function openModal() {
+            document.getElementById('ux-modal').classList.add('open');
+        }
+
+        function closeModal() {
+            document.getElementById('ux-modal').classList.remove('open');
+        }
+
+        document.getElementById('btn-open-modal').addEventListener('click', openModal);
+        document.getElementById('ux-modal').addEventListener('click', (e) => {
+            if (e.target === document.getElementById('ux-modal')) closeModal();
+        });
+
+        // Retornar ao Home pelos botões de logo
+        document.getElementById('btn-home-icon').addEventListener('click', clearSelectedTool);
+
+        function createIconsSafely() {
+            if (typeof lucide !== 'undefined' && lucide.createIcons) {
+                lucide.createIcons();
+            }
+        }
+
+        // Inicializa ícones Lucide
+        createIconsSafely();
+    </script>
+</body>
+</html>

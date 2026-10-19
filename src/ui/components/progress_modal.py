@@ -1,0 +1,134 @@
+"""
+Modal reativo de telemetria em lote, medição de RAM e cancelamento seguro (SAD v1.0 / 5.3.6).
+AuditPDF - CGM-Rio.
+Utiliza ícones vetoriais SVG e padronização visual da CGM.
+"""
+from PySide6.QtWidgets import (
+    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QProgressBar, QPushButton, QFrame, QSizePolicy
+)
+from PySide6.QtCore import Qt, Signal, QSize
+
+from src.ui.components.icon_provider import IconProvider
+
+class ProgressModal(QDialog):
+    """Diálogo modal de progresso durante tarefas assíncronas em lotes."""
+    pause_toggled = Signal()
+    cancel_requested = Signal()
+
+    def __init__(self, task_name: str, total_pages: int, parent=None):
+        super().__init__(parent)
+        self.setObjectName("telemetry-modal")
+        self.setWindowTitle(f"AuditPDF — {task_name}")
+        self.setMinimumSize(480, 250)
+        self.resize(540, 270)
+        self.setWindowModality(Qt.ApplicationModal)
+        self.setWindowFlags(self.windowFlags() & ~Qt.WindowCloseButtonHint)
+        self.setWindowIcon(IconProvider.get_diamond_logo_icon(32))
+
+        self.total_pages = max(1, total_pages)
+        self.is_paused = False
+
+        self._init_ui(task_name)
+
+    def _init_ui(self, task_name: str) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(12)
+
+        # 1. Título da Tarefa
+        title_lbl = QLabel(f"<b>Executando Tarefa:</b> {task_name}")
+        title_lbl.setWordWrap(True)
+        title_lbl.setStyleSheet("font-size: 14px; color: #293241;")
+        layout.addWidget(title_lbl)
+
+        # 2. Descrição do Lote Atual
+        self.lbl_batch_status = QLabel(f"Iniciando processamento de {self.total_pages} folhas...")
+        self.lbl_batch_status.setWordWrap(True)
+        self.lbl_batch_status.setStyleSheet("font-size: 12px; color: #64748b;")
+        layout.addWidget(self.lbl_batch_status)
+
+        # 3. Barra de Progresso Real
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, self.total_pages)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setTextVisible(True)
+        self.progress_bar.setMinimumHeight(20)
+        self.progress_bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        layout.addWidget(self.progress_bar)
+
+        # Divisor
+        div = QFrame()
+        div.setFrameShape(QFrame.HLine)
+        div.setProperty("class", "HorizontalDivider")
+        layout.addWidget(div)
+
+        # 4. Painel de Métricas em Tempo Real
+        metrics_layout = QVBoxLayout()
+        metrics_layout.setSpacing(4)
+
+        self.lbl_speed_eta = QLabel("• Velocidade: -- páginas/min | Tempo Estimado: --:--")
+        self.lbl_speed_eta.setStyleSheet("font-size: 11px; color: #293241;")
+        metrics_layout.addWidget(self.lbl_speed_eta)
+
+        self.lbl_ram = QLabel("• Memória RAM em uso: Calculando... (Teto de 2.000 MB)")
+        self.lbl_ram.setStyleSheet("font-size: 11px; color: #15803d;")
+        metrics_layout.addWidget(self.lbl_ram)
+
+        layout.addLayout(metrics_layout)
+        layout.addStretch()
+
+        # 5. Botões de Controle (Pausar e Cancelar com Segurança)
+        btn_layout = QHBoxLayout()
+        btn_layout.setSpacing(10)
+
+        self.btn_pause = QPushButton(" Pausar")
+        self.btn_pause.setIcon(IconProvider.get_icon("pause", color="#293241", size=14))
+        self.btn_pause.setIconSize(QSize(14, 14))
+        self.btn_pause.setMinimumHeight(34)
+        self.btn_pause.setCursor(Qt.PointingHandCursor)
+        self.btn_pause.clicked.connect(self._on_pause_clicked)
+        btn_layout.addWidget(self.btn_pause)
+
+        self.btn_cancel = QPushButton(" Cancelar Tarefa com Segurança (Manter Checkpoint)")
+        self.btn_cancel.setObjectName("btn-telemetry-cancel")
+        self.btn_cancel.setProperty("class", "ViewerBtnDanger")
+        self.btn_cancel.setIcon(IconProvider.get_icon("square", color="#b91c1c", size=13))
+        self.btn_cancel.setIconSize(QSize(13, 13))
+        self.btn_cancel.setMinimumHeight(34)
+        self.btn_cancel.setCursor(Qt.PointingHandCursor)
+        self.btn_cancel.clicked.connect(self._on_cancel_clicked)
+        btn_layout.addWidget(self.btn_cancel, stretch=1)
+
+        layout.addLayout(btn_layout)
+
+    def update_progress(self, current: int, total: int, message: str) -> None:
+        safe_total = max(1, total)
+        self.progress_bar.setMaximum(safe_total)
+        self.progress_bar.setValue(min(current, safe_total))
+        percent = int((current / safe_total) * 100) if total > 0 else 0
+        self.lbl_batch_status.setText(f"{message} ({percent}%)")
+
+    def update_metrics(self, pages_per_min: float, ram_mb: float, eta_str: str) -> None:
+        self.lbl_speed_eta.setText(f"• Velocidade: {pages_per_min} pgs/min | Tempo Restante: {eta_str}")
+        if ram_mb > 1600:
+            self.lbl_ram.setText(f"• Memória RAM em uso: {ram_mb} MB (Aviso: Próximo ao limite)")
+            self.lbl_ram.setStyleSheet("font-size: 11px; color: #b91c1c; font-weight: bold;")
+        else:
+            self.lbl_ram.setText(f"• Memória RAM em uso: {ram_mb} MB (Operando dentro do teto RNF03)")
+            self.lbl_ram.setStyleSheet("font-size: 11px; color: #15803d;")
+
+    def _on_pause_clicked(self) -> None:
+        self.is_paused = not self.is_paused
+        if self.is_paused:
+            self.btn_pause.setText(" Retomar")
+            self.btn_pause.setIcon(IconProvider.get_icon("play", color="#293241", size=14))
+        else:
+            self.btn_pause.setText(" Pausar")
+            self.btn_pause.setIcon(IconProvider.get_icon("pause", color="#293241", size=14))
+        self.pause_toggled.emit()
+
+    def _on_cancel_clicked(self) -> None:
+        self.lbl_batch_status.setText("Solicitando interrupção segura... Finalizando lote atual.")
+        self.btn_cancel.setEnabled(False)
+        self.btn_pause.setEnabled(False)
+        self.cancel_requested.emit()

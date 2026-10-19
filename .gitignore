@@ -1,0 +1,73 @@
+# Pastas de pacotes legados e referências externas
+Fiel_Conversor/
+OCR-IA/
+Pack CGM/
+Stirling-PDF-3.1.0/
+
+# Modelos pesados de IA (GGUF, binários e checkpoints)
+models/*.gguf
+models/*.bin
+models/*.onnx
+models/*.pt
+models/*.safetensors
+models/*.pth
+
+# Python: Bytecode, cache e ambientes virtuais
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+ENV/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Testes, cobertura e relatórios
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+nosetests.xml
+coverage.xml
+*.cover
+.hypothesis/
+
+# Dados locais de execução, checkpoints e auditoria
+.audit_job/
+*.log
+local_cache/
+tmp/
+temp/
+
+# IDEs e editores
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Variáveis de ambiente e segredos
+.env
+.env.*
+!.env.example
