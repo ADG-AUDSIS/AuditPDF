@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontDatabase
 
-from src.config.constants import APP_NAME, APP_VERSION, LOGS_DIR, PACK_CGM_DIR, STYLES_DIR
+from src.config.constants import APP_NAME, APP_VERSION, FONTS_DIR, ICONS_DIR, LOGS_DIR, PACK_CGM_DIR, STYLES_DIR
 from src.db.schema import initialize_database
 from src.db.seed import seed_database
 from src.ui.main_window import MainWindow
@@ -61,20 +61,33 @@ DESIGN_TOKENS = {
     "@warning-border@": "#fed7aa",
     "@scroll-thumb@": "#cbd5e1",
     "@scroll-thumb-hover@": "#94a3b8",
+    "@control-border@": "#7b8aa0",
+    "@control-border-hover@": "#3d5a80",
 }
 
 def load_cgm_fonts() -> None:
     """Registra as famílias tipográficas institucionais oficiais da CGM-Rio no QFontDatabase."""
-    font_root = PACK_CGM_DIR / "fontes"
-    if not font_root.exists():
-        logger.warning(f"Diretório de fontes não encontrado: {font_root}")
-        return
-
     count = 0
-    for font_file in font_root.glob("**/*.ttf"):
-        font_id = QFontDatabase.addApplicationFont(str(font_file))
-        if font_id != -1:
-            count += 1
+    if FONTS_DIR.exists():
+        for font_file in FONTS_DIR.glob("**/*.ttf"):
+            if font_file.name.lower() == "glyphlessfont.ttf":
+                continue
+            font_id = QFontDatabase.addApplicationFont(str(font_file))
+            if font_id != -1:
+                count += 1
+
+    # Fallback para pasta externa legada caso nenhuma fonte de interface seja encontrada em FONTS_DIR
+    if count == 0:
+        font_root = PACK_CGM_DIR / "fontes"
+        if font_root.exists():
+            for font_file in font_root.glob("**/*.ttf"):
+                font_id = QFontDatabase.addApplicationFont(str(font_file))
+                if font_id != -1:
+                    count += 1
+        else:
+            logger.warning(f"Diretório de fontes não encontrado: {FONTS_DIR} nem {font_root}")
+            return
+
     logger.info(f"Tipografia CGM carregada com sucesso: {count} variações registradas.")
 
 def load_stylesheet() -> str:
@@ -84,8 +97,11 @@ def load_stylesheet() -> str:
         try:
             with open(qss_path, "r", encoding="utf-8") as f:
                 stylesheet = f.read()
+                # Resolve tokens de design estáticos
                 for token, value in DESIGN_TOKENS.items():
                     stylesheet = stylesheet.replace(token, value)
+                # Resolve token dinâmico de caminho de ícones para o QSS (as_posix para compatibilidade Windows)
+                stylesheet = stylesheet.replace("@icons-dir@", ICONS_DIR.as_posix())
                 return stylesheet
         except Exception as e:
             logger.warning(f"Não foi possível carregar theme.qss: {e}")

@@ -13,7 +13,7 @@ import fitz
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QFileDialog, QMessageBox, QApplication
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtGui import (
     QShortcut, QPixmap, QImage, QKeySequence, QCloseEvent, QResizeEvent
 )
@@ -23,6 +23,7 @@ from src.ui.components.nav_rail import NavRail
 from src.ui.components.library_sidebar import LibrarySidebar
 from src.ui.components.stage_viewport import StageViewport
 from src.ui.drawers.drawer_manager import DrawerManager
+from src.ui.drawers.tool_options import parse_page_selection
 from src.ui.components.progress_modal import ProgressModal
 from src.ui.components.help_modal import HelpModal
 from src.ui.components.toast import ToastNotification
@@ -33,8 +34,6 @@ from src.engines.ocr_engine import OCREngine
 from src.engines.table_extractor import TableExtractor
 from src.engines.excel_exporter import ExcelExporter
 from src.engines.audit_ner import AuditNER
-from src.engines.compressor import PDFCompressor
-from src.engines.comparator import PDFComparator
 from src.engines.local_ai_engine import LocalAIEngine
 
 from src.core.job_controller import JobController, JobWorker
@@ -64,7 +63,13 @@ class MainWindow(QMainWindow):
         self.current_page_num: int = 1
         self.active_ner_types: Optional[Set[str]] = None
 
+        self._pdf_search_query: str = ""
+        self._pdf_search_matches: List[Dict[str, Any]] = []
+        self._pdf_search_idx: int = -1
+
         self.active_progress_modal: Optional[ProgressModal] = None
+        self._modal_output_path: str = ""
+        self._modal_on_success_custom: Optional[Any] = None
         self._thumb_worker: Optional[JobWorker] = None
 
         self._init_ui()
@@ -87,6 +92,7 @@ class MainWindow(QMainWindow):
         # Coluna 2: Biblioteca Lateral (retrátil)
         self.library_sidebar = LibrarySidebar(self)
         self.library_sidebar.file_selected.connect(self.load_pdf_file)
+        self.library_sidebar.file_removed.connect(self._on_file_removed_from_library)
         self.library_sidebar.add_file_requested.connect(self._prompt_open_file)
         main_layout.addWidget(self.library_sidebar)
 
@@ -99,8 +105,12 @@ class MainWindow(QMainWindow):
         self.stage_viewport.clear_file_requested.connect(self._clear_current_document)
         self.stage_viewport.search_changed.connect(self._on_global_search_changed)
         self.stage_viewport.search_submitted.connect(self._on_global_search_submitted)
-        self.stage_viewport.page_grid.page_rotate_requested.connect(self._rotate_single_page)
-        self.stage_viewport.page_grid.page_delete_requested.connect(self._on_grid_page_delete_toggled)
+        self.stage_viewport.search_next_requested.connect(self._on_search_next_match)
+        self.stage_viewport.search_prev_requested.connect(self._on_search_prev_match)
+        if hasattr(self.stage_viewport.a4_viewer, "text_copied"):
+            self.stage_viewport.a4_viewer.text_copied.connect(
+                lambda txt: self.toast.show_message("Texto copiado para a área de transferência.")
+            )
         main_layout.addWidget(self.stage_viewport, stretch=1)
 
         # Coluna 4: Gaveta Lateral Direita (360px - Drawer Pattern)
@@ -115,10 +125,11 @@ class MainWindow(QMainWindow):
         """Registra os atalhos globais de teclado especificados no SAD e wireframes."""
         QShortcut(QKeySequence("Ctrl+O"), self, self._prompt_open_file)
         QShortcut(QKeySequence("Ctrl+P"), self, lambda: self.drawer_manager.open_tool("ocr"))
-        QShortcut(QKeySequence("Ctrl+E"), self, lambda: self.drawer_manager.open_tool("tables"))
+        QShortcut(QKeySequence("Ctrl+I"), self, lambda: self.drawer_manager.open_tool("local-ai"))
         QShortcut(QKeySequence("Ctrl+K"), self, lambda: self.stage_viewport.search_input.setFocus())
-        QShortcut(QKeySequence("R"), self, lambda: self._rotate_single_page(self.current_page_num))
-        QShortcut(QKeySequence("Delete"), self, lambda: self._delete_single_page(self.current_page_num))
+        QShortcut(QKeySequence("Ctrl+F"), self, self.stage_viewport.focus_search_input)
+        QShortcut(QKeySequence("F3"), self, self._on_search_next_match)
+        QShortcut(QKeySequence("Shift+F3"), self, self._on_search_prev_match)
         QShortcut(QKeySequence("Ctrl++"), self, self.stage_viewport._zoom_in)
         QShortcut(QKeySequence("Ctrl+="), self, self.stage_viewport._zoom_in)
         QShortcut(QKeySequence("Ctrl+-"), self, self.stage_viewport._zoom_out)
@@ -154,6 +165,8 @@ class MainWindow(QMainWindow):
             self.current_page_count = info["page_count"]
             self.current_page_num = 1
             self.current_file_hash = compute_file_sha256(file_path)
+            self._pdf_search_matches = []
+            self._pdf_search_idx = -1
 
             # Registra no banco SQLite local
             self.current_session_id = create_session(
@@ -184,7 +197,7 @@ class MainWindow(QMainWindow):
             QApplication.restoreOverrideCursor()
 
     def _render_current_page(self) -> None:
-        """Renderiza a folha atual no palco A4 com entidades mapeadas."""
+        """Renderiza a folha atual no palco A4 com entidades mapeadas e camada de texto."""
         if not self.current_file_path:
             return
 
@@ -192,12 +205,27 @@ class MainWindow(QMainWindow):
             qimg = PDFStructuralEngine.render_page_qimage(
                 self.current_file_path, self.current_page_num, zoom=1.0
             )
-            entities = AuditNER.scan_document(
-                self.current_file_path,
-                pages=[self.current_page_num],
-                allowed_types=self.active_ner_types,
+            entities = (
+                AuditNER.scan_document(
+                    self.current_file_path,
+                    pages=[self.current_page_num],
+                    allowed_types=self.active_ner_types,
+                )
+                if self.active_ner_types
+                else []
             )
-            self.stage_viewport.set_a4_page(qimg, entities)
+            words = []
+            if hasattr(PDFStructuralEngine, "extract_page_words"):
+                try:
+                    words = PDFStructuralEngine.extract_page_words(
+                        self.current_file_path, self.current_page_num
+                    )
+                except Exception as ex_w:
+                    logger.debug(f"Falha ao extrair palavras da página: {ex_w}")
+                    words = []
+
+            self.stage_viewport.set_a4_page(qimg, entities, words=words)
+            self._update_current_page_search_highlights()
         except Exception as e:
             logger.error(f"Erro ao renderizar folha {self.current_page_num}: {e}")
 
@@ -248,65 +276,179 @@ class MainWindow(QMainWindow):
         except Exception as e:
             logger.error(f"Erro ao trocar página: {e}")
 
-    def _on_grid_page_delete_toggled(self, page_num: int) -> None:
-        """Exibe feedback visual quando o usuário marca/desmarca uma folha no Grid para exclusão."""
-        try:
-            card = self.stage_viewport.page_grid.cards.get(page_num)
-            if card is not None:
-                marked_count = sum(1 for c in self.stage_viewport.page_grid.cards.values() if c.is_deleted)
-                if card.is_deleted:
-                    self.toast.show_message(
-                        f"Folha {page_num} marcada para exclusão ({marked_count} selecionada(s)).",
-                        action_label="Remover Agora",
-                        action_fn=lambda: self.drawer_manager.open_tool("remove-pages"),
-                    )
-                else:
-                    self.toast.show_message(f"Marcação de exclusão removida da folha {page_num}.")
-        except Exception as e:
-            logger.error(f"Erro ao alternar marcação de exclusão na folha {page_num}: {e}")
-
     def _on_quick_action(self, tool_id: str) -> None:
         try:
             self.drawer_manager.open_tool(tool_id)
         except Exception as e:
             logger.error(f"Erro ao abrir ação rápida {tool_id}: {e}")
 
+    def _update_current_page_search_highlights(self) -> None:
+        """Atualiza os retângulos de destaque da busca na folha A4 atual."""
+        if not self.current_file_path or not self._pdf_search_query:
+            if hasattr(self.stage_viewport.a4_viewer, "clear_search_highlights"):
+                self.stage_viewport.a4_viewer.clear_search_highlights()
+            return
+
+        page_rects = []
+        active_local_idx = -1
+
+        if self._pdf_search_matches:
+            current_page_matches = [
+                m for m in self._pdf_search_matches if m.get("page_number") == self.current_page_num
+            ]
+            page_rects = [m.get("bbox") for m in current_page_matches if m.get("bbox")]
+
+            if 0 <= self._pdf_search_idx < len(self._pdf_search_matches):
+                active_match = self._pdf_search_matches[self._pdf_search_idx]
+                if active_match.get("page_number") == self.current_page_num:
+                    try:
+                        active_local_idx = current_page_matches.index(active_match)
+                    except ValueError:
+                        active_local_idx = 0
+        else:
+            if hasattr(PDFStructuralEngine, "search_page_text"):
+                try:
+                    page_rects = PDFStructuralEngine.search_page_text(
+                        self.current_file_path, self.current_page_num, self._pdf_search_query
+                    )
+                    active_local_idx = 0 if page_rects else -1
+                except Exception as ex_s:
+                    logger.debug(f"Falha em search_page_text: {ex_s}")
+                    page_rects = []
+            else:
+                try:
+                    with fitz.open(self.current_file_path) as doc:
+                        page = doc[self.current_page_num - 1]
+                        rects = page.search_for(self._pdf_search_query)
+                        page_rects = [(r.x0, r.y0, r.x1, r.y1) for r in rects]
+                    active_local_idx = 0 if page_rects else -1
+                except Exception as ex_s:
+                    logger.debug(f"Falha na busca da página: {ex_s}")
+                    page_rects = []
+
+        if hasattr(self.stage_viewport.a4_viewer, "set_search_highlights"):
+            self.stage_viewport.a4_viewer.set_search_highlights(page_rects, active_local_idx)
+
     def _on_global_search_changed(self, query: str) -> None:
-        """Filtra o catálogo de ferramentas em tempo real enquanto o usuário digita."""
+        """Filtra o catálogo de ferramentas em tempo real e atualiza busca no PDF."""
         try:
             self.drawer_manager.catalogue.filter_tools(query)
         except Exception as e:
             logger.debug(f"Erro ao filtrar catálogo: {e}")
 
-    def _on_global_search_submitted(self, query: str) -> None:
-        """Busca termo textual ou entidade no PDF ativo ao pressionar Enter na busca."""
-        try:
+        if self.current_file_path:
             term = query.strip()
-            if not term or not self.current_file_path:
-                return
-
-            matched_pages: List[int] = []
-            with fitz.open(self.current_file_path) as doc:
-                for idx, page in enumerate(doc):
-                    text = page.get_text("text") or ""
-                    if term.lower() in text.lower():
-                        matched_pages.append(idx + 1)
-
-            if matched_pages:
-                # Escolhe a próxima página a partir da atual, ou a primeira encontrada
-                next_pages = [p for p in matched_pages if p > self.current_page_num]
-                target_page = next_pages[0] if next_pages else matched_pages[0]
-                self.stage_viewport.go_to_page(target_page)
-                self.toast.show_message(
-                    f"Termo '{term}' localizado em {len(matched_pages)} folha(s). Exibindo fl. {target_page}."
-                )
+            self._pdf_search_query = term
+            if not term:
+                self._pdf_search_matches = []
+                self._pdf_search_idx = -1
+                self.stage_viewport.set_search_match_status(0, 0, visible=False)
+                self._update_current_page_search_highlights()
             else:
-                self.toast.show_message(
-                    f"Nenhuma ocorrência de '{term}' localizada no texto deste PDF.",
-                    severity="warning"
+                if self.current_page_count <= 200 and hasattr(PDFStructuralEngine, "search_document_text"):
+                    try:
+                        self._pdf_search_matches = PDFStructuralEngine.search_document_text(
+                            self.current_file_path, term
+                        )
+                        self._pdf_search_idx = next(
+                            (i for i, m in enumerate(self._pdf_search_matches) if m.get("page_number") == self.current_page_num),
+                            0 if self._pdf_search_matches else -1,
+                        )
+                        self.stage_viewport.set_search_match_status(
+                            (self._pdf_search_idx + 1) if self._pdf_search_matches else 0,
+                            len(self._pdf_search_matches),
+                            visible=True,
+                        )
+                    except Exception as ex_search:
+                        logger.debug(f"Falha ao pesquisar documento: {ex_search}")
+                else:
+                    self._pdf_search_matches = []
+                    self._pdf_search_idx = -1
+                self._update_current_page_search_highlights()
+
+    def _on_global_search_submitted(self, query: str) -> None:
+        """Busca termo textual ou navega para a próxima ocorrência no documento PDF."""
+        term = query.strip()
+        if not term or not self.current_file_path:
+            return
+
+        if term == self._pdf_search_query and self._pdf_search_matches:
+            self._on_search_next_match()
+            return
+
+        self._pdf_search_query = term
+        if hasattr(PDFStructuralEngine, "search_document_text"):
+            try:
+                self._pdf_search_matches = PDFStructuralEngine.search_document_text(
+                    self.current_file_path, term
                 )
-        except Exception as e:
-            logger.error(f"Erro na busca textual do PDF: {e}")
+            except Exception as e:
+                logger.error(f"Erro em search_document_text: {e}")
+                self._pdf_search_matches = []
+        else:
+            self._pdf_search_matches = []
+            try:
+                with fitz.open(self.current_file_path) as doc:
+                    for p_idx, page in enumerate(doc):
+                        rects = page.search_for(term)
+                        for r in rects:
+                            self._pdf_search_matches.append({
+                                "page_number": p_idx + 1,
+                                "bbox": (r.x0, r.y0, r.x1, r.y1),
+                            })
+            except Exception as e:
+                logger.error(f"Erro na busca textual do PDF: {e}")
+
+        if self._pdf_search_matches:
+            next_idx = next(
+                (i for i, m in enumerate(self._pdf_search_matches) if m.get("page_number") >= self.current_page_num),
+                0,
+            )
+            self._go_to_search_match(next_idx)
+            self.toast.show_message(
+                f"Termo '{term}' localizado ({len(self._pdf_search_matches)} ocorrência(s)). Exibindo fl. {self._pdf_search_matches[next_idx]['page_number']}."
+            )
+        else:
+            self._pdf_search_idx = -1
+            self.stage_viewport.set_search_match_status(0, 0, visible=True)
+            self._update_current_page_search_highlights()
+            self.toast.show_message(
+                f"Nenhuma ocorrência de '{term}' localizada no texto deste PDF.",
+                severity="warning",
+            )
+
+    def _go_to_search_match(self, match_idx: int) -> None:
+        if not self._pdf_search_matches or match_idx < 0 or match_idx >= len(self._pdf_search_matches):
+            return
+        self._pdf_search_idx = match_idx
+        match = self._pdf_search_matches[match_idx]
+        self.stage_viewport.set_search_match_status(match_idx + 1, len(self._pdf_search_matches), visible=True)
+        if match["page_number"] != self.current_page_num:
+            self.stage_viewport.go_to_page(match["page_number"])
+        else:
+            self._update_current_page_search_highlights()
+
+    def _on_search_next_match(self) -> None:
+        if not self.current_file_path:
+            return
+        if not self._pdf_search_matches and self.stage_viewport.search_input.text().strip():
+            self._on_global_search_submitted(self.stage_viewport.search_input.text())
+            return
+        if not self._pdf_search_matches:
+            return
+        self._pdf_search_idx = (self._pdf_search_idx + 1) % len(self._pdf_search_matches)
+        self._go_to_search_match(self._pdf_search_idx)
+
+    def _on_search_prev_match(self) -> None:
+        if not self.current_file_path:
+            return
+        if not self._pdf_search_matches and self.stage_viewport.search_input.text().strip():
+            self._on_global_search_submitted(self.stage_viewport.search_input.text())
+            return
+        if not self._pdf_search_matches:
+            return
+        self._pdf_search_idx = (self._pdf_search_idx - 1) % len(self._pdf_search_matches)
+        self._go_to_search_match(self._pdf_search_idx)
 
     def _on_nav_view_changed(self, view_name: str) -> None:
         try:
@@ -366,57 +508,51 @@ class MainWindow(QMainWindow):
         self.current_file_hash = ""
         self.current_page_count = 0
         self.active_ner_types = None
+        self._pdf_search_query = ""
+        self._pdf_search_matches = []
+        self._pdf_search_idx = -1
         self.stage_viewport.show_empty_state()
+        self.library_sidebar.file_list.clearSelection()
         self.toast.show_message("Documento descarregado.")
 
-    def _rotate_single_page(self, page_num: int) -> None:
-        if not self.current_file_path:
-            return
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            PDFStructuralEngine.rotate_pages(
-                self.current_file_path, {page_num: 90}, self.current_file_path
-            )
-            self._render_current_page()
-            # Atualiza miniatura da página rotacionada
-            qimg = PDFStructuralEngine.render_thumbnail_qimage(self.current_file_path, page_num, dpi=72)
-            self._on_thumbnails_batch_ready({"file_path": self.current_file_path, "batch": {page_num: qimg}})
-            self.toast.show_message(f"Folha {page_num} rotacionada em 90°.")
-        except Exception as e:
-            logger.exception("Erro ao rotacionar folha:")
-            QMessageBox.warning(self, "Erro ao Rotacionar", str(e))
-        finally:
-            QApplication.restoreOverrideCursor()
-
-    def _delete_single_page(self, page_num: int) -> None:
-        if not self.current_file_path:
-            return
-        if self.current_page_count <= 1:
-            self.toast.show_message("Não é possível excluir a única página do documento.", severity="warning")
-            return
-        confirm = QMessageBox.question(
-            self,
-            "Confirmar Exclusão",
-            f"Deseja excluir permanentemente a folha {page_num} do documento?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-        )
-        if confirm == QMessageBox.StandardButton.Yes:
+    def _on_file_removed_from_library(self, removed_path: str) -> None:
+        is_current = False
+        if self.current_file_path:
             try:
-                PDFStructuralEngine.remove_pages(self.current_file_path, [page_num], self.current_file_path)
-                self.load_pdf_file(self.current_file_path)
-                self.toast.show_message(f"Folha {page_num} excluída com sucesso.")
-            except Exception as e:
-                logger.exception("Erro ao excluir folha:")
-                QMessageBox.warning(self, "Erro ao Excluir Folha", str(e))
+                is_current = (
+                    str(Path(self.current_file_path).resolve()) == str(Path(removed_path).resolve())
+                    or self.current_file_path == removed_path
+                )
+            except Exception:
+                is_current = (self.current_file_path == removed_path)
 
-    # --- Execução das 14 Ferramentas no Worker Assíncrono ---
+        if is_current:
+            self._clear_current_document()
+            self.toast.show_message("Processo removido da biblioteca e fechado.")
+        else:
+            self.toast.show_message("Processo removido da biblioteca.")
+
+    def _resolve_output_path(self, options: Dict[str, Any], default_filename: str, default_ext: str) -> str:
+        custom_out = (options.get("output_path") or "").strip()
+        if custom_out:
+            out_p = Path(custom_out)
+            if out_p.exists() and out_p.is_dir():
+                out_p = out_p / default_filename
+            elif out_p.suffix.lower() != default_ext.lower():
+                out_p = Path(f"{custom_out}{default_ext}")
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            return str(out_p)
+        p = Path(self.current_file_path)
+        return str(p.parent / default_filename)
+
+    # --- Execução das 4 Ferramentas Oficiais no Worker Assíncrono ---
 
     def _execute_tool_task(self, tool_id: str, options: Dict[str, Any]) -> None:
         if JobController.is_running():
             self.toast.show_message("Aguarde a conclusão da tarefa em andamento.", severity="warning")
             return
 
-        if not self.current_file_path and tool_id not in ("merge",):
+        if not self.current_file_path:
             QMessageBox.information(
                 self, "Atenção", "Por favor, abra um documento PDF antes de executar esta ferramenta."
             )
@@ -427,16 +563,6 @@ class MainWindow(QMainWindow):
             "tables": self._run_tables_task,
             "auditner": self._run_ner_task,
             "local-ai": self._run_ai_task,
-            "merge": self._run_merge_task,
-            "compress": self._run_compress_task,
-            "rotate": self._run_rotate_task,
-            "split": self._run_split_task,
-            "redact": self._run_redact_task,
-            "remove-pages": self._run_remove_pages_task,
-            "crop": self._run_crop_task,
-            "compare": self._run_compare_task,
-            "convert": self._run_convert_task,
-            "visual-adjust": self._run_visual_adjust_task,
         }
 
         handler = tool_actions.get(tool_id)
@@ -463,82 +589,141 @@ class MainWindow(QMainWindow):
     ) -> None:
         """Conecta os sinais de progresso, telemetria, conclusão, erro e cancelamento do Modal."""
         self.active_progress_modal = modal
+        self._modal_output_path = output_path
+        self._modal_on_success_custom = on_success_custom
+
         worker.signals.progress.connect(modal.update_progress)
         worker.signals.metrics.connect(modal.update_metrics)
-        if on_success_custom is not None:
-            worker.signals.finished.connect(
-                lambda ok, msg: on_success_custom(modal, ok, msg)
-            )
-        else:
-            worker.signals.finished.connect(
-                lambda ok, msg: self._on_task_finished(modal, ok, output_path)
-            )
-        worker.signals.error.connect(lambda t, d: self._on_task_error(modal, t, d))
+        worker.signals.finished.connect(self._on_worker_finished_slot)
+        worker.signals.error.connect(self._on_worker_error_slot)
 
         modal.pause_toggled.connect(JobController.toggle_pause_current_task)
         modal.cancel_requested.connect(JobController.cancel_current_task)
+
+        if worker._finished_emitted:
+            if worker._error_args is not None:
+                self._on_worker_error_slot(*worker._error_args)
+            else:
+                ok, msg = worker._finished_args or (not worker.is_cancelled, "")
+                self._on_worker_finished_slot(ok, msg)
+            self.drawer_manager.set_executing_state(False)
+            return
+
+        if not worker._started:
+            QTimer.singleShot(0, lambda: JobController.start_worker(worker))
+
         modal.exec()
         self.drawer_manager.set_executing_state(False)
 
     def _run_ocr_task(self, options: Dict[str, Any]) -> None:
+        page_scope = options.get("page_scope", "all")
+        page_range = options.get("page_range", "")
+        selected_pages = parse_page_selection(
+            page_range_str=page_range,
+            total_pages=self.current_page_count,
+            current_page=self.current_page_num,
+            page_scope=page_scope,
+        )
+        if not selected_pages:
+            QMessageBox.warning(
+                self,
+                "Seleção de Páginas Inválida",
+                f"O intervalo de páginas informado é inválido ou está fora do limite do documento (1 a {self.current_page_count}).\n"
+                f"Use formatos como: 1-5, 8, 12-15.",
+            )
+            return
+
+        if len(selected_pages) == self.current_page_count and not options.get("export_only_selected_pages", False):
+            pages_arg = None
+        else:
+            pages_arg = selected_pages
+
         p = Path(self.current_file_path)
-        out_file = str(p.parent / f"{p.stem}_pesquisavel.pdf")
+        out_file = self._resolve_output_path(options, f"{p.stem}_pesquisavel.pdf", ".pdf")
         input_path = self.current_file_path
         file_hash = self.current_file_hash
-        page_count = self.current_page_count
 
-        modal = ProgressModal("Geração de PDF/A Pesquisável", page_count, self)
+        modal = ProgressModal("Geração de PDF/A Pesquisável", len(selected_pages), self)
 
         def task(worker: JobWorker):
             start_t = time.time()
-            OCREngine.generate_searchable_pdf(
-                input_path=input_path,
-                output_path=out_file,
-                lang=options.get("lang", "por"),
-                force_ocr=options.get("force_ocr", False),
-                auto_deskew=options.get("auto_deskew", True),
-                remove_blank=options.get("remove_blank", False),
-                worker=worker,
-            )
+            ocr_kwargs = {
+                "input_path": input_path,
+                "output_path": out_file,
+                "mode": options.get("mode", "hybrid"),
+                "lang": options.get("lang", "por"),
+                "force_ocr": options.get("force_ocr", False),
+                "auto_deskew": options.get("auto_deskew", True),
+                "enable_osd": options.get("enable_osd", True),
+                "remove_blank": options.get("remove_blank", False),
+                "detect_handwriting": options.get("detect_handwriting", True),
+                "pdfa": options.get("pdfa", True),
+                "export_markdown": options.get("export_markdown", False),
+                "acceleration": options.get("acceleration", "auto"),
+                "pages": pages_arg,
+                "export_only_selected_pages": bool(options.get("export_only_selected_pages", False)),
+                "worker": worker,
+            }
+            # Repassa parâmetros completos com suporte reflexivo a variações de assinatura
+            import inspect
+            sig = inspect.signature(OCREngine.generate_searchable_pdf)
+            has_var_kw = any(param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values())
+            call_kwargs = ocr_kwargs if has_var_kw else {k: v for k, v in ocr_kwargs.items() if k in sig.parameters}
+
+            OCREngine.generate_searchable_pdf(**call_kwargs)
             duration_ms = int((time.time() - start_t) * 1000)
             record_audit_log(
                 action="OCR_PDFA_GENERATED",
                 file_name=p.name,
                 file_hash=file_hash,
-                pages_affected=page_count,
+                pages_affected=len(selected_pages),
                 duration_ms=duration_ms,
-                status="SUCCESS",
-                details=f"Saída: {out_file}",
+                status="CANCELLED" if worker.is_cancelled else "SUCCESS",
+                details=f"Saída: {out_file} | Modo: {options.get('mode', 'hybrid')}",
             )
 
-        worker = JobController.submit_task(task)
+        worker = JobController.submit_task(task, start_immediately=False)
         self._bind_modal_worker(modal, worker, out_file)
 
     def _run_tables_task(self, options: Dict[str, Any]) -> None:
+        selected_pages = parse_page_selection(
+            page_range_str=options.get("page_range", ""),
+            total_pages=self.current_page_count,
+            current_page=self.current_page_num,
+            page_scope=options.get("page_scope", "all"),
+        )
+        if not selected_pages:
+            QMessageBox.warning(
+                self,
+                "Seleção de Páginas Inválida",
+                f"O intervalo de páginas informado é inválido ou está fora do limite do documento (1 a {self.current_page_count}).\n"
+                f"Use formatos como: 1-5, 8, 12-15.",
+            )
+            return
+
         p = Path(self.current_file_path)
-        out_xlsx = str(p.parent / f"{p.stem}_tabelas.xlsx")
+        out_xlsx = self._resolve_output_path(options, f"{p.stem}_tabelas.xlsx", ".xlsx")
         input_path = self.current_file_path
         file_hash = self.current_file_hash
-        page_count = self.current_page_count
         method = options.get("method", "lattice")
         add_sum = options.get("add_total_sum", True)
 
-        modal = ProgressModal("Extração Tabular Contábil para Excel", page_count, self)
+        modal = ProgressModal("Extração Tabular Contábil para Excel", len(selected_pages), self)
 
         def task(worker: JobWorker):
             start_t = time.time()
             all_grids = []
             with fitz.open(input_path) as doc:
-                total = len(doc)
-                for idx, page in enumerate(doc):
+                total_sel = len(selected_pages)
+                for step_idx, p_num in enumerate(selected_pages, start=1):
                     if worker.is_cancelled:
                         worker.emit_finished(False, "Operação cancelada.")
                         return
                     worker.check_pause()
-                    p_num = idx + 1
+                    page = doc[p_num - 1]
                     grids = TableExtractor.extract_tables(page, page_number=p_num, method=method)
                     all_grids.extend(grids)
-                    worker.emit_progress(p_num, total, f"Analisando folha {p_num} de {total}...")
+                    worker.emit_progress(step_idx, total_sel, f"Analisando folha {p_num} ({step_idx} de {total_sel})...")
 
             if all_grids:
                 ExcelExporter.export_grids_to_excel(
@@ -552,15 +737,15 @@ class MainWindow(QMainWindow):
                 action="TABLES_EXPORTED_XLSX",
                 file_name=p.name,
                 file_hash=file_hash,
-                pages_affected=len(all_grids),
+                pages_affected=len(selected_pages),
                 duration_ms=duration_ms,
                 status="SUCCESS" if all_grids else "NO_TABLES_FOUND",
-                details=f"Grades extraídas: {len(all_grids)} (modo: {method})",
+                details=f"Grades extraídas: {len(all_grids)} (modo: {method}, páginas processadas: {len(selected_pages)})",
             )
             worker.signals.result_ready.emit({"count": len(all_grids), "path": out_xlsx})
             worker.emit_finished(True, out_xlsx if all_grids else "")
 
-        worker = JobController.submit_task(task)
+        worker = JobController.submit_task(task, start_immediately=False)
 
         def on_tables_done(m: ProgressModal, ok: bool, msg: str):
             m.accept()
@@ -584,14 +769,14 @@ class MainWindow(QMainWindow):
 
     def _run_ner_task(self, options: Dict[str, Any]) -> None:
         allowed: Set[str] = set()
-        if options.get("CPF", True):
+        if options.get("scan_cpf", True):
             allowed.add("CPF")
-        if options.get("CNPJ", True):
+        if options.get("scan_cnpj", True):
             allowed.add("CNPJ")
-        if options.get("MONETARY", True):
-            allowed.add("MONETARY")
-        if options.get("MATRICULA", True):
-            allowed.add("MATRICULA")
+        if options.get("scan_valor", True):
+            allowed.add("VALOR_BRL")
+        if options.get("scan_data", True):
+            allowed.add("DATA")
 
         if not allowed:
             QMessageBox.warning(self, "AuditNER", "Selecione ao menos uma classe de entidade para rastrear.")
@@ -642,7 +827,7 @@ class MainWindow(QMainWindow):
             )
             worker.emit_finished(True, str(len(all_entities)))
 
-        worker = JobController.submit_task(task)
+        worker = JobController.submit_task(task, start_immediately=False)
 
         def on_ner_done(m: ProgressModal, ok: bool, count_str: str):
             m.accept()
@@ -661,428 +846,109 @@ class MainWindow(QMainWindow):
 
     def _run_ai_task(self, options: Dict[str, Any]) -> None:
         custom_prompt = options.get("custom_prompt", "")
+        page_scope = options.get("page_scope") or options.get("scope", "current")
+        page_range = options.get("page_range", "")
         input_path = self.current_file_path
-        page_num = self.current_page_num
-        file_name = Path(input_path).name
-        file_hash = self.current_file_hash
-
-        modal = ProgressModal(f"Transcrição VLM — Folha {page_num}", 1, self)
-
-        def task(worker: JobWorker):
-            start_t = time.time()
-            worker.emit_progress(0, 1, f"Renderizando folha {page_num} e aplicando regras institucionais...")
-            with fitz.open(input_path) as doc:
-                pix = doc[page_num - 1].get_pixmap(dpi=150)
-                img_bytes = pix.tobytes("png")
-
-            res_text = LocalAIEngine.transcribe_with_rules(img_bytes, custom_prompt)
-            duration_ms = int((time.time() - start_t) * 1000)
-            record_audit_log(
-                action="LOCAL_AI_TRANSCRIPTION",
-                file_name=file_name,
-                file_hash=file_hash,
-                pages_affected=1,
-                duration_ms=duration_ms,
-                status="SUCCESS",
-                details=f"Folha {page_num} processada.",
-            )
-            worker.emit_progress(1, 1, "Transcrição concluída.")
-            worker.emit_finished(True, res_text)
-
-        worker = JobController.submit_task(task)
-
-        def on_ai_done(m: ProgressModal, ok: bool, res_text: str):
-            m.accept()
-            if ok and res_text:
-                QMessageBox.information(self, "Transcrição com IA Especialista", res_text)
-
-        self._bind_modal_worker(modal, worker, input_path, on_success_custom=on_ai_done)
-
-    def _run_merge_task(self, options: Dict[str, Any]) -> None:
-        files, _ = QFileDialog.getOpenFileNames(
-            self, "Selecionar PDFs para Unir (mínimo 2 arquivos)", "", "Arquivos PDF (*.pdf)"
-        )
-        if not files:
-            return
-        if len(files) < 2:
-            QMessageBox.warning(self, "Unir PDF", "Selecione pelo menos 2 arquivos PDF para unificar.")
-            return
-
-        out_merged = str(Path(files[0]).parent / "processo_unificado.pdf")
-        modal = ProgressModal("Unificando Documentos PDF", len(files), self)
-
-        def task(worker: JobWorker):
-            start_t = time.time()
-            worker.emit_progress(1, len(files), "Mesclando volumes preservando árvores de metadados...")
-            PDFStructuralEngine.merge_pdfs(files, out_merged)
-            duration_ms = int((time.time() - start_t) * 1000)
-            record_audit_log(
-                action="PDF_MERGE",
-                file_name=Path(out_merged).name,
-                file_hash="",
-                pages_affected=len(files),
-                duration_ms=duration_ms,
-                status="SUCCESS",
-                details=f"Unificados {len(files)} arquivos em {out_merged}",
-            )
-            worker.emit_progress(len(files), len(files), "Unificação concluída.")
-            worker.emit_finished(True, out_merged)
-
-        worker = JobController.submit_task(task)
-        self._bind_modal_worker(modal, worker, out_merged)
-
-    def _run_compress_task(self, options: Dict[str, Any]) -> None:
-        p = Path(self.current_file_path)
-        out_comp = str(p.parent / f"{p.stem}_otimizado_SEI.pdf")
-        input_path = self.current_file_path
-        file_hash = self.current_file_hash
-        page_count = self.current_page_count
-        level = options.get("level", "balanced")
-
-        modal = ProgressModal("Compressão Inteligente para SEI-Rio", page_count, self)
-
-        def task(worker: JobWorker):
-            start_t = time.time()
-            worker.emit_progress(1, page_count, f"Otimizando streams e objetos (nível: {level})...")
-            reduction = PDFCompressor.compress_pdf(input_path, out_comp, level=level)
-            duration_ms = int((time.time() - start_t) * 1000)
-            record_audit_log(
-                action="PDF_COMPRESS",
-                file_name=p.name,
-                file_hash=file_hash,
-                pages_affected=page_count,
-                duration_ms=duration_ms,
-                status="SUCCESS",
-                details=f"Nível: {level} | Redução: {reduction}%",
-            )
-            worker.emit_progress(page_count, page_count, f"Redução alcançada: {reduction}%")
-            worker.emit_finished(True, f"{reduction}")
-
-        worker = JobController.submit_task(task)
-
-        def on_comp_done(m: ProgressModal, ok: bool, reduction_str: str):
-            m.accept()
-            if ok:
-                self.load_pdf_file(out_comp)
-                self.toast.show_message(f"PDF otimizado com {reduction_str}% de redução de tamanho!")
-
-        self._bind_modal_worker(modal, worker, out_comp, on_success_custom=on_comp_done)
-
-    def _run_rotate_task(self, options: Dict[str, Any]) -> None:
-        deg = int(options.get("degrees", 90))
-        all_pages = bool(options.get("all_pages", False))
-        rot_dict = (
-            {i: deg for i in range(1, self.current_page_count + 1)}
-            if all_pages
-            else {self.current_page_num: deg}
-        )
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            start_t = time.time()
-            PDFStructuralEngine.rotate_pages(self.current_file_path, rot_dict, self.current_file_path)
-            duration_ms = int((time.time() - start_t) * 1000)
-            record_audit_log(
-                action="PDF_ROTATE",
-                file_name=Path(self.current_file_path).name,
-                file_hash=self.current_file_hash,
-                pages_affected=len(rot_dict),
-                duration_ms=duration_ms,
-                status="SUCCESS",
-                details=f"Graus: {deg}° | Páginas: {len(rot_dict)}",
-            )
-            self._render_current_page()
-            self._load_grid_thumbnails_async(self.current_file_path, self.current_page_count)
-            self.toast.show_message(f"Rotação de {deg}° aplicada em {len(rot_dict)} folha(s).")
-        finally:
-            QApplication.restoreOverrideCursor()
-
-    def _run_split_task(self, options: Dict[str, Any]) -> None:
-        per_vol = max(1, int(options.get("pages_per_volume", 50)))
-        ranges = []
-        for start in range(1, self.current_page_count + 1, per_vol):
-            end = min(start + per_vol - 1, self.current_page_count)
-            ranges.append((start, end))
-
-        input_path = self.current_file_path
-        file_name = Path(input_path).name
-        file_hash = self.current_file_hash
-        out_dir = str(Path(input_path).parent / "volumes_divididos")
-
-        modal = ProgressModal("Dividindo Processo em Volumes", len(ranges), self)
-
-        def task(worker: JobWorker):
-            start_t = time.time()
-            worker.emit_progress(1, len(ranges), f"Fracionando em {len(ranges)} volume(s)...")
-            files = PDFStructuralEngine.split_pdf(input_path, ranges, out_dir)
-            duration_ms = int((time.time() - start_t) * 1000)
-            record_audit_log(
-                action="PDF_SPLIT",
-                file_name=file_name,
-                file_hash=file_hash,
-                pages_affected=self.current_page_count,
-                duration_ms=duration_ms,
-                status="SUCCESS",
-                details=f"{len(files)} volumes gerados em {out_dir}",
-            )
-            worker.emit_progress(len(ranges), len(ranges), "Divisão concluída.")
-            worker.emit_finished(True, str(len(files)))
-
-        worker = JobController.submit_task(task)
-
-        def on_split_done(m: ProgressModal, ok: bool, count_str: str):
-            m.accept()
-            if ok:
-                self.toast.show_message(
-                    f"{count_str} volumes gerados com sucesso!",
-                    action_label="Abrir Pasta",
-                    action_fn=lambda: self._safe_open_external(out_dir),
-                )
-
-        self._bind_modal_worker(modal, worker, out_dir, on_success_custom=on_split_done)
-
-    def _run_redact_task(self, options: Dict[str, Any]) -> None:
-        p = Path(self.current_file_path)
-        out_redact = str(p.parent / f"{p.stem}_tarjado_LGPD.pdf")
-        input_path = self.current_file_path
+        p = Path(input_path)
+        file_name = p.name
         file_hash = self.current_file_hash
         page_count = self.current_page_count
 
-        modal = ProgressModal("Tarjamento Definitivo LGPD (CPF/CNPJ)", page_count, self)
-
-        def task(worker: JobWorker):
-            start_t = time.time()
-            worker.emit_progress(1, page_count, "Rastreando CPFs e CNPJs para supressão física...")
-            entities = AuditNER.scan_document(input_path, allowed_types={"CPF", "CNPJ"})
-            cpf_bboxes: Dict[int, List] = {}
-            for ent in entities:
-                cpf_bboxes.setdefault(ent.page_number, []).append(ent.bbox)
-
-            if cpf_bboxes:
-                PDFStructuralEngine.redact_areas(input_path, cpf_bboxes, out_redact)
-                duration_ms = int((time.time() - start_t) * 1000)
-                record_audit_log(
-                    action="LGPD_REDACTION",
-                    file_name=p.name,
-                    file_hash=file_hash,
-                    pages_affected=len(cpf_bboxes),
-                    duration_ms=duration_ms,
-                    status="SUCCESS",
-                    details=f"Entidades tarjadas: {len(entities)}",
-                )
-                worker.emit_progress(page_count, page_count, "Tarjamento concluído.")
-                worker.emit_finished(True, out_redact)
-            else:
-                worker.emit_finished(True, "")
-
-        worker = JobController.submit_task(task)
-
-        def on_redact_done(m: ProgressModal, ok: bool, out_path: str):
-            m.accept()
-            if not ok:
-                return
-            if out_path and Path(out_path).is_file():
-                self.load_pdf_file(out_path)
-                self.toast.show_message("Tarjamento definitivo LGPD aplicado com sucesso!")
-            else:
-                QMessageBox.information(
-                    self, "Tarjamento LGPD", "Nenhum CPF ou CNPJ válido foi localizado para tarjamento neste PDF."
-                )
-
-        self._bind_modal_worker(modal, worker, out_redact, on_success_custom=on_redact_done)
-
-    def _run_remove_pages_task(self, options: Dict[str, Any]) -> None:
-        marked = {i for i, c in self.stage_viewport.page_grid.cards.items() if c.is_deleted}
-        if options.get("remove_blank", False):
-            QApplication.setOverrideCursor(Qt.WaitCursor)
-            try:
-                blanks = OCREngine.detect_blank_pages(self.current_file_path)
-                marked.update(blanks)
-            finally:
-                QApplication.restoreOverrideCursor()
-
-        pages_to_remove = sorted(marked)
-        if not pages_to_remove:
-            QMessageBox.information(
-                self,
-                "Remover Páginas",
-                "Nenhuma página marcada para remoção no Grid (e nenhuma página em branco detectada).",
-            )
-            return
-
-        if len(pages_to_remove) >= self.current_page_count:
+        selected_pages = parse_page_selection(
+            page_range_str=page_range,
+            total_pages=self.current_page_count,
+            current_page=self.current_page_num,
+            page_scope=page_scope,
+        )
+        if not selected_pages:
             QMessageBox.warning(
                 self,
-                "Operação Inválida",
-                "Não é permitido remover todas as páginas do documento.",
+                "Seleção de Páginas Inválida",
+                f"O intervalo de páginas informado é inválido ou está fora do limite do documento (1 a {self.current_page_count}).\n"
+                f"Use formatos como: 1-5, 8, 12-15.",
             )
             return
 
-        start_t = time.time()
-        PDFStructuralEngine.remove_pages(
-            self.current_file_path, pages_to_remove, self.current_file_path
-        )
-        duration_ms = int((time.time() - start_t) * 1000)
-        record_audit_log(
-            action="PDF_REMOVE_PAGES",
-            file_name=Path(self.current_file_path).name,
-            file_hash=self.current_file_hash,
-            pages_affected=len(pages_to_remove),
-            duration_ms=duration_ms,
-            status="SUCCESS",
-            details=f"Páginas removidas: {pages_to_remove}",
-        )
-        self.load_pdf_file(self.current_file_path)
-        self.toast.show_message(f"{len(pages_to_remove)} folha(s) removida(s) com sucesso.")
+        if page_scope in ("all", "custom") or len(selected_pages) > 1 or bool(page_range.strip()):
+            suffix = "_transcricao_completa.md" if (page_scope == "all" and len(selected_pages) == page_count) else "_transcricao_selecao.md"
+            out_md = self._resolve_output_path(options, f"{p.stem}{suffix}", ".md")
+            modal = ProgressModal("Transcrição com IA (VLM)", len(selected_pages), self)
 
-    def _run_crop_task(self, options: Dict[str, Any]) -> None:
-        p = Path(self.current_file_path)
-        out_crop = str(p.parent / f"{p.stem}_recortado.pdf")
-        margin_mm = float(options.get("margin_mm", 10.0))
-
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            start_t = time.time()
-            PDFStructuralEngine.crop_uniform_margins_mm(
-                self.current_file_path, out_crop, margin_mm=margin_mm
-            )
-            duration_ms = int((time.time() - start_t) * 1000)
-            record_audit_log(
-                action="PDF_CROP_MARGINS",
-                file_name=p.name,
-                file_hash=self.current_file_hash,
-                pages_affected=self.current_page_count,
-                duration_ms=duration_ms,
-                status="SUCCESS",
-                details=f"Margem uniforme recortada: {margin_mm} mm",
-            )
-            self.load_pdf_file(out_crop)
-            self.toast.show_message(f"Margens de {margin_mm:.0f} mm retificadas com sucesso!")
-        finally:
-            QApplication.restoreOverrideCursor()
-
-    def _run_compare_task(self, options: Dict[str, Any]) -> None:
-        file_b, _ = QFileDialog.getOpenFileName(
-            self, "Selecionar Segunda Versão do PDF para Comparar", "", "Arquivos PDF (*.pdf)"
-        )
-        if not file_b:
-            return
-
-        input_a = self.current_file_path
-        modal = ProgressModal("Comparando Versões do Documento", self.current_page_count, self)
-
-        def task(worker: JobWorker):
-            start_t = time.time()
-            worker.emit_progress(1, self.current_page_count, "Calculando hashes e diferenças por página...")
-            res = PDFComparator.compare_documents(input_a, file_b)
-            duration_ms = int((time.time() - start_t) * 1000)
-            record_audit_log(
-                action="PDF_COMPARE",
-                file_name=Path(input_a).name,
-                file_hash=self.current_file_hash,
-                pages_affected=res["modified_pages_count"],
-                duration_ms=duration_ms,
-                status="SUCCESS",
-                details=f"Comparado com {Path(file_b).name}: {res['modified_pages_count']} modificadas",
-            )
-            worker.signals.result_ready.emit(res)
-            worker.emit_progress(self.current_page_count, self.current_page_count, "Comparação concluída.")
-            worker.emit_finished(True, "")
-
-        worker = JobController.submit_task(task)
-        compare_result: Dict[str, Any] = {}
-
-        def capture_result(data: dict):
-            compare_result.update(data)
-
-        worker.signals.result_ready.connect(capture_result)
-
-        def on_compare_done(m: ProgressModal, ok: bool, _msg: str):
-            m.accept()
-            if ok and compare_result:
-                mod_pages = [str(d["page_number"]) for d in compare_result.get("page_diffs", [])]
-                mod_summary = ", ".join(mod_pages[:20]) + ("..." if len(mod_pages) > 20 else "")
-                QMessageBox.information(
-                    self,
-                    "Resultado da Comparação de Versões",
-                    f"Arquivo Base: {Path(input_a).name} ({compare_result['pages_a']} fls)\n"
-                    f"Arquivo Comparado: {Path(file_b).name} ({compare_result['pages_b']} fls)\n\n"
-                    f"• Hash SHA-256 idêntico: {'Sim' if compare_result['exact_hash_match'] else 'Não'}\n"
-                    f"• Páginas idênticas: {compare_result['identical_pages_count']}\n"
-                    f"• Páginas modificadas: {compare_result['modified_pages_count']}"
-                    + (f"\n• Folhas com divergência: {mod_summary}" if mod_summary else ""),
+            def task(worker: JobWorker):
+                start_t = time.time()
+                LocalAIEngine.transcribe_document(
+                    input_path=input_path,
+                    output_md_path=out_md,
+                    custom_prompt=custom_prompt,
+                    pages=selected_pages,
+                    worker=worker,
                 )
+                duration_ms = int((time.time() - start_t) * 1000)
+                record_audit_log(
+                    action="LOCAL_AI_DOCUMENT_TRANSCRIPTION",
+                    file_name=file_name,
+                    file_hash=file_hash,
+                    pages_affected=len(selected_pages),
+                    duration_ms=duration_ms,
+                    status="CANCELLED" if worker.is_cancelled else "SUCCESS",
+                    details=f"Arquivo gerado: {out_md}",
+                )
+                worker.emit_finished(not worker.is_cancelled, out_md)
 
-        self._bind_modal_worker(modal, worker, input_a, on_success_custom=on_compare_done)
+            worker = JobController.submit_task(task, start_immediately=False)
 
-    def _run_convert_task(self, options: Dict[str, Any]) -> None:
-        p = Path(self.current_file_path)
-        fmt = options.get("format", "txt")
-        out_path = str(p.parent / f"{p.stem}_exportado.{fmt}")
-        input_path = self.current_file_path
-        file_hash = self.current_file_hash
-        page_count = self.current_page_count
+            def on_ai_all_done(m: ProgressModal, ok: bool, md_file: str):
+                m.accept()
+                if ok and md_file and Path(md_file).is_file():
+                    self.toast.show_message(
+                        "Transcrição com IA concluída com sucesso!",
+                        action_label="Abrir Markdown",
+                        action_fn=lambda: self._safe_open_external(md_file),
+                    )
 
-        modal = ProgressModal(f"Exportando Documento para {fmt.upper()}", page_count, self)
+            self._bind_modal_worker(modal, worker, out_md, on_success_custom=on_ai_all_done)
 
-        def task(worker: JobWorker):
-            start_t = time.time()
-            worker.emit_progress(1, page_count, f"Extraindo conteúdo para formato {fmt.upper()}...")
-            if fmt == "docx":
-                PDFStructuralEngine.export_to_docx(input_path, out_path)
-            else:
-                full_text = PDFStructuralEngine.extract_text(input_path)
-                with open(out_path, "w", encoding="utf-8") as f:
-                    f.write(full_text)
+        else:
+            target_page = selected_pages[0]
+            out_md = self._resolve_output_path(options, f"{p.stem}_folha_{target_page}_transcricao.md", ".md")
+            modal = ProgressModal(f"Transcrição VLM — Folha {target_page}", 1, self)
 
-            duration_ms = int((time.time() - start_t) * 1000)
-            record_audit_log(
-                action=f"PDF_CONVERT_{fmt.upper()}",
-                file_name=p.name,
-                file_hash=file_hash,
-                pages_affected=page_count,
-                duration_ms=duration_ms,
-                status="SUCCESS",
-                details=f"Exportado para {out_path}",
-            )
-            worker.emit_progress(page_count, page_count, "Exportação concluída.")
-            worker.emit_finished(True, out_path)
+            def task(worker: JobWorker):
+                start_t = time.time()
+                worker.emit_progress(0, 1, f"Renderizando folha {target_page} em 200 DPI e aplicando IA...")
+                with fitz.open(input_path) as doc:
+                    pix = doc[target_page - 1].get_pixmap(dpi=200)
+                    img_bytes = pix.tobytes("png")
 
-        worker = JobController.submit_task(task)
-        self._bind_modal_worker(modal, worker, out_path)
+                res_text = LocalAIEngine.transcribe_with_rules(img_bytes, custom_prompt)
 
-    def _run_visual_adjust_task(self, options: Dict[str, Any]) -> None:
-        p = Path(self.current_file_path)
-        out_adj = str(p.parent / f"{p.stem}_ajuste_visual.pdf")
-        input_path = self.current_file_path
-        file_hash = self.current_file_hash
-        page_count = self.current_page_count
-        denoise = options.get("denoise", True)
-        auto_deskew = options.get("auto_deskew", True)
+                # Grava transcrição em formato Markdown ao lado do PDF
+                try:
+                    Path(out_md).write_text(res_text, encoding="utf-8")
+                except Exception as ex:
+                    logger.warning(f"Não foi possível gravar markdown da folha {target_page}: {ex}")
 
-        modal = ProgressModal("Ajuste Visual (Contraste e Deskew)", page_count, self)
+                duration_ms = int((time.time() - start_t) * 1000)
+                record_audit_log(
+                    action="LOCAL_AI_TRANSCRIPTION",
+                    file_name=file_name,
+                    file_hash=file_hash,
+                    pages_affected=1,
+                    duration_ms=duration_ms,
+                    status="SUCCESS",
+                    details=f"Folha {target_page} processada. Saída: {out_md}",
+                )
+                worker.emit_progress(1, 1, "Transcrição concluída.")
+                worker.emit_finished(True, res_text)
 
-        def task(worker: JobWorker):
-            start_t = time.time()
-            OCREngine.visual_adjust_pdf(
-                input_path=input_path,
-                output_path=out_adj,
-                denoise=denoise,
-                auto_deskew=auto_deskew,
-                worker=worker,
-            )
-            duration_ms = int((time.time() - start_t) * 1000)
-            record_audit_log(
-                action="VISUAL_ADJUST_PDF",
-                file_name=p.name,
-                file_hash=file_hash,
-                pages_affected=page_count,
-                duration_ms=duration_ms,
-                status="SUCCESS",
-                details=f"Denoise: {denoise} | Deskew: {auto_deskew}",
-            )
+            worker = JobController.submit_task(task, start_immediately=False)
 
-        worker = JobController.submit_task(task)
-        self._bind_modal_worker(modal, worker, out_adj)
+            def on_ai_done(m: ProgressModal, ok: bool, res_text: str):
+                m.accept()
+                if ok and res_text:
+                    QMessageBox.information(self, "Transcrição com IA Especialista", res_text)
+
+            self._bind_modal_worker(modal, worker, input_path, on_success_custom=on_ai_done)
 
     def _safe_open_external(self, path: str) -> None:
         """Abre um arquivo ou diretório no sistema operacional com tratamento de exceções."""
@@ -1095,6 +961,23 @@ class MainWindow(QMainWindow):
         except Exception as e:
             logger.error(f"Erro ao abrir caminho externo {path}: {e}")
             QMessageBox.warning(self, "Erro ao Abrir Arquivo", str(e))
+
+    @Slot(bool, str)
+    def _on_worker_finished_slot(self, ok: bool, msg: str) -> None:
+        modal = self.active_progress_modal
+        if modal is None:
+            return
+        if self._modal_on_success_custom is not None:
+            self._modal_on_success_custom(modal, ok, msg)
+        else:
+            self._on_task_finished(modal, ok, self._modal_output_path)
+
+    @Slot(str, str)
+    def _on_worker_error_slot(self, title: str, details: str) -> None:
+        modal = self.active_progress_modal
+        if modal is None:
+            return
+        self._on_task_error(modal, title, details)
 
     def _on_task_finished(self, modal: ProgressModal, success: bool, output_path: str) -> None:
         modal.accept()

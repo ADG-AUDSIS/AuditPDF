@@ -12,10 +12,17 @@ import fitz
 import pytesseract
 from PIL import Image
 
+from src.config.constants import resolve_tesseract_cmd
 from src.utils.formatters import parse_brazilian_currency_to_float
 from src.utils.image_helpers import pixmap_to_opencv
 
 logger = logging.getLogger("AuditPDF.TableExtractor")
+
+# Configuração automática do executável do Tesseract
+_tess_cmd = resolve_tesseract_cmd()
+if _tess_cmd:
+    pytesseract.pytesseract.tesseract_cmd = _tess_cmd
+
 
 @dataclass
 class TableCell:

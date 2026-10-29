@@ -92,7 +92,7 @@ class AuditNER:
         """
         text = page.get_text("text")
         entities: List[NEREntity] = []
-        active_types = allowed_types or {"CPF", "CNPJ", "VALOR_BRL", "DATA"}
+        active_types = allowed_types if allowed_types is not None else {"CPF", "CNPJ", "VALOR_BRL", "DATA"}
 
         re_cpf = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
         re_cnpj = re.compile(r"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b")
@@ -103,6 +103,8 @@ class AuditNER:
             for m in re_cpf.finditer(text):
                 raw = m.group()
                 is_valid = cls.validate_cpf_modulo11(raw)
+                if not is_valid:
+                    continue
                 bboxes = page.search_for(raw)
                 bbox = tuple(bboxes[0]) if bboxes else (0.0, 0.0, 0.0, 0.0)
                 entities.append(
@@ -120,6 +122,8 @@ class AuditNER:
             for m in re_cnpj.finditer(text):
                 raw = m.group()
                 is_valid = cls.validate_cnpj_modulo11(raw)
+                if not is_valid:
+                    continue
                 bboxes = page.search_for(raw)
                 bbox = tuple(bboxes[0]) if bboxes else (0.0, 0.0, 0.0, 0.0)
                 entities.append(

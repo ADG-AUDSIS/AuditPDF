@@ -1,5 +1,5 @@
 """
-Painel 1 da Gaveta Direita: Catálogo das 14 Ferramentas com Busca (drawer_catalogue).
+Painel 1 da Gaveta Direita: Catálogo das 4 Ferramentas Essenciais (IA & Auditoria) com Busca (drawer_catalogue).
 AuditPDF - CGM-Rio.
 Utiliza ícones vetoriais SVG e padronização visual da CGM.
 """
@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal
 
 from src.config.constants import TOOLS_CATALOG, TOOL_GROUPS
-from src.utils.system_info import get_current_process_memory_mb
+from src.core.memory_governor import MemoryGovernor
 from src.ui.components.icon_provider import IconProvider
 
 class ToolItemWidget(QFrame):
@@ -99,7 +99,7 @@ class DrawerCatalogue(QWidget):
 
         sb_layout.addLayout(status_row)
 
-        ram_mb = get_current_process_memory_mb()
+        ram_mb = int(MemoryGovernor.get_pipeline_rss_mb())
         self.lbl_ram_status = QLabel(f"Memória RAM em uso: {ram_mb} MB / 2.000 MB")
         self.lbl_ram_status.setObjectName("StatusHeaderSub")
         sb_layout.addWidget(self.lbl_ram_status)
@@ -109,19 +109,20 @@ class DrawerCatalogue(QWidget):
         # 2. Campo de Busca Instantânea de Ferramentas
         self.search_tools = QLineEdit()
         self.search_tools.setObjectName("ToolFilterInput")
-        self.search_tools.setPlaceholderText("Filtrar ferramentas (ex: ocr, excel, girar)...")
+        self.search_tools.setPlaceholderText("Filtrar ferramentas (ex: ocr, ia, manuscritos, pdf/a)...")
         self.search_tools.setMinimumHeight(34)
         self.search_tools.setClearButtonEnabled(True)
         self.search_tools.textChanged.connect(self.filter_tools)
         layout.addWidget(self.search_tools)
 
-        # 3. Lista Rolável Agrupada das 14 Ferramentas
+        # 3. Lista Rolável Agrupada das 4 Ferramentas Essenciais (IA & Auditoria)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setStyleSheet("background: transparent; border: none;")
+        scroll.setObjectName("CatalogueScrollArea")
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
         container = QWidget()
-        container.setStyleSheet("background: transparent;")
+        container.setObjectName("CatalogueContainer")
         self.container_layout = QVBoxLayout(container)
         self.container_layout.setContentsMargins(0, 0, 2, 0)
         self.container_layout.setSpacing(10)
@@ -142,9 +143,9 @@ class DrawerCatalogue(QWidget):
             self.group_sections.append((group_lbl, group_items))
 
         self.lbl_empty_filter = QLabel("Nenhuma ferramenta encontrada com este termo.")
+        self.lbl_empty_filter.setObjectName("CatalogueEmptyFilter")
         self.lbl_empty_filter.setAlignment(Qt.AlignCenter)
         self.lbl_empty_filter.setWordWrap(True)
-        self.lbl_empty_filter.setStyleSheet("color: #64748b; padding: 20px 8px; font-style: italic;")
         self.lbl_empty_filter.setVisible(False)
         self.container_layout.addWidget(self.lbl_empty_filter)
 
@@ -154,7 +155,7 @@ class DrawerCatalogue(QWidget):
 
     def refresh_ram(self) -> None:
         """Atualiza o contador de RAM no cabeçalho."""
-        ram_mb = get_current_process_memory_mb()
+        ram_mb = int(MemoryGovernor.get_pipeline_rss_mb())
         self.lbl_ram_status.setText(f"Memória RAM em uso: {ram_mb} MB / 2.000 MB")
 
     def filter_tools(self, query: str) -> None:

@@ -20,8 +20,9 @@ class UserSettings(BaseModel):
     max_recent_files: int = Field(default=10, description="Quantidade máxima de arquivos no histórico")
     
     # OCR e PDF/A
+    ocr_mode: str = Field(default="hybrid", description="Modo de OCR: fast, hybrid ou accurate")
     ocr_language: str = Field(default="por", description="Idioma padrão do Tesseract: por, eng, etc.")
-    pdfa_conformance: str = Field(default="PDF/A-1b", description="Perfil de preservação digital")
+    pdfa_conformance: str = Field(default="PDF/A-2b", description="Perfil de preservação digital")
     auto_deskew_default: bool = Field(default=True, description="Habilitar correção de inclinação por padrão")
     remove_blank_pages_default: bool = Field(default=False, description="Descartar páginas em branco automaticamente")
     
@@ -29,8 +30,10 @@ class UserSettings(BaseModel):
     excel_auto_sum: bool = Field(default=True, description="Inserir linha de total =SOMA() em tabelas contábeis")
     excel_open_after_export: bool = Field(default=False, description="Abrir o Excel automaticamente após exportar")
     
-    # IA Local
-    selected_model_path: str = Field(default="models/qwen2.5-vl-3b-q4_k_m.gguf", description="Caminho do modelo GGUF")
+    # IA Local e VLM
+    selected_model_path: str = Field(default="models/4B.gguf", description="Caminho do modelo GGUF")
+    vlm_acceleration: str = Field(default="auto", description="Aceleração de hardware VLM: auto, cpu ou gpu")
+    vlm_model_variant: str = Field(default="4B", description="Variante do modelo VLM local (2B, 4B, 8B)")
     active_prompt_rules: List[str] = Field(
         default_factory=lambda: ["KEEP_LAYOUT", "STRIP_HEADERS", "TRANSCRIBE_HAND", "STANDARDIZE_CURR"],
         description="Códigos das regras institucionais ativas"
@@ -43,6 +46,17 @@ class UserSettings(BaseModel):
         self.recent_files.insert(0, p)
         if len(self.recent_files) > self.max_recent_files:
             self.recent_files = self.recent_files[:self.max_recent_files]
+        self.save()
+
+    def remove_recent_file(self, file_path: str) -> None:
+        try:
+            resolved = str(Path(file_path).resolve())
+        except Exception:
+            resolved = str(file_path)
+        self.recent_files = [
+            f for f in self.recent_files
+            if f != file_path and f != resolved and str(Path(f).resolve()) != resolved
+        ]
         self.save()
 
     def save(self) -> None:

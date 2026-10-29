@@ -1,14 +1,14 @@
 """
-Motor estrutural de manipulação de PDF baseado no PyMuPDF C-API (MuPDF 1.24+).
-Executa merge, split, rotate, crop, remoção e renderização sem perda visual (SAD v1.0 / RF04).
-Implementa gravação atômica via arquivo temporário e os.replace para evitar bloqueios no Windows NTFS.
+Motor estrutural de inspeção e renderização de PDF baseado no PyMuPDF C-API (MuPDF 1.24+).
+Provê inspeção de metadados, extração de texto e renderização de páginas e miniaturas
+em alta performance para os componentes de visualização e workers de IA.
+(Operações genéricas de edição de documentos foram descontinuadas do escopo).
 AuditPDF - CGM-Rio.
 """
 import os
-import uuid
 import fitz
 import logging
-from typing import List, Tuple, Dict, Optional, Any
+from typing import Dict, Optional, Any, List, Tuple
 from pathlib import Path
 from PySide6.QtGui import QPixmap, QImage
 
@@ -101,195 +101,52 @@ class PDFStructuralEngine:
             return "\n--- PÁGINA ---\n".join([page.get_text() for page in doc])
 
     @staticmethod
-    def export_to_docx(file_path: str, output_path: str) -> str:
-        """Exporta o conteúdo textual página a página para documento Microsoft Word (.docx)."""
-        import docx
-
-        out = Path(output_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        word_doc = docx.Document()
-        word_doc.add_heading(f"Transcrição Documental — {Path(file_path).name}", level=1)
-
+    def extract_page_words(file_path: str, page_number: int) -> List[Dict[str, Any]]:
+        """Extrai palavras individuais com caixas delimitadoras e posições estruturais na página."""
         with fitz.open(file_path) as doc:
-            total = len(doc)
+            if page_number < 1 or page_number > len(doc):
+                return []
+            raw_words = doc[page_number - 1].get_text("words")
+            return [
+                {
+                    "bbox": (float(w[0]), float(w[1]), float(w[2]), float(w[3])),
+                    "text": str(w[4]),
+                    "block_no": int(w[5]),
+                    "line_no": int(w[6]),
+                    "word_no": int(w[7]),
+                }
+                for w in raw_words
+                if len(w) >= 8 and str(w[4]).strip()
+            ]
+
+    @staticmethod
+    def search_page_text(file_path: str, page_number: int, query: str) -> List[Tuple[float, float, float, float]]:
+        """Busca ocorrências de texto na página especificada e retorna seus bounding boxes."""
+        if not query or not query.strip():
+            return []
+        with fitz.open(file_path) as doc:
+            if page_number < 1 or page_number > len(doc):
+                return []
+            rects = doc[page_number - 1].search_for(query.strip())
+            return [
+                (float(r.x0), float(r.y0), float(r.x1), float(r.y1))
+                for r in rects
+                if r.width > 0 and r.height > 0
+            ]
+
+    @staticmethod
+    def search_document_text(file_path: str, query: str) -> List[Dict[str, Any]]:
+        """Busca ocorrências de texto em todo o documento, retornando página e bounding box de cada uma."""
+        if not query or not query.strip():
+            return []
+        results: List[Dict[str, Any]] = []
+        with fitz.open(file_path) as doc:
             for idx, page in enumerate(doc):
-                word_doc.add_heading(f"Folha {idx + 1} de {total}", level=2)
-                text = page.get_text("text").strip()
-                if text:
-                    for paragraph in text.split("\n\n"):
-                        cleaned = paragraph.strip()
-                        if cleaned:
-                            word_doc.add_paragraph(cleaned)
-                else:
-                    word_doc.add_paragraph("[Folha sem camada de texto extraível — execute OCR se necessário]")
-                if idx < total - 1:
-                    word_doc.add_page_break()
-
-        word_doc.save(str(out))
-        logger.info(f"Exportação Word (.docx) concluída: {output_path}")
-        return str(out)
-
-    @staticmethod
-    def merge_pdfs(input_paths: List[str], output_path: str) -> str:
-        """Une múltiplos arquivos PDF preservando todos os streams originais intactos."""
-        if not input_paths:
-            raise ValueError("Nenhum arquivo fornecido para fusão.")
-
-        out = Path(output_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        tmp_out = out.parent / f".tmp_merge_{uuid.uuid4().hex}.pdf"
-
-        merged_doc = fitz.open()
-        try:
-            for path in input_paths:
-                with fitz.open(path) as doc:
-                    merged_doc.insert_pdf(doc)
-            # Salva com deflate=True para otimização sem recompressão com perdas
-            merged_doc.save(str(tmp_out), deflate=True, garbage=3)
-        finally:
-            merged_doc.close()
-
-        PDFStructuralEngine._atomic_save_closed_source(tmp_out, out)
-        logger.info(f"Fusão de {len(input_paths)} PDFs concluída: {output_path}")
-        return str(out)
-
-    @staticmethod
-    def split_pdf(
-        input_path: str,
-        ranges: List[Tuple[int, int]],
-        output_dir: str,
-        base_name: Optional[str] = None,
-    ) -> List[str]:
-        """Divide o PDF em volumes menores a partir de intervalos de folhas (1-based)."""
-        p = Path(input_path)
-        out_dir = Path(output_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        name_prefix = base_name or p.stem
-
-        created_files = []
-        with fitz.open(input_path) as src_doc:
-            total_pages = len(src_doc)
-            for i, (start_pg, end_pg) in enumerate(ranges, 1):
-                s_idx = max(0, start_pg - 1)
-                e_idx = min(total_pages - 1, end_pg - 1)
-                if s_idx > e_idx:
-                    continue
-
-                sub_doc = fitz.open()
-                try:
-                    sub_doc.insert_pdf(src_doc, from_page=s_idx, to_page=e_idx)
-                    out_file = out_dir / f"{name_prefix}_Vol_{i}_Fls_{start_pg}-{end_pg}.pdf"
-                    sub_doc.save(str(out_file), deflate=True)
-                    created_files.append(str(out_file))
-                finally:
-                    sub_doc.close()
-
-        logger.info(f"Divisão concluída: {len(created_files)} arquivos gerados.")
-        return created_files
-
-    @staticmethod
-    def rotate_pages(
-        input_path: str,
-        rotations: Dict[int, int], # {page_number_1based: rotation_degrees (90, 180, 270)}
-        output_path: str,
-    ) -> str:
-        """Aplica rotação estrutural sem recodificar imagens, com substituição atômica."""
-        out = Path(output_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        tmp_out = out.parent / f".tmp_rot_{uuid.uuid4().hex}.pdf"
-
-        with fitz.open(input_path) as doc:
-            for page_num, deg in rotations.items():
-                idx = page_num - 1
-                if 0 <= idx < len(doc):
-                    current_rot = doc[idx].rotation
-                    doc[idx].set_rotation((current_rot + deg) % 360)
-            doc.save(str(tmp_out), deflate=True)
-
-        return PDFStructuralEngine._atomic_save_closed_source(tmp_out, out)
-
-    @staticmethod
-    def remove_pages(input_path: str, pages_to_remove: List[int], output_path: str) -> str:
-        """Remove páginas indicadas (1-based) mantendo a integridade do arquivo, com substituição atômica."""
-        out = Path(output_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        tmp_out = out.parent / f".tmp_rem_{uuid.uuid4().hex}.pdf"
-
-        remove_indices = sorted(list({p - 1 for p in pages_to_remove}), reverse=True)
-        with fitz.open(input_path) as doc:
-            if len(remove_indices) >= len(doc):
-                raise ValueError("Não é permitido remover todas as páginas do documento.")
-            for idx in remove_indices:
-                if 0 <= idx < len(doc):
-                    doc.delete_page(idx)
-            doc.save(str(tmp_out), deflate=True, garbage=3)
-
-        return PDFStructuralEngine._atomic_save_closed_source(tmp_out, out)
-
-    @staticmethod
-    def crop_margins(
-        input_path: str,
-        crop_boxes: Dict[int, Tuple[float, float, float, float]], # {page_1based: (x0, y0, x1, y1)}
-        output_path: str,
-    ) -> str:
-        """Ajusta as margens (cropbox) das páginas indicadas com substituição atômica."""
-        out = Path(output_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        tmp_out = out.parent / f".tmp_crop_{uuid.uuid4().hex}.pdf"
-
-        with fitz.open(input_path) as doc:
-            for page_num, rect in crop_boxes.items():
-                idx = page_num - 1
-                if 0 <= idx < len(doc):
-                    doc[idx].set_cropbox(fitz.Rect(rect))
-            doc.save(str(tmp_out), deflate=True)
-
-        return PDFStructuralEngine._atomic_save_closed_source(tmp_out, out)
-
-    @staticmethod
-    def crop_uniform_margins_mm(
-        input_path: str,
-        output_path: str,
-        margin_mm: float = 10.0,
-        pages: Optional[List[int]] = None,
-    ) -> str:
-        """Recorta uma margem uniforme em milímetros em todas as páginas (ou páginas selecionadas)."""
-        pts = max(0.0, float(margin_mm) * 72.0 / 25.4)
-        crop_boxes: Dict[int, Tuple[float, float, float, float]] = {}
-
-        with fitz.open(input_path) as doc:
-            target_pages = pages or list(range(1, len(doc) + 1))
-            for p_num in target_pages:
-                idx = p_num - 1
-                if 0 <= idx < len(doc):
-                    r = doc[idx].rect
-                    if (r.width - 2 * pts) > 50 and (r.height - 2 * pts) > 50:
-                        crop_boxes[p_num] = (r.x0 + pts, r.y0 + pts, r.x1 - pts, r.y1 - pts)
-
-        if not crop_boxes:
-            return str(output_path)
-        return PDFStructuralEngine.crop_margins(input_path, crop_boxes, output_path)
-
-    @staticmethod
-    def redact_areas(
-        input_path: str,
-        redactions: Dict[int, List[Tuple[float, float, float, float]]], # {page_1based: [(x0,y0,x1,y1)]}
-        output_path: str,
-    ) -> str:
-        """Aplica tarjamento digital permanente (redaction) na camada visual e OCR com substituição atômica."""
-        out = Path(output_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        tmp_out = out.parent / f".tmp_red_{uuid.uuid4().hex}.pdf"
-
-        with fitz.open(input_path) as doc:
-            for page_num, bboxes in redactions.items():
-                idx = page_num - 1
-                if 0 <= idx < len(doc):
-                    page = doc[idx]
-                    for bbox in bboxes:
-                        rect = fitz.Rect(bbox)
-                        page.add_redact_annot(rect, fill=(0, 0, 0)) # Tarja preta definitiva
-                    page.apply_redactions()
-            doc.save(str(tmp_out), deflate=True, garbage=3)
-
-        return PDFStructuralEngine._atomic_save_closed_source(tmp_out, out)
+                rects = page.search_for(query.strip())
+                for r in rects:
+                    if r.width > 0 and r.height > 0:
+                        results.append({
+                            "page_number": idx + 1,
+                            "bbox": (float(r.x0), float(r.y0), float(r.x1), float(r.y1)),
+                        })
+        return results

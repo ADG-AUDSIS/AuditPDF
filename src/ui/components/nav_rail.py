@@ -3,11 +3,11 @@ Coluna 1: Trilho lateral de ícones de navegação (Nav Rail - 64px).
 AuditPDF - CGM-Rio.
 Utiliza ícones vetoriais SVG e branding oficial do losango.
 """
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QPushButton, QLabel, QFrame, QSizePolicy
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QFrame, QSizePolicy
 from PySide6.QtCore import Qt, Signal, QSize
 
 from src.config.constants import APP_VERSION
-from src.ui.components.icon_provider import IconProvider
+from src.ui.components.icon_provider import IconProvider, BrandMark
 
 class NavRail(QWidget):
     """Trilho lateral com ícones principais de navegação e branding oficial."""
@@ -28,23 +28,29 @@ class NavRail(QWidget):
         # 1. Ícone do Losango CGM no Topo com "AuditPDF" embaixo
         self.brand_btn = QPushButton()
         self.brand_btn.setObjectName("NavBrandBtn")
-        self.brand_btn.setMinimumSize(52, 54)
+        self.brand_btn.setFixedSize(52, 62)
         self.brand_btn.setToolTip("AuditPDF — Início / Catálogo de Ferramentas")
         self.brand_btn.setCursor(Qt.PointingHandCursor)
 
         b_layout = QVBoxLayout(self.brand_btn)
-        b_layout.setContentsMargins(0, 2, 0, 2)
+        b_layout.setContentsMargins(2, 4, 2, 4)
         b_layout.setSpacing(2)
-        b_layout.setAlignment(Qt.AlignCenter)
 
-        logo_lbl = QLabel()
-        logo_lbl.setAlignment(Qt.AlignCenter)
-        logo_lbl.setPixmap(IconProvider.get_diamond_logo_pixmap(size=30))
-        b_layout.addWidget(logo_lbl)
+        # Losango vetorial dedicado (não sofre corte e repassa eventos de clique)
+        self.logo_mark = BrandMark(size=32, parent=self.brand_btn)
+        self.logo_mark.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+
+        logo_row = QHBoxLayout()
+        logo_row.setContentsMargins(0, 0, 0, 0)
+        logo_row.addStretch(1)
+        logo_row.addWidget(self.logo_mark)
+        logo_row.addStretch(1)
+        b_layout.addLayout(logo_row)
 
         name_lbl = QLabel("AuditPDF")
         name_lbl.setObjectName("NavBrandLabel")
         name_lbl.setAlignment(Qt.AlignCenter)
+        name_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         b_layout.addWidget(name_lbl)
 
         self.brand_btn.clicked.connect(lambda: self.set_active_view("home"))

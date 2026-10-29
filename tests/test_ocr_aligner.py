@@ -1,0 +1,256 @@
+"""
+Testes unitários para o motor de alinhamento espacial OCR Híbrido (aligner.py).
+AuditPDF - CGM-Rio.
+"""
+import numpy as np
+import pytest
+
+from src.engines.ocr.aligner import (
+    align_vlm_to_tesseract_block,
+    detect_horizontal_text_bands,
+    interpolate_words_in_bbox,
+    layout_orphan_block_lines,
+    normalize_token_for_match,
+    tokenize_vlm_text,
+)
+from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrWord
+
+
+class TestOcrAlignerTokenization:
+    """Valida funções puras de higienização e normalização de tokens."""
+
+    def test_normalize_token_punctuation_stripping(self):
+        assert normalize_token_for_match("Prefeitura,") == "prefeitura"
+        assert normalize_token_for_match("(Rio)") == "rio"
+        assert normalize_token_for_match("«Processo»") == "processo"
+        assert normalize_token_for_match("---") == "---"
+        assert normalize_token_for_match("") == ""
+
+    def test_tokenize_vlm_text_strips_code_blocks_and_fences(self):
+        """Descarta blocos de código markdown e marcadores residuais mantendo texto útil."""
+        text_with_code = "Despacho do Prefeito ```bloco de codigo``` Rio de Janeiro"
+        tokens = tokenize_vlm_text(text_with_code)
+        assert tokens == ["Despacho", "do", "Prefeito", "Rio", "de", "Janeiro"]
+
+        clean_text = "Despacho do Secretário Municipal"
+        assert tokenize_vlm_text(clean_text) == ["Despacho", "do", "Secretário", "Municipal"]
+        assert tokenize_vlm_text("") == []
+
+
+class TestOcrAlignerMatching:
+    """Valida casamento difflib: equal, replace 1:1, replace N:M, insert e delete."""
+
+    def test_equal_matching_preserves_tesseract_bbox(self):
+        """Casamento 1:1 ('equal'): preserva exatamente a caixa do Tesseract."""
+        w1 = OcrWord(text="Prefeitura", bbox=BBox(10.0, 20.0, 90.0, 40.0), confidence=88.0, line_index=0)
+        w2 = OcrWord(text="do", bbox=BBox(95.0, 20.0, 115.0, 40.0), confidence=92.0, line_index=0)
+        w3 = OcrWord(text="Rio", bbox=BBox(120.0, 20.0, 160.0, 40.0), confidence=90.0, line_index=0)
+
+        line = OcrLine(words=[w1, w2, w3], bbox=BBox(10.0, 20.0, 160.0, 40.0), line_index=0)
+        block = OcrBlock(block_id=1, lines=[line], bbox=BBox(10.0, 20.0, 160.0, 40.0))
+
+        vlm_transcription = "Prefeitura do Rio"
+        result_lines = align_vlm_to_tesseract_block(block, vlm_transcription)
+
+        assert len(result_lines) == 1
+        res_words = result_lines[0].words
+        assert len(res_words) == 3
+
+        assert [w.text for w in res_words] == ["Prefeitura", "do", "Rio"]
+        assert res_words[0].bbox.as_tuple() == (10.0, 20.0, 90.0, 40.0)
+        assert res_words[1].bbox.as_tuple() == (95.0, 20.0, 115.0, 40.0)
+        assert res_words[2].bbox.as_tuple() == (120.0, 20.0, 160.0, 40.0)
+        assert all(w.source == "vlm_aligned" for w in res_words)
+
+    def test_replace_1_to_1_preserves_original_bbox(self):
+        """Substituição 1:1 ('replace'): corrige erro 'Prefeltura' -> 'Prefeitura' mantendo a caixa original."""
+        w1 = OcrWord(text="Prefeltura", bbox=BBox(10.0, 20.0, 90.0, 40.0), confidence=70.0, line_index=0)
+        w2 = OcrWord(text="do", bbox=BBox(95.0, 20.0, 115.0, 40.0), confidence=95.0, line_index=0)
+        w3 = OcrWord(text="Rio", bbox=BBox(120.0, 20.0, 160.0, 40.0), confidence=95.0, line_index=0)
+
+        line = OcrLine(words=[w1, w2, w3], bbox=BBox(10.0, 20.0, 160.0, 40.0), line_index=0)
+        block = OcrBlock(block_id=1, lines=[line], bbox=BBox(10.0, 20.0, 160.0, 40.0))
+
+        vlm_transcription = "Prefeitura do Rio"
+        result_lines = align_vlm_to_tesseract_block(block, vlm_transcription)
+
+        assert len(result_lines) == 1
+        res_words = result_lines[0].words
+        assert len(res_words) == 3
+
+        assert res_words[0].text == "Prefeitura"
+        # Deve preservar exatamente a caixa original de 'Prefeltura'
+        assert res_words[0].bbox.as_tuple() == (10.0, 20.0, 90.0, 40.0)
+        assert res_words[0].source == "vlm_aligned"
+        assert res_words[1].bbox.as_tuple() == (95.0, 20.0, 115.0, 40.0)
+        assert res_words[2].bbox.as_tuple() == (120.0, 20.0, 160.0, 40.0)
+
+    def test_vlm_corrects_and_expands_rio_to_rio_de_janeiro(self):
+        """VLM expande 'Rio' para 'Rio de Janeiro': palavras originais mantêm bboxes e palavras extras são inseridas."""
+        w1 = OcrWord(text="Prefeitura", bbox=BBox(10.0, 20.0, 90.0, 40.0), confidence=90.0, line_index=0)
+        w2 = OcrWord(text="do", bbox=BBox(95.0, 20.0, 115.0, 40.0), confidence=90.0, line_index=0)
+        w3 = OcrWord(text="Rio", bbox=BBox(120.0, 20.0, 160.0, 40.0), confidence=90.0, line_index=0)
+
+        line = OcrLine(words=[w1, w2, w3], bbox=BBox(10.0, 20.0, 160.0, 40.0), line_index=0)
+        block = OcrBlock(block_id=1, lines=[line], bbox=BBox(10.0, 20.0, 160.0, 40.0))
+
+        vlm_transcription = "Prefeitura do Rio de Janeiro"
+        result_lines = align_vlm_to_tesseract_block(block, vlm_transcription)
+
+        assert len(result_lines) == 1
+        res_words = result_lines[0].words
+        assert len(res_words) == 5
+        assert [w.text for w in res_words] == ["Prefeitura", "do", "Rio", "de", "Janeiro"]
+
+        # 3 primeiras palavras preservam as caixas originais do Tesseract
+        assert res_words[0].bbox.as_tuple() == (10.0, 20.0, 90.0, 40.0)
+        assert res_words[1].bbox.as_tuple() == (95.0, 20.0, 115.0, 40.0)
+        assert res_words[2].bbox.as_tuple() == (120.0, 20.0, 160.0, 40.0)
+
+        # Palavras inseridas possuem source='vlm_interpolated' e width > 0
+        assert res_words[3].source == "vlm_interpolated"
+        assert res_words[4].source == "vlm_interpolated"
+        assert res_words[3].bbox.width > 0.0
+        assert res_words[4].bbox.width > 0.0
+
+    def test_replace_n_to_m_redistributes_proportionally(self):
+        """Substituição N:M: redistribui proporcionalmente ao tamanho dos tokens dentro dos limites [x0, x1]."""
+        w1 = OcrWord(text="Proc", bbox=BBox(100.0, 50.0, 180.0, 70.0), confidence=75.0, line_index=0)
+        w2 = OcrWord(text="Adm", bbox=BBox(190.0, 50.0, 300.0, 70.0), confidence=75.0, line_index=0)
+
+        line = OcrLine(words=[w1, w2], bbox=BBox(100.0, 50.0, 300.0, 70.0), line_index=0)
+        block = OcrBlock(block_id=1, lines=[line], bbox=BBox(100.0, 50.0, 300.0, 70.0))
+
+        vlm_transcription = "Processo Administrativo Municipal"
+        result_lines = align_vlm_to_tesseract_block(block, vlm_transcription)
+
+        assert len(result_lines) == 1
+        res_words = result_lines[0].words
+        assert len(res_words) == 3
+        assert [w.text for w in res_words] == ["Processo", "Administrativo", "Municipal"]
+
+        # Todas as palavras devem estar contidas no intervalo [100.0, 300.0] e sem largura zero
+        for w in res_words:
+            assert w.bbox.x0 >= 100.0
+            assert w.bbox.x1 <= 300.0
+            assert w.bbox.width > 0.0
+
+        # Palavra mais longa ('Administrativo', 14 chars) deve ter largura maior que 'Processo' (8 chars)
+        w_proc = res_words[0]
+        w_adm = res_words[1]
+        w_mun = res_words[2]
+        assert w_adm.bbox.width > w_proc.bbox.width
+        assert w_adm.bbox.width > w_mun.bbox.width
+
+        # Ordem geométrica da esquerda para a direita
+        assert w_proc.bbox.x1 <= w_adm.bbox.x0
+        assert w_adm.bbox.x1 <= w_mun.bbox.x0
+
+    def test_insert_word_interpolates_within_bounds(self):
+        """Inserção ('insert'): token extra gerado pelo VLM é interpolado mantendo limites e width > 0."""
+        w1 = OcrWord(text="Prefeitura", bbox=BBox(100.0, 50.0, 200.0, 70.0), confidence=90.0, line_index=0)
+        w2 = OcrWord(text="Rio", bbox=BBox(250.0, 50.0, 300.0, 70.0), confidence=90.0, line_index=0)
+
+        line = OcrLine(words=[w1, w2], bbox=BBox(100.0, 50.0, 300.0, 70.0), line_index=0)
+        block = OcrBlock(block_id=1, lines=[line], bbox=BBox(100.0, 50.0, 300.0, 70.0))
+
+        vlm_transcription = "Prefeitura do Rio"
+        result_lines = align_vlm_to_tesseract_block(block, vlm_transcription)
+
+        assert len(result_lines) == 1
+        res_words = result_lines[0].words
+        assert len(res_words) == 3
+        assert [w.text for w in res_words] == ["Prefeitura", "do", "Rio"]
+
+        w_do = res_words[1]
+        assert w_do.text == "do"
+        assert w_do.source == "vlm_interpolated"
+        assert w_do.bbox.width > 0.0
+        assert w_do.bbox.x0 >= 200.0
+        assert w_do.bbox.x1 <= 250.0
+
+    def test_delete_discards_noise_tokens(self):
+        """Exclusão ('delete'): descarta tokens espúrios do Tesseract não confirmados pelo VLM."""
+        w1 = OcrWord(text="Prefeitura", bbox=BBox(100.0, 50.0, 180.0, 70.0), confidence=90.0, line_index=0)
+        w_noise = OcrWord(text="||||", bbox=BBox(185.0, 50.0, 200.0, 70.0), confidence=25.0, line_index=0)
+        w2 = OcrWord(text="do", bbox=BBox(205.0, 50.0, 225.0, 70.0), confidence=90.0, line_index=0)
+        w3 = OcrWord(text="Rio", bbox=BBox(230.0, 50.0, 280.0, 70.0), confidence=90.0, line_index=0)
+
+        line = OcrLine(words=[w1, w_noise, w2, w3], bbox=BBox(100.0, 50.0, 280.0, 70.0), line_index=0)
+        block = OcrBlock(block_id=1, lines=[line], bbox=BBox(100.0, 50.0, 280.0, 70.0))
+
+        vlm_transcription = "Prefeitura do Rio"
+        result_lines = align_vlm_to_tesseract_block(block, vlm_transcription)
+
+        assert len(result_lines) == 1
+        res_words = result_lines[0].words
+        assert len(res_words) == 3
+        assert [w.text for w in res_words] == ["Prefeitura", "do", "Rio"]
+        assert all(w.text != "||||" for w in res_words)
+
+
+class TestOcrAlignerOrphanBlocks:
+    """Valida estruturação de blocos órfãos (manuscritos, carimbos sem Tesseract)."""
+
+    def test_layout_orphan_block_lines_with_synthetic_crop(self):
+        """Detecta faixas de tinta e cria OcrLines com source='vlm_orphan' dentro do BBox."""
+        block_box = BBox(100.0, 200.0, 500.0, 320.0)
+        vlm_text = "Despacho favorável\nEm 27/10/2026"
+
+        # Crop sintético branco de 120x400 com duas faixas pretas horizontais
+        crop = np.full((120, 400, 3), 255, dtype=np.uint8)
+        crop[20:40, 50:350] = 0   # Primeira linha de texto
+        crop[70:90, 50:350] = 0   # Segunda linha de texto
+
+        lines = layout_orphan_block_lines(block_box, vlm_text, crop_bgr=crop)
+
+        assert len(lines) == 2
+        assert lines[0].text == "Despacho favorável"
+        assert lines[1].text == "Em 27/10/2026"
+
+        all_words = [w for l in lines for w in l.words]
+        assert len(all_words) == 4
+        for w in all_words:
+            assert w.source == "vlm_orphan"
+            assert w.bbox.width > 0.0
+            assert w.bbox.x0 >= block_box.x0
+            assert w.bbox.x1 <= block_box.x1
+            assert w.bbox.y0 >= block_box.y0
+            assert w.bbox.y1 <= block_box.y1
+
+        # A primeira linha deve estar geometricamente acima da segunda
+        assert lines[0].bbox.y1 <= lines[1].bbox.y0
+
+    def test_layout_orphan_block_lines_uniform_fallback(self):
+        """Quando crop_bgr é None, particiona uniformemente a altura do BBox."""
+        block_box = BBox(100.0, 200.0, 500.0, 320.0)
+        vlm_text = "Linha Um\nLinha Dois"
+
+        lines = layout_orphan_block_lines(block_box, vlm_text, crop_bgr=None)
+
+        assert len(lines) == 2
+        assert lines[0].text == "Linha Um"
+        assert lines[1].text == "Linha Dois"
+        for l in lines:
+            assert l.bbox.x0 == 100.0
+            assert l.bbox.x1 == 500.0
+            assert all(w.source == "vlm_orphan" for w in l.words)
+
+    def test_align_vlm_delegates_to_orphan_when_block_has_no_words(self):
+        """align_vlm_to_tesseract_block delega para layout_orphan_block_lines se words=[]"""
+        block_box = BBox(50.0, 50.0, 400.0, 150.0)
+        block = OcrBlock(block_id=1, lines=[], bbox=block_box, is_orphan=True)
+
+        lines = align_vlm_to_tesseract_block(block, "Anotação manuscrita\nAssinatura do fiscal")
+        assert len(lines) == 2
+        assert all(w.source == "vlm_orphan" for l in lines for w in l.words)
+
+    def test_align_vlm_empty_text_returns_original_lines(self):
+        """Se o VLM retornar texto vazio, preserva as linhas originais do Tesseract."""
+        w = OcrWord(text="Original", bbox=BBox(10.0, 10.0, 80.0, 30.0), confidence=95.0)
+        orig_line = OcrLine(words=[w], bbox=BBox(10.0, 10.0, 80.0, 30.0))
+        block = OcrBlock(block_id=1, lines=[orig_line], bbox=BBox(10.0, 10.0, 80.0, 30.0))
+
+        result_lines = align_vlm_to_tesseract_block(block, "")
+        assert len(result_lines) == 1
+        assert result_lines[0].words[0].text == "Original"

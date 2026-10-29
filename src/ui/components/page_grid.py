@@ -1,5 +1,5 @@
 """
-Grid interativo e responsivo de miniaturas de páginas com rotação e exclusão (SAD v1.0 / 5.3.2).
+Grid interativo e responsivo de miniaturas de páginas (SAD v1.0 / 5.3.2).
 AuditPDF - CGM-Rio.
 Utiliza ícones vetoriais SVG e reflui colunas dinamicamente conforme a largura da janela.
 """
@@ -9,14 +9,15 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QFrame
 )
 from PySide6.QtCore import Qt, Signal, QSize
-from PySide6.QtGui import QPixmap, QImage
+from PySide6.QtGui import QPixmap, QImage, QMouseEvent
 
 from src.ui.components.icon_provider import IconProvider
 
+
 class PageThumbnailCard(QFrame):
-    """Card individual de uma folha no grid com botões de ação rápida e ícones SVG."""
-    rotate_clicked = Signal(int) # page_number
-    delete_clicked = Signal(int)
+    """Card individual de uma folha no grid com visualização em alta fidelidade e ícones SVG."""
+    rotate_clicked = Signal(int)  # Mantido por compatibilidade de interface
+    delete_clicked = Signal(int)  # Mantido por compatibilidade de interface
     view_clicked = Signal(int)
     select_toggled = Signal(int, bool)
 
@@ -31,12 +32,13 @@ class PageThumbnailCard(QFrame):
         self.setProperty("deleted", "false")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setFixedSize(162, 222)
+        self.setCursor(Qt.PointingHandCursor)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(5)
 
-        # 1. Miniatura
+        # 1. Miniatura da página
         self.thumb_label = QLabel("Carregando...")
         self.thumb_label.setProperty("class", "ThumbnailPreview")
         self.thumb_label.setProperty("deleted", "false")
@@ -46,81 +48,48 @@ class PageThumbnailCard(QFrame):
             self.set_pixmap(pixmap)
         layout.addWidget(self.thumb_label)
 
-        # 2. Barra de Ações Rápidas com Ícones SVG (Girar, Excluir, Visualizar)
+        # 2. Barra inferior: Rótulo da folha à esquerda e botão de ampliação à direita
         actions_layout = QHBoxLayout()
-        actions_layout.setContentsMargins(2, 0, 2, 0)
+        actions_layout.setContentsMargins(4, 0, 4, 0)
         actions_layout.setSpacing(4)
 
-        self.btn_rotate = QPushButton()
-        self.btn_rotate.setProperty("class", "ThumbActionBtn")
-        self.btn_rotate.setFixedSize(26, 26)
-        self.btn_rotate.setIcon(IconProvider.get_icon("rotate-cw", color="#293241", size=13))
-        self.btn_rotate.setIconSize(QSize(13, 13))
-        self.btn_rotate.setToolTip("Girar folha em 90°")
-        self.btn_rotate.setCursor(Qt.PointingHandCursor)
-        self.btn_rotate.clicked.connect(lambda: self.rotate_clicked.emit(self.page_number))
-        actions_layout.addWidget(self.btn_rotate)
+        self.page_badge = QLabel(f"Fls. {self.page_number}")
+        self.page_badge.setProperty("class", "ThumbPageBadge")
+        actions_layout.addWidget(self.page_badge)
 
-        self.btn_delete = QPushButton()
-        self.btn_delete.setProperty("class", "ThumbActionDangerBtn")
-        self.btn_delete.setFixedSize(26, 26)
-        self.btn_delete.setIcon(IconProvider.get_icon("trash-2", color="#b91c1c", size=13))
-        self.btn_delete.setIconSize(QSize(13, 13))
-        self.btn_delete.setToolTip("Marcar / Desmarcar para exclusão")
-        self.btn_delete.setCursor(Qt.PointingHandCursor)
-        self.btn_delete.clicked.connect(self._toggle_delete)
-        actions_layout.addWidget(self.btn_delete)
+        actions_layout.addStretch()
 
         self.btn_view = QPushButton()
         self.btn_view.setProperty("class", "ThumbActionBtn")
         self.btn_view.setFixedSize(26, 26)
         self.btn_view.setIcon(IconProvider.get_icon("maximize-2", color="#293241", size=13))
         self.btn_view.setIconSize(QSize(13, 13))
-        self.btn_view.setToolTip("Ampliar folha no visualizador central")
+        self.btn_view.setToolTip("Ampliar folha no visualizador central (duplo clique)")
         self.btn_view.setCursor(Qt.PointingHandCursor)
         self.btn_view.clicked.connect(lambda: self.view_clicked.emit(self.page_number))
         actions_layout.addWidget(self.btn_view)
 
-        actions_layout.addStretch()
-
-        self.page_badge = QLabel(f"Fls. {self.page_number}")
-        self.page_badge.setStyleSheet("font-size: 11px; font-weight: 700; color: #293241;")
-        actions_layout.addWidget(self.page_badge)
-
         layout.addLayout(actions_layout)
 
     def set_pixmap(self, pixmap: Union[QPixmap, QImage]) -> None:
+        """Define o pixmap ou imagem da miniatura."""
         if isinstance(pixmap, QImage):
             qpix = QPixmap.fromImage(pixmap)
         else:
             qpix = pixmap
         if qpix and not qpix.isNull():
             self._cached_pixmap = qpix.scaled(142, 156, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            if not self.is_deleted:
-                self.thumb_label.setText("")
-                self.thumb_label.setPixmap(self._cached_pixmap)
+            self.thumb_label.setText("")
+            self.thumb_label.setPixmap(self._cached_pixmap)
 
-    def _toggle_delete(self) -> None:
-        self.is_deleted = not self.is_deleted
-        del_str = "true" if self.is_deleted else "false"
-        self.setProperty("deleted", del_str)
-        self.thumb_label.setProperty("deleted", del_str)
-
-        if self.is_deleted:
-            self.thumb_label.setPixmap(QPixmap())
-            self.thumb_label.setText("Marcada\np/ Exclusão")
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        """Duplo clique no card abre a página no visualizador A4."""
+        if event.button() == Qt.LeftButton:
+            self.view_clicked.emit(self.page_number)
+            event.accept()
         else:
-            if self._cached_pixmap is not None:
-                self.thumb_label.setText("")
-                self.thumb_label.setPixmap(self._cached_pixmap)
-            else:
-                self.thumb_label.setText(f"Folha {self.page_number}")
+            super().mouseDoubleClickEvent(event)
 
-        self.style().unpolish(self)
-        self.style().polish(self)
-        self.thumb_label.style().unpolish(self.thumb_label)
-        self.thumb_label.style().polish(self.thumb_label)
-        self.delete_clicked.emit(self.page_number)
 
 class PageGridWorkspace(QScrollArea):
     """Grid assíncrono e responsivo de miniaturas de páginas."""
@@ -134,7 +103,7 @@ class PageGridWorkspace(QScrollArea):
         self.setWidgetResizable(True)
 
         self.container = QWidget()
-        self.container.setStyleSheet("background: transparent;")
+        self.container.setObjectName("PageGridContainer")
         self.grid_layout = QGridLayout(self.container)
         self.grid_layout.setContentsMargins(18, 18, 18, 18)
         self.grid_layout.setSpacing(14)
@@ -155,7 +124,7 @@ class PageGridWorkspace(QScrollArea):
         """Calcula dinamicamente a quantidade de colunas com base na largura útil do viewport."""
         vp_width = self.viewport().width() if self.viewport() else self.width()
         available = max(180, vp_width - 36)
-        card_slot = 162 + 14 # largura do card + espaçamento
+        card_slot = 162 + 14  # largura do card + espaçamento
         return max(1, available // card_slot)
 
     def _reflow_grid(self, cols: int) -> None:

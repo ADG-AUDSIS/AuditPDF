@@ -5,7 +5,7 @@ AuditPDF - CGM-Rio.
 import logging
 import time
 from typing import Callable, Any, Optional
-from PySide6.QtCore import QObject, Signal, QRunnable, Slot
+from PySide6.QtCore import QObject, Signal, QRunnable, Slot, QThreadPool
 
 from src.core.thread_pool import CentralThreadPool
 from src.core.memory_governor import MemoryGovernor
@@ -27,7 +27,7 @@ class JobWorker(QRunnable):
 
     def __init__(self, task_fn: Callable[..., Any], *args, **kwargs):
         super().__init__()
-        self.setAutoDelete(True)
+        self.setAutoDelete(False)
         self.task_fn = task_fn
         self.args = args
         self.kwargs = kwargs
@@ -36,7 +36,10 @@ class JobWorker(QRunnable):
         self.is_cancelled = False
         self.is_paused = False
         self.is_running = False
+        self._started: bool = False
         self._finished_emitted = False
+        self._finished_args: Optional[tuple[bool, str]] = None
+        self._error_args: Optional[tuple[str, str]] = None
         self.start_time = time.time()
         self.processed_count = 0
 
@@ -81,10 +84,12 @@ class JobWorker(QRunnable):
         """Emite o sinal de conclusão garantindo disparo único."""
         if not self._finished_emitted:
             self._finished_emitted = True
+            self._finished_args = (success, output_msg)
             self.signals.finished.emit(success, output_msg)
 
     @Slot()
     def run(self) -> None:
+        self._started = True
         self.is_running = True
         self.start_time = time.time()
         try:
@@ -94,6 +99,7 @@ class JobWorker(QRunnable):
                 self.emit_finished(not self.is_cancelled, out_str)
         except Exception as e:
             logger.exception("Erro não interceptado durante execução do worker:")
+            self._error_args = ("Erro de Processamento", str(e))
             self.signals.error.emit("Erro de Processamento", str(e))
             self.emit_finished(False, str(e))
         finally:
@@ -104,11 +110,25 @@ class JobController:
     _current_worker: Optional[JobWorker] = None
 
     @classmethod
-    def submit_task(cls, task_fn: Callable[..., Any], *args, **kwargs) -> JobWorker:
+    def get_pool(cls) -> QThreadPool:
+        """Retorna a instância global do QThreadPool."""
+        return CentralThreadPool.get_instance()
+
+    @classmethod
+    def start_worker(cls, worker: JobWorker) -> None:
+        """Inicia um JobWorker previamente criado no QThreadPool global."""
+        if not worker._started and not worker._finished_emitted:
+            worker._started = True
+            cls._current_worker = worker
+            cls.get_pool().start(worker)
+
+    @classmethod
+    def submit_task(cls, task_fn: Callable[..., Any], *args, start_immediately: bool = True, **kwargs) -> JobWorker:
         """Cria e submete uma tarefa para o QThreadPool global."""
         worker = JobWorker(task_fn, *args, **kwargs)
         cls._current_worker = worker
-        CentralThreadPool.get_instance().start(worker)
+        if start_immediately:
+            cls.start_worker(worker)
         return worker
 
     @classmethod

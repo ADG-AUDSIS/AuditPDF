@@ -53,6 +53,9 @@ coverage.xml
 # Dados locais de execução, checkpoints e auditoria
 .audit_job/
 *.log
+*.db
+*.db-wal
+*.db-shm
 local_cache/
 tmp/
 temp/

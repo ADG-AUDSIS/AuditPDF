@@ -14,7 +14,7 @@ from PySide6.QtGui import QPixmap, QImage, QFontMetrics
 
 from src.ui.components.a4_viewer import A4DocumentViewer
 from src.ui.components.page_grid import PageGridWorkspace
-from src.ui.components.icon_provider import IconProvider
+from src.ui.components.icon_provider import IconProvider, BrandMark
 from src.engines.audit_ner import NEREntity
 
 class StageViewport(QWidget):
@@ -25,6 +25,8 @@ class StageViewport(QWidget):
     clear_file_requested = Signal()
     search_changed = Signal(str)
     search_submitted = Signal(str)
+    search_next_requested = Signal()
+    search_prev_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -67,12 +69,39 @@ class StageViewport(QWidget):
 
         self.search_input = QLineEdit()
         self.search_input.setObjectName("GlobalSearchInput")
-        self.search_input.setPlaceholderText("Buscar texto no processo ou filtrar ferramentas... (Ctrl+K)")
+        self.search_input.setPlaceholderText("Pesquisar no PDF (Ctrl+F) ou filtrar ferramentas (Ctrl+K)...")
         self.search_input.setMinimumHeight(34)
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self.search_changed.emit)
         self.search_input.returnPressed.connect(lambda: self.search_submitted.emit(self.search_input.text()))
         top_layout.addWidget(self.search_input, stretch=1)
+
+        self.lbl_search_matches = QLabel("")
+        self.lbl_search_matches.setProperty("class", "PageBadge")
+        self.lbl_search_matches.setVisible(False)
+        top_layout.addWidget(self.lbl_search_matches)
+
+        self.btn_search_prev = QPushButton()
+        self.btn_search_prev.setProperty("class", "ViewerBtnIcon")
+        self.btn_search_prev.setFixedSize(30, 30)
+        self.btn_search_prev.setIcon(IconProvider.get_icon("chevron-left", color="#293241", size=15))
+        self.btn_search_prev.setIconSize(QSize(15, 15))
+        self.btn_search_prev.setToolTip("Ocorrência anterior no documento (Shift+F3)")
+        self.btn_search_prev.setCursor(Qt.PointingHandCursor)
+        self.btn_search_prev.setVisible(False)
+        self.btn_search_prev.clicked.connect(self.search_prev_requested.emit)
+        top_layout.addWidget(self.btn_search_prev)
+
+        self.btn_search_next = QPushButton()
+        self.btn_search_next.setProperty("class", "ViewerBtnIcon")
+        self.btn_search_next.setFixedSize(30, 30)
+        self.btn_search_next.setIcon(IconProvider.get_icon("chevron-right", color="#293241", size=15))
+        self.btn_search_next.setIconSize(QSize(15, 15))
+        self.btn_search_next.setToolTip("Próxima ocorrência no documento (Enter / F3)")
+        self.btn_search_next.setCursor(Qt.PointingHandCursor)
+        self.btn_search_next.setVisible(False)
+        self.btn_search_next.clicked.connect(self.search_next_requested.emit)
+        top_layout.addWidget(self.btn_search_next)
 
         # Botão para alternar entre Visão Folha Única A4 e Visão Grid
         self.btn_view_mode = QPushButton(" Ver Grid")
@@ -221,47 +250,60 @@ class StageViewport(QWidget):
 
         widget = QWidget()
         widget.setObjectName("EmptyStageContainer")
-        layout = QVBoxLayout(widget)
-        layout.setAlignment(Qt.AlignCenter)
-        layout.setContentsMargins(24, 20, 24, 24)
+        outer_layout = QVBoxLayout(widget)
+        outer_layout.setContentsMargins(24, 20, 24, 24)
+        outer_layout.setSpacing(0)
+        outer_layout.addStretch(1)
+
+        row_layout = QHBoxLayout()
+        row_layout.addStretch(1)
+
+        center_box = QWidget()
+        center_box.setMaximumWidth(640)
+        center_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+
+        layout = QVBoxLayout(center_box)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(18)
 
         # 1. Branding Oficial CGM: Losango Vetorial e AuditPDF embaixo
-        title_box = QVBoxLayout()
-        title_box.setAlignment(Qt.AlignCenter)
-        title_box.setSpacing(4)
+        title_widget = QWidget()
+        title_box = QVBoxLayout(title_widget)
+        title_box.setContentsMargins(0, 0, 0, 0)
+        title_box.setSpacing(6)
 
-        logo_lbl = QLabel()
-        logo_lbl.setAlignment(Qt.AlignCenter)
-        logo_lbl.setPixmap(IconProvider.get_diamond_logo_pixmap(size=72))
-        title_box.addWidget(logo_lbl)
+        # Losango institucional vetorial proporcional sem achatamento (HiDPI)
+        self.empty_logo_mark = BrandMark(size=76)
+        logo_row = QHBoxLayout()
+        logo_row.setContentsMargins(0, 0, 0, 0)
+        logo_row.addStretch(1)
+        logo_row.addWidget(self.empty_logo_mark)
+        logo_row.addStretch(1)
+        title_box.addLayout(logo_row)
 
-        title = QLabel("AuditPDF")
-        title.setObjectName("EmptyStageTitle")
-        title.setAlignment(Qt.AlignCenter)
-        title_box.addWidget(title)
+        self.empty_title_lbl = QLabel("AuditPDF")
+        self.empty_title_lbl.setObjectName("EmptyStageTitle")
+        self.empty_title_lbl.setAlignment(Qt.AlignCenter)
+        self.empty_title_lbl.setMinimumHeight(40)
+        title_box.addWidget(self.empty_title_lbl)
 
-        sub = QLabel("Sistema Unificado de Manipulação e Inteligência em PDF")
-        sub.setObjectName("EmptyStageSubtitle")
-        sub.setAlignment(Qt.AlignCenter)
-        sub.setWordWrap(True)
-        title_box.addWidget(sub)
+        self.empty_subtitle_lbl = QLabel("OCR Inteligente e Análise Documental com IA Local")
+        self.empty_subtitle_lbl.setObjectName("EmptyStageSubtitle")
+        self.empty_subtitle_lbl.setAlignment(Qt.AlignCenter)
+        self.empty_subtitle_lbl.setWordWrap(True)
+        self.empty_subtitle_lbl.setMinimumHeight(24)
+        title_box.addWidget(self.empty_subtitle_lbl)
 
-        inst = QLabel("Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)")
-        inst.setObjectName("EmptyStageInst")
-        inst.setAlignment(Qt.AlignCenter)
-        inst.setWordWrap(True)
-        title_box.addWidget(inst)
-
-        layout.addLayout(title_box)
+        layout.addWidget(title_widget)
 
         # 2. Área de Dropzone tracejada responsiva (sem setFixedSize rígido)
+        # Política Preferred e altura mínima de 195px evitam corte vertical do DropzoneTitle e botões internos
         dropzone = QFrame()
         dropzone.setObjectName("DropzoneFrame")
         dropzone.setAttribute(Qt.WA_StyledBackground, True)
-        dropzone.setMinimumSize(280, 155)
-        dropzone.setMaximumWidth(620)
-        dropzone.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        dropzone.setMinimumSize(280, 195)
+        dropzone.setMaximumWidth(640)
+        dropzone.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
         dz_layout = QVBoxLayout(dropzone)
         dz_layout.setAlignment(Qt.AlignCenter)
@@ -307,35 +349,36 @@ class StageViewport(QWidget):
         dz_btns.addWidget(btn_open_folder)
 
         dz_layout.addLayout(dz_btns)
-        layout.addWidget(dropzone, alignment=Qt.AlignHCenter)
+        layout.addWidget(dropzone)
 
-        # 3. Quatro Cartões de Atalhos Rápidos em QGridLayout Responsivo (2x2)
+        # 3. Cartões de Atalhos Rápidos em QGridLayout Responsivo
         cards_container = QWidget()
-        cards_container.setMaximumWidth(620)
-        cards_container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        cards_container.setMaximumWidth(640)
+        cards_container.setMinimumHeight(80)
+        cards_container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         cards_grid = QGridLayout(cards_container)
         cards_grid.setContentsMargins(0, 0, 0, 0)
         cards_grid.setSpacing(10)
 
         quick_tools = [
-            ("ocr", "scan-text", "OCR & PDF/A", "Tornar texto pesquisável"),
-            ("tables", "table", "Extrair Tabelas", "Converter para Excel =SOMA()"),
-            ("auditner", "file-search", "AuditNER & LGPD", "Mapear CPFs, CNPJs e Valores"),
-            ("local-ai", "bot", "IA Local Especialista", "Transcrição multimodal offline"),
+            ("ocr", "scan-text", "OCR Inteligente (IA)", "Gerar PDF pesquisável híbrido"),
+            ("local-ai", "bot", "Transcrição com IA", "Manuscritos e despachos em .md"),
         ]
 
         for idx, (tid, ticon, tname, tdesc) in enumerate(quick_tools):
             card_btn = QPushButton()
             card_btn.setProperty("class", "QuickActionCard")
-            card_btn.setMinimumSize(140, 64)
-            card_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            card_btn.setMinimumSize(220, 72)
+            card_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.MinimumExpanding)
             card_btn.setCursor(Qt.PointingHandCursor)
+            card_btn.setToolTip(f"{tname} — {tdesc}")
 
             c_layout = QHBoxLayout(card_btn)
             c_layout.setContentsMargins(10, 6, 10, 6)
             c_layout.setSpacing(10)
 
             icon_lbl = QLabel()
+            icon_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             icon_lbl.setFixedSize(26, 26)
             icon_lbl.setAlignment(Qt.AlignCenter)
             icon_lbl.setPixmap(IconProvider.get_pixmap(ticon, color="#3d5a80", size=22))
@@ -346,10 +389,13 @@ class StageViewport(QWidget):
             info_layout.setAlignment(Qt.AlignVCenter)
 
             title_l = QLabel(tname)
+            title_l.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             title_l.setProperty("class", "QuickCardTitle")
+            title_l.setWordWrap(True)
             info_layout.addWidget(title_l)
 
             desc_l = QLabel(tdesc)
+            desc_l.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             desc_l.setProperty("class", "QuickCardDesc")
             desc_l.setWordWrap(True)
             info_layout.addWidget(desc_l)
@@ -359,7 +405,14 @@ class StageViewport(QWidget):
             card_btn.clicked.connect(lambda checked=False, t=tid: self.quick_action_clicked.emit(t))
             cards_grid.addWidget(card_btn, idx // 2, idx % 2)
 
-        layout.addWidget(cards_container, alignment=Qt.AlignHCenter)
+        layout.addWidget(cards_container)
+
+        row_layout.addWidget(center_box)
+        row_layout.addStretch(1)
+
+        outer_layout.addLayout(row_layout)
+        outer_layout.addStretch(1)
+
         scroll.setWidget(widget)
         return scroll
 
@@ -399,12 +452,41 @@ class StageViewport(QWidget):
             if pdfs:
                 self.file_dropped.emit(str(pdfs[0]))
 
+    def set_search_match_status(self, current_idx: int, total_matches: int, visible: bool = True) -> None:
+        """Atualiza a contagem e visibilidade dos botões de navegação da busca no PDF."""
+        if not visible:
+            self.lbl_search_matches.setVisible(False)
+            self.btn_search_prev.setVisible(False)
+            self.btn_search_next.setVisible(False)
+            return
+
+        self.lbl_search_matches.setVisible(True)
+        self.btn_search_prev.setVisible(True)
+        self.btn_search_next.setVisible(True)
+
+        if total_matches > 0:
+            self.lbl_search_matches.setText(f"{current_idx} / {total_matches}")
+            self.btn_search_prev.setEnabled(True)
+            self.btn_search_next.setEnabled(True)
+        else:
+            self.lbl_search_matches.setText("0 / 0")
+            self.btn_search_prev.setEnabled(False)
+            self.btn_search_next.setEnabled(False)
+
+    def focus_search_input(self) -> None:
+        """Foca no campo de busca, alternando do grid para a prancha A4 se necessário."""
+        if self.current_file_path and self.stack.currentIndex() == 2:
+            self._toggle_view_mode()
+        self.search_input.setFocus()
+        self.search_input.selectAll()
+
     def show_empty_state(self) -> None:
         self.stack.setCurrentIndex(0)
         self.viewer_toolbar.setVisible(False)
         self.current_file_path = None
         self.total_pages = 0
         self.current_page = 1
+        self.set_search_match_status(0, 0, visible=False)
 
     def show_document(self, file_path: str, total_pages: int, initial_page: int = 1) -> None:
         self.current_file_path = file_path
@@ -425,8 +507,19 @@ class StageViewport(QWidget):
         self,
         pixmap: Union[QPixmap, QImage],
         entities: Optional[List[NEREntity]] = None,
+        words: Optional[List[dict]] = None,
     ) -> None:
-        self.a4_viewer.set_page_pixmap(pixmap, entities)
+        try:
+            self.a4_viewer.set_page_pixmap(pixmap, entities, words=words)
+        except TypeError:
+            self.a4_viewer.set_page_pixmap(pixmap, entities)
+
+        if words is not None and len(words) > 0:
+            self.badge_status.setText("Pesquisável")
+            self.badge_status.setToolTip("Documento PDF pesquisável (selecione texto com o mouse ou pesquise com Ctrl+F)")
+        else:
+            self.badge_status.setText("Pronto")
+            self.badge_status.setToolTip("Página sem camada de texto selecionável (execute o OCR Híbrido para torná-lo pesquisável)")
 
     def _toggle_view_mode(self) -> None:
         if not self.current_file_path:

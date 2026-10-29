@@ -38,13 +38,13 @@ class ProgressModal(QDialog):
         # 1. Título da Tarefa
         title_lbl = QLabel(f"<b>Executando Tarefa:</b> {task_name}")
         title_lbl.setWordWrap(True)
-        title_lbl.setStyleSheet("font-size: 14px; color: #293241;")
+        title_lbl.setProperty("class", "ModalTitle")
         layout.addWidget(title_lbl)
 
         # 2. Descrição do Lote Atual
         self.lbl_batch_status = QLabel(f"Iniciando processamento de {self.total_pages} folhas...")
         self.lbl_batch_status.setWordWrap(True)
-        self.lbl_batch_status.setStyleSheet("font-size: 12px; color: #64748b;")
+        self.lbl_batch_status.setProperty("class", "ModalSub")
         layout.addWidget(self.lbl_batch_status)
 
         # 3. Barra de Progresso Real
@@ -67,11 +67,12 @@ class ProgressModal(QDialog):
         metrics_layout.setSpacing(4)
 
         self.lbl_speed_eta = QLabel("• Velocidade: -- páginas/min | Tempo Estimado: --:--")
-        self.lbl_speed_eta.setStyleSheet("font-size: 11px; color: #293241;")
+        self.lbl_speed_eta.setProperty("class", "ModalMetrics")
         metrics_layout.addWidget(self.lbl_speed_eta)
 
         self.lbl_ram = QLabel("• Memória RAM em uso: Calculando... (Teto de 2.000 MB)")
-        self.lbl_ram.setStyleSheet("font-size: 11px; color: #15803d;")
+        self.lbl_ram.setProperty("class", "ModalRamOk")
+        self.lbl_ram.setProperty("ramState", "ok")
         metrics_layout.addWidget(self.lbl_ram)
 
         layout.addLayout(metrics_layout)
@@ -110,12 +111,17 @@ class ProgressModal(QDialog):
 
     def update_metrics(self, pages_per_min: float, ram_mb: float, eta_str: str) -> None:
         self.lbl_speed_eta.setText(f"• Velocidade: {pages_per_min} pgs/min | Tempo Restante: {eta_str}")
-        if ram_mb > 1600:
+        warn = ram_mb > 1600
+        if warn:
             self.lbl_ram.setText(f"• Memória RAM em uso: {ram_mb} MB (Aviso: Próximo ao limite)")
-            self.lbl_ram.setStyleSheet("font-size: 11px; color: #b91c1c; font-weight: bold;")
+            self.lbl_ram.setProperty("class", "ModalRamWarn")
         else:
             self.lbl_ram.setText(f"• Memória RAM em uso: {ram_mb} MB (Operando dentro do teto RNF03)")
-            self.lbl_ram.setStyleSheet("font-size: 11px; color: #15803d;")
+            self.lbl_ram.setProperty("class", "ModalRamOk")
+
+        self.lbl_ram.setProperty("ramState", "warn" if warn else "ok")
+        self.lbl_ram.style().unpolish(self.lbl_ram)
+        self.lbl_ram.style().polish(self.lbl_ram)
 
     def _on_pause_clicked(self) -> None:
         self.is_paused = not self.is_paused

@@ -7,9 +7,10 @@ from pathlib import Path
 from typing import Dict, Optional
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QListWidget, QListWidgetItem, QFrame, QSizePolicy
+    QListWidget, QListWidgetItem, QFrame, QSizePolicy, QMenu
 )
 from PySide6.QtCore import Qt, Signal, QSize
+from PySide6.QtGui import QShortcut, QKeySequence
 
 from src.config.settings import settings
 from src.ui.components.icon_provider import IconProvider
@@ -17,6 +18,7 @@ from src.ui.components.icon_provider import IconProvider
 class LibrarySidebar(QWidget):
     """Painel lateral retrátil de 250px com processos abertos e histórico."""
     file_selected = Signal(str)
+    file_removed = Signal(str)
     add_file_requested = Signal()
     toggle_requested = Signal()
 
@@ -76,6 +78,16 @@ class LibrarySidebar(QWidget):
         lib_header.addWidget(sec_title)
         lib_header.addStretch()
 
+        self.btn_remove = QPushButton()
+        self.btn_remove.setProperty("class", "ViewerBtnIcon")
+        self.btn_remove.setFixedSize(28, 28)
+        self.btn_remove.setIcon(IconProvider.get_icon("trash-2", color="#b42318", size=15))
+        self.btn_remove.setIconSize(QSize(15, 15))
+        self.btn_remove.setToolTip("Remover processo selecionado da biblioteca (Delete)")
+        self.btn_remove.setCursor(Qt.PointingHandCursor)
+        self.btn_remove.clicked.connect(self.remove_selected_file)
+        lib_header.addWidget(self.btn_remove)
+
         self.btn_add = QPushButton()
         self.btn_add.setProperty("class", "ViewerBtnIcon")
         self.btn_add.setFixedSize(28, 28)
@@ -93,6 +105,10 @@ class LibrarySidebar(QWidget):
         self.file_list.setIconSize(QSize(16, 16))
         self.file_list.setWordWrap(False)
         self.file_list.setTextElideMode(Qt.ElideMiddle)
+        self.file_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.file_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.file_list.customContextMenuRequested.connect(self._on_context_menu)
+        QShortcut(QKeySequence(Qt.Key_Delete), self.file_list, self.remove_selected_file, context=Qt.WidgetWithChildrenShortcut)
         self.file_list.itemClicked.connect(self._on_item_clicked)
         layout.addWidget(self.file_list, stretch=1)
 
@@ -133,6 +149,26 @@ class LibrarySidebar(QWidget):
                 item.setData(Qt.UserRole, resolved_str)
                 self.file_list.addItem(item)
 
+                row_widget = QWidget()
+                row_widget.setObjectName("FileItemRowWidget")
+                row_widget.setAttribute(Qt.WA_TranslucentBackground, True)
+                row_layout = QHBoxLayout(row_widget)
+                row_layout.setContentsMargins(0, 0, 4, 0)
+                row_layout.setSpacing(0)
+                row_layout.addStretch(1)
+
+                btn_del = QPushButton()
+                btn_del.setProperty("class", "FileItemRemoveBtn")
+                btn_del.setFixedSize(22, 22)
+                btn_del.setIcon(IconProvider.get_icon("x", color="#64748b", size=13))
+                btn_del.setIconSize(QSize(13, 13))
+                btn_del.setCursor(Qt.PointingHandCursor)
+                btn_del.setToolTip(f"Remover {p.name} da biblioteca")
+                btn_del.clicked.connect(lambda checked=False, fp=resolved_str: self.remove_file(fp))
+                row_layout.addWidget(btn_del)
+
+                self.file_list.setItemWidget(item, row_widget)
+
     def add_active_file(self, file_path: str, page_count: Optional[int] = None) -> None:
         """Adiciona e seleciona um arquivo aberto."""
         resolved = str(Path(file_path).resolve())
@@ -150,3 +186,33 @@ class LibrarySidebar(QWidget):
         f_path = item.data(Qt.UserRole)
         if f_path:
             self.file_selected.emit(f_path)
+
+    def remove_file(self, file_path: str) -> None:
+        try:
+            resolved = str(Path(file_path).resolve())
+        except Exception:
+            resolved = str(file_path)
+        self._page_counts.pop(resolved, None)
+        self._page_counts.pop(file_path, None)
+        settings.remove_recent_file(file_path)
+        self.refresh_recent_files()
+        self.file_removed.emit(resolved)
+
+    def remove_selected_file(self) -> None:
+        item = self.file_list.currentItem()
+        if item:
+            f_path = item.data(Qt.UserRole)
+            if f_path:
+                self.remove_file(f_path)
+
+    def _on_context_menu(self, pos) -> None:
+        item = self.file_list.itemAt(pos)
+        if not item:
+            return
+        f_path = item.data(Qt.UserRole)
+        if not f_path:
+            return
+        menu = QMenu(self)
+        del_action = menu.addAction(IconProvider.get_icon("trash-2", color="#b42318", size=14), "Remover da biblioteca")
+        del_action.triggered.connect(lambda: self.remove_file(f_path))
+        menu.exec(self.file_list.mapToGlobal(pos))

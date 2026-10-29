@@ -1,0 +1,326 @@
+"""
+Módulo de pré-processamento de imagens e retificação geométrica para OCR.
+Garante estabilidade, rotação ortogonal (OSD) e deskew com cálculo e
+armazenamento explícito de matrizes afins homogêneas 3x3 reversíveis.
+
+AuditPDF - CGM-Rio.
+"""
+import os
+import re
+import shutil
+import logging
+from dataclasses import dataclass
+from typing import Tuple, List
+import cv2
+import numpy as np
+import fitz
+import pytesseract
+from PIL import Image
+
+from src.config.constants import resolve_tesseract_cmd
+from src.engines.ocr.models import BBox
+from src.utils.image_helpers import pixmap_to_opencv
+
+logger = logging.getLogger("AuditPDF.OCRPreprocess")
+
+# Configuração automática do caminho do executável do Tesseract
+_tess_cmd = resolve_tesseract_cmd()
+if _tess_cmd:
+    pytesseract.pytesseract.tesseract_cmd = _tess_cmd
+
+
+@dataclass
+class PreparedPage:
+    """
+    Representação da página após renderização em alta resolução e correções geométricas.
+    Armazena os buffers de imagem e as matrizes homogêneas 3x3 direta e inversa
+    para permitir projetar qualquer elemento detectado de volta ao espaço da página bruta.
+    """
+    cv_bgr: np.ndarray  # Imagem BGR (OpenCV) após eventuais rotações e deskew
+    rgb: np.ndarray  # Imagem RGB correspondente para envio a modelos de OCR/VLM
+    dpi: int  # Densidade de pixels por polegada utilizada na renderização (ex: 300)
+    width_px: int  # Largura da imagem pré-processada em pixels
+    height_px: int  # Altura da imagem pré-processada em pixels
+    osd_rotation_deg: int  # Rotação horária OSD aplicada (0, 90, 180, 270)
+    deskew_angle_deg: float  # Inclinação residual retificada via Hough em graus decimais
+    is_blank: bool  # Indicador se a folha foi diagnosticada como vazia/em branco
+    forward_matrix: np.ndarray  # Matriz 3x3 homogênea: (x_raw, y_raw, 1) -> (x_prep, y_prep, 1)
+    inverse_matrix: np.ndarray  # Matriz 3x3 homogênea inversa: (x_prep, y_prep, 1) -> (x_raw, y_raw, 1)
+
+    def map_bbox_to_raw_pixels(self, bbox: BBox) -> Tuple[float, float, float, float]:
+        """
+        Aplica a matriz inversa (inverse_matrix) aos 4 vértices da caixa delimitadora
+        pré-processada e retorna a tupla (min_x, min_y, max_x, max_y) correspondente
+        no espaço original de pixels renderizados da página (antes de OSD e deskew).
+        """
+        corners = [
+            np.array([bbox.x0, bbox.y0, 1.0], dtype=np.float64),
+            np.array([bbox.x1, bbox.y0, 1.0], dtype=np.float64),
+            np.array([bbox.x1, bbox.y1, 1.0], dtype=np.float64),
+            np.array([bbox.x0, bbox.y1, 1.0], dtype=np.float64),
+        ]
+        raw_xs: List[float] = []
+        raw_ys: List[float] = []
+        for c in corners:
+            transformed = self.inverse_matrix @ c
+            # Normalização por coordenadas homogêneas caso a terceira componente seja diferente de 1
+            w_norm = transformed[2] if abs(transformed[2]) > 1e-9 else 1.0
+            raw_xs.append(float(transformed[0] / w_norm))
+            raw_ys.append(float(transformed[1] / w_norm))
+
+        return (min(raw_xs), min(raw_ys), max(raw_xs), max(raw_ys))
+
+
+def detect_deskew_angle(cv_img: np.ndarray) -> float:
+    """
+    Detecta o ângulo de inclinação de páginas escaneadas tortas via Transformada de Hough.
+    Retorna o ângulo em graus (restringe a correções entre ±0,5° e ±45°).
+    """
+    try:
+        gray = cv2.cvtColor(cv_img, cv2.COLOR_BGR2GRAY) if len(cv_img.shape) == 3 else cv_img
+        _, thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+
+        edges = cv2.Canny(thresh, 50, 150, apertureSize=3)
+        lines = cv2.HoughLinesP(edges, 1, np.pi / 180, 100, minLineLength=100, maxLineGap=10)
+
+        if lines is None:
+            return 0.0
+
+        angles = []
+        for line in lines:
+            x1, y1, x2, y2 = line[0]
+            if x2 == x1:
+                continue
+            angle = np.degrees(np.arctan2(y2 - y1, x2 - x1))
+            if -45.0 <= angle <= 45.0:
+                angles.append(angle)
+
+        if not angles:
+            return 0.0
+
+        median_angle = float(np.median(angles))
+        if abs(median_angle) >= 0.5:
+            return median_angle
+        return 0.0
+    except Exception as e:
+        logger.warning(f"Falha na detecção de inclinação: {e}")
+        return 0.0
+
+
+def deskew_image_with_matrix(cv_img: np.ndarray, angle: float) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Rotaciona a imagem para retificar a inclinação detectada (deskew).
+    Retorna uma tupla contendo a imagem corrigida e a matriz afim homogênea 3x3 correspondente.
+    Se o ângulo for insignificante (< 0.5°), retorna a imagem inalterada e a matriz identidade.
+    """
+    if abs(angle) < 0.5:
+        return cv_img, np.eye(3, dtype=np.float64)
+
+    h, w = cv_img.shape[:2]
+    center = (w / 2.0, h / 2.0)
+    # cv2.getRotationMatrix2D aplica rotação em torno do centro geométrico
+    rot_mat = cv2.getRotationMatrix2D(center, angle, 1.0)
+    deskewed = cv2.warpAffine(
+        cv_img,
+        rot_mat,
+        (w, h),
+        flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_REPLICATE
+    )
+    # Expande a matriz 2x3 afim do OpenCV para uma matriz homogênea 3x3
+    m_3x3 = np.vstack([rot_mat, np.array([0.0, 0.0, 1.0], dtype=np.float64)])
+    return deskewed, m_3x3
+
+
+def detect_osd_rotation(cv_img: np.ndarray) -> int:
+    """
+    Detecta a rotação ortogonal necessária para orientar a página na vertical via Tesseract OSD.
+    Retorna o valor em graus no sentido horário (0, 90, 180 ou 270).
+    Em caso de falha, página com pouco texto ou erro interno, retorna silenciosamente 0.
+    """
+    try:
+        if cv_img is None or cv_img.size == 0:
+            return 0
+        rgb = cv2.cvtColor(cv_img, cv2.COLOR_BGR2RGB) if len(cv_img.shape) == 3 else cv_img
+        pil_img = Image.fromarray(rgb)
+        osd_data = pytesseract.image_to_osd(pil_img, config="--psm 0")
+
+        # Procura o campo Rotate: <graus> no retorno do OSD
+        match = re.search(r"Rotate:\s*(\d+)", osd_data)
+        if match:
+            rot = int(match.group(1)) % 360
+            if rot in (90, 180, 270):
+                return rot
+        return 0
+    except Exception as e:
+        logger.debug(f"OSD não identificou orientação confiável: {e}")
+        return 0
+
+
+def rotate_orthogonal_with_matrix(cv_img: np.ndarray, cw_degrees: int) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Rotaciona a imagem ortogonalmente em 0, 90, 180 ou 270 graus no sentido horário.
+    Retorna uma tupla contendo:
+    - Imagem rotacionada (np.ndarray).
+    - Matriz homogênea 3x3 direta (forward_matrix) que mapeia (x, y, 1) da imagem original
+      para (x', y', 1) na imagem rotacionada.
+    Garante matematicamente que np.linalg.inv(forward_matrix) @ forward_matrix == np.eye(3).
+    """
+    deg = cw_degrees % 360
+    h, w = cv_img.shape[:2]
+
+    if deg == 0:
+        return cv_img.copy(), np.eye(3, dtype=np.float64)
+
+    if deg == 90:
+        rotated = cv2.rotate(cv_img, cv2.ROTATE_90_CLOCKWISE)
+        # Ao girar 90° CW, nova largura é h e nova altura é w.
+        # Coordenadas contínuas: x' = h - y, y' = x
+        m_fwd = np.array([
+            [0.0, -1.0, float(h)],
+            [1.0,  0.0,      0.0],
+            [0.0,  0.0,      1.0]
+        ], dtype=np.float64)
+        return rotated, m_fwd
+
+    if deg == 180:
+        rotated = cv2.rotate(cv_img, cv2.ROTATE_180)
+        # Ao girar 180°, dimensões permanecem (w, h).
+        # Coordenadas contínuas: x' = w - x, y' = h - y
+        m_fwd = np.array([
+            [-1.0,  0.0, float(w)],
+            [ 0.0, -1.0, float(h)],
+            [ 0.0,  0.0,      1.0]
+        ], dtype=np.float64)
+        return rotated, m_fwd
+
+    if deg == 270:
+        rotated = cv2.rotate(cv_img, cv2.ROTATE_90_COUNTERCLOCKWISE)
+        # Ao girar 270° CW (90° CCW), nova largura é h e nova altura é w.
+        # Coordenadas contínuas: x' = y, y' = w - x
+        m_fwd = np.array([
+            [ 0.0, 1.0,      0.0],
+            [-1.0, 0.0, float(w)],
+            [ 0.0, 0.0,      1.0]
+        ], dtype=np.float64)
+        return rotated, m_fwd
+
+    raise ValueError(f"Ângulo de rotação ortogonal inválido: {cw_degrees}. Esperado 0, 90, 180 ou 270.")
+
+
+def is_blank_page(cv_img: np.ndarray, std_threshold: float = 6.0) -> bool:
+    """
+    Identifica páginas em branco ou com ruídos insignificantes.
+    Calcula o desvio padrão da luminosidade e percentual de pixels brancos (> 245).
+    """
+    if cv_img is None or cv_img.size == 0:
+        return True
+    gray = cv2.cvtColor(cv_img, cv2.COLOR_BGR2GRAY) if len(cv_img.shape) == 3 else cv_img
+    std = float(np.std(gray))
+    if std < std_threshold:
+        return True
+    white_ratio = float(np.sum(gray > 245) / float(gray.size))
+    return bool(white_ratio > 0.992)
+
+
+def has_meaningful_ink(crop_bgr: np.ndarray, min_ink_ratio: float = 0.01) -> Tuple[bool, float]:
+    """
+    Avalia se um recorte de imagem contém conteúdo gráfico/textual significativo (tinta).
+    Converte para escala de cinza, aplica binarização inversa de Otsu e mede a proporção
+    de pixels de tinta escura em relação à área total do recorte.
+    Retorna uma tupla (has_ink: bool, ink_ratio: float).
+    """
+    if crop_bgr is None or crop_bgr.size == 0:
+        return (False, 0.0)
+
+    gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY) if len(crop_bgr.shape) == 3 else crop_bgr
+
+    # Se o recorte tiver variância zero (cor sólida constante), checa se é escuro ou claro
+    if np.std(gray) < 1.0:
+        ink_ratio = 1.0 if np.mean(gray) < 128.0 else 0.0
+        return (ink_ratio >= min_ink_ratio, ink_ratio)
+
+    # Otsu com THRESH_BINARY_INV: fundo claro torna-se 0, tinta escura torna-se 255
+    _, thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    ink_pixels = int(np.count_nonzero(thresh))
+    total_pixels = int(thresh.size)
+
+    if total_pixels == 0:
+        return (False, 0.0)
+
+    ink_ratio = float(ink_pixels / total_pixels)
+    return (ink_ratio >= min_ink_ratio, ink_ratio)
+
+
+def prepare_page(
+    page: fitz.Page,
+    dpi: int = 300,
+    auto_deskew: bool = True,
+    enable_osd: bool = True
+) -> PreparedPage:
+    """
+    Renderiza uma página do documento PDF para análise com alta fidelidade (300 DPI por padrão),
+    sem alterar a estrutura do documento original.
+    Aplica sequencialmente detecção de página em branco, orientação ortogonal (OSD)
+    e retificação de inclinação (deskew), mantendo as matrizes de transformação afim
+    para mapeamento reverso exato de coordenadas.
+    """
+    # Renderização da prancha do PDF para bitmap rasterizado sem transparência
+    pix = page.get_pixmap(dpi=dpi, alpha=False)
+    cv_bgr = pixmap_to_opencv(pix)
+
+    # Identificação rápida de folha em branco
+    if is_blank_page(cv_bgr):
+        rgb = cv2.cvtColor(cv_bgr, cv2.COLOR_BGR2RGB)
+        h, w = cv_bgr.shape[:2]
+        identity = np.eye(3, dtype=np.float64)
+        return PreparedPage(
+            cv_bgr=cv_bgr,
+            rgb=rgb,
+            dpi=dpi,
+            width_px=w,
+            height_px=h,
+            osd_rotation_deg=0,
+            deskew_angle_deg=0.0,
+            is_blank=True,
+            forward_matrix=identity,
+            inverse_matrix=identity,
+        )
+
+    # Processamento geométrico da página ativa
+    curr_bgr = cv_bgr
+    m_osd = np.eye(3, dtype=np.float64)
+    osd_deg = 0
+
+    if enable_osd:
+        osd_deg = detect_osd_rotation(curr_bgr)
+        if osd_deg in (90, 180, 270):
+            curr_bgr, m_osd = rotate_orthogonal_with_matrix(curr_bgr, osd_deg)
+
+    m_deskew = np.eye(3, dtype=np.float64)
+    deskew_deg = 0.0
+
+    if auto_deskew:
+        deskew_deg = detect_deskew_angle(curr_bgr)
+        if abs(deskew_deg) >= 0.5:
+            curr_bgr, m_deskew = deskew_image_with_matrix(curr_bgr, deskew_deg)
+
+    # Composição matricial homogênea: p_prep = M_deskew @ (M_osd @ p_raw)
+    forward_matrix = m_deskew @ m_osd
+    inverse_matrix = np.linalg.inv(forward_matrix)
+
+    rgb = cv2.cvtColor(curr_bgr, cv2.COLOR_BGR2RGB)
+    h, w = curr_bgr.shape[:2]
+
+    return PreparedPage(
+        cv_bgr=curr_bgr,
+        rgb=rgb,
+        dpi=dpi,
+        width_px=w,
+        height_px=h,
+        osd_rotation_deg=osd_deg,
+        deskew_angle_deg=deskew_deg,
+        is_blank=False,
+        forward_matrix=forward_matrix,
+        inverse_matrix=inverse_matrix,
+    )

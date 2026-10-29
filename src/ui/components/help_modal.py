@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
+
 class HelpModal(QDialog):
     """Diálogo de ajuda, conformidade LGPD e guia prático institucional."""
 
@@ -27,11 +28,11 @@ class HelpModal(QDialog):
 
         # Cabeçalho
         title = QLabel("Documentação e Suporte Técnico CGM")
-        title.setStyleSheet("font-size: 18px; font-weight: 800; color: #293241;")
+        title.setObjectName("HelpModalTitle")
         layout.addWidget(title)
 
-        sub = QLabel("Sistema Unificado de Análise Documental, OCR e Inteligência Local")
-        sub.setStyleSheet("font-size: 12px; color: #64748b;")
+        sub = QLabel("Sistema de OCR Inteligente Híbrido (Tesseract + Qwen3-VL 4B) e Análise Documental Local")
+        sub.setObjectName("HelpModalSubtitle")
         layout.addWidget(sub)
 
         # Abas de Conteúdo
@@ -42,10 +43,17 @@ class HelpModal(QDialog):
         guide_browser.setHtml("""
             <h3>Como utilizar o AuditPDF:</h3>
             <ol>
-                <li><b>Abrir Processo:</b> Arraste um arquivo PDF para a prancha central ou clique em <i>Selecionar Arquivo</i>.</li>
-                <li><b>Escolher Ferramenta:</b> No painel direito, selecione uma das 14 ferramentas (ex: <i>OCR & PDF/A</i> ou <i>Extrair Tabelas</i>).</li>
-                <li><b>Configurar e Executar:</b> Ajuste os parâmetros na gaveta e clique em <b>[▶ Executar Tarefa]</b>.</li>
-                <li><b>Acompanhar Telemetria:</b> O progresso em lotes de 50 páginas garante que sua estação não trave mesmo em processos volumosos.</li>
+                <li><b>Abrir Processo:</b> Arraste um arquivo PDF para a prancha central ou clique em <i>Selecionar Arquivo</i> (Ctrl+O).</li>
+                <li><b>Escolher Ferramenta:</b> Selecione uma das 4 ferramentas oficiais especializadas:
+                    <ul>
+                        <li><b>OCR Inteligente:</b> Reconhecimento óptico rápido e geração de PDF/A pesquisável via Tesseract.</li>
+                        <li><b>Transcrição com IA:</b> Transcrição de alta fidelidade para manuscritos e carimbos ilegíveis com Qwen3-VL 4B.</li>
+                        <li><b>Extrair Tabelas para Excel:</b> Detecção e conversão estruturada de tabelas e demonstrativos financeiros para XLSX.</li>
+                        <li><b>AuditNER & LGPD:</b> Identificação e tarjamento de dados pessoais sensíveis (CPF, RG, endereços) com conformidade regulatória.</li>
+                    </ul>
+                </li>
+                <li><b>Configurar e Executar:</b> Ajuste o intervalo de folhas e parâmetros na gaveta e clique em <b>[▶ Executar Tarefa]</b>.</li>
+                <li><b>Acompanhar Telemetria:</b> O progresso em lotes com checkpoint seguro opera com teto de 2.000 MB de RAM para total estabilidade.</li>
             </ol>
         """)
         self.tabs.addTab(guide_browser, "Guia Rápido")
@@ -56,14 +64,12 @@ class HelpModal(QDialog):
             <h3>Atalhos Rápidos de Produtividade:</h3>
             <table border="1" cellpadding="6" style="border-collapse: collapse; border-color: #e2e8f0; width: 100%;">
                 <tr style="background-color: #f1f5f9;"><th>Atalho</th><th>Ação</th></tr>
-                <tr><td><b>Ctrl + O</b></td><td>Abrir documento PDF ou autos do SEI-Rio</td></tr>
-                <tr><td><b>Ctrl + P</b></td><td>Abrir gaveta de OCR e Geração de PDF/A</td></tr>
+                <tr><td><b>Ctrl + O</b></td><td>Abrir documento PDF ou autos de processo</td></tr>
+                <tr><td><b>Ctrl + P</b></td><td>Abrir gaveta de OCR Inteligente</td></tr>
                 <tr><td><b>Ctrl + E</b></td><td>Abrir gaveta de Extração de Tabelas para Excel</td></tr>
                 <tr><td><b>Ctrl + K</b></td><td>Ativar barra de busca global de comandos e texto</td></tr>
-                <tr><td><b>R</b></td><td>Girar folha atual em 90° no sentido horário</td></tr>
-                <tr><td><b>Delete</b></td><td>Excluir folha atual (com confirmação)</td></tr>
-                <tr><td><b>+ / -</b></td><td>Aumentar / Diminuir zoom do visualizador</td></tr>
-                <tr><td><b>Esc</b></td><td>Retornar ao catálogo de ferramentas</td></tr>
+                <tr><td><b>+ / -</b></td><td>Aumentar / Diminuir zoom do visualizador A4</td></tr>
+                <tr><td><b>Esc</b></td><td>Retornar ao catálogo de ferramentas / Fechar gaveta ativa</td></tr>
             </table>
         """)
         self.tabs.addTab(shortcuts_browser, "Atalhos de Teclado")
@@ -72,11 +78,12 @@ class HelpModal(QDialog):
         privacy_browser = QTextBrowser()
         privacy_browser.setHtml("""
             <h3>Garantia de Soberania de Dados e LGPD (Lei nº 13.709/2018):</h3>
-            <p>O <b>AuditPDF</b> foi desenvolvido com arquitetura <b>100% offline</b>:</p>
+            <p>O <b>AuditPDF</b> foi concebido sob o princípio de soberania de dados e privacidade por design:</p>
             <ul>
-                <li><b>Zero Telemetria:</b> Nenhum dado, métrica ou documento sai da sua máquina.</li>
-                <li><b>Zero Serviços em Nuvem:</b> Todos os motores (Tesseract, MuPDF e IA Qwen2.5-VL) executam localmente na CPU da estação.</li>
-                <li><b>Segurança Probatória:</b> Toda ação é registrada em trilha imutável local com hash SHA-256 no perfil do usuário.</li>
+                <li><b>Arquitetura 100% Offline:</b> Nenhum dado, métrica, telemetria ou conteúdo de processo sai da estação de trabalho.</li>
+                <li><b>Execução Local sem Nuvem:</b> O motor Tesseract OCR e a IA visual Qwen3-VL 4B operam estritamente no hardware local.</li>
+                <li><b>Conformidade Regulatória LGPD:</b> Detecção nativa de dados pessoais e sensíveis com suporte a tarjamento seguro.</li>
+                <li><b>Trilha Probatória Imutável:</b> Todas as operações geram logs assinados com hash criptográfico SHA-256 no perfil local.</li>
             </ul>
         """)
         self.tabs.addTab(privacy_browser, "Privacidade e LGPD")
@@ -88,7 +95,7 @@ class HelpModal(QDialog):
             <p><b>Assessoria de Dados e Gestão da Informação (ADG)</b><br>
             Auditoria-Geral / Subcontroladoria de Auditoria e Conformidade (SUBAC)<br>
             Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)</p>
-            <p>Para dúvidas, reporte de problemas ou sugestões de prompts de auditoria, entre em contato via chamado interno ou canal institucional.</p>
+            <p>Para dúvidas, reporte de problemas ou sugestões de melhoria em modelos de auditoria, entre em contato via chamado interno ou canal institucional.</p>
         """)
         self.tabs.addTab(support_browser, "Suporte Técnico CGM")
 

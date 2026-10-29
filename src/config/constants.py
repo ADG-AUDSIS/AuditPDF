@@ -3,11 +3,13 @@ Constantes globais, configurações de hardware e metadados institucionais do Au
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
 import os
+import shutil
 from pathlib import Path
+from typing import Optional
 
 # --- Informações Institucionais e da Aplicação ---
 APP_NAME = "AuditPDF"
-APP_SUBTITLE = "Solução Unificada de Manipulação e Inteligência em PDF"
+APP_SUBTITLE = "OCR Inteligente e Análise Documental com IA Local"
 APP_VERSION = "1.0.0"
 INSTITUTION = "Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)"
 SECTOR = "Auditoria-Geral (ADG) / Subcontroladoria de Auditoria e Conformidade (SUBAC)"
@@ -19,6 +21,7 @@ BATCH_SIZE = 50                 # Fracionamento de documentos volumosos
 CHECKPOINT_FREQUENCY = 20       # Gravação em disco a cada 20 páginas processadas
 DEFAULT_THUMBNAIL_DPI = 72      # Resolução leve para visualização rápida no grid
 HIGH_RES_VIEW_DPI = 150         # Resolução para prancha A4 central
+OCR_DPI = 300                   # Resolução padrão de análise de OCR
 
 # --- Diretórios da Aplicação (Resolvidos de forma absoluta para resiliência de CWD) ---
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -26,8 +29,19 @@ RESOURCES_DIR = BASE_DIR / "resources"
 ICONS_DIR = RESOURCES_DIR / "icons"
 BRANDING_DIR = RESOURCES_DIR / "branding"
 STYLES_DIR = RESOURCES_DIR / "styles"
+FONTS_DIR = RESOURCES_DIR / "fonts"
 PACK_CGM_DIR = BASE_DIR / "Pack CGM"
 MODELS_DIR = BASE_DIR / "models"
+
+# --- Configurações do OCR Híbrido e VLM Local ---
+GLYPHLESS_FONT_PATH = FONTS_DIR / "GlyphLessFont.ttf"
+VLM_MODEL_PATH = MODELS_DIR / "4B.gguf"
+VLM_MMPROJ_PATH = MODELS_DIR / "4B-mmproj.gguf"
+VLM_MIN_FREE_RAM_MB = 5120       # Mínimo de 5 GB livres exigidos para carregar o VLM 4B + mmproj
+VLM_CTX = 8192                   # Janela de contexto multimodal para suportar tokens de imagem + saída
+ROUTER_BLOCK_CONF = 80.0         # Limiar de confiança média do bloco abaixo do qual o bloco é enviado ao VLM
+ROUTER_LOW_WORD_CONF = 60.0      # Limiar de confiança individual de palavra considerada incerta
+ROUTER_LOW_WORD_RATIO = 0.15     # Proporção máxima de palavras incertas antes de enviar o bloco ao VLM
 
 # --- Diretórios de Persistência e Execução Local (RNF01 / RNF04) ---
 USER_PROFILE_DIR = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming"))) / "CGM-Rio" / "AuditPDF"
@@ -61,129 +75,59 @@ COLOR_TEXT_MAIN = "#293241"
 COLOR_TEXT_MUTED = "#64748b"
 COLOR_TEXT_SUBTLE = "#94a3b8"
 
-# --- Catálogo Oficial das 14 Ferramentas (Conforme Wireframes e SAD v1.0) ---
+# --- Catálogo Oficial de Ferramentas ---
 TOOLS_CATALOG = {
-    # 1. Grupo: Recomendado
     "ocr": {
         "id": "ocr",
-        "name": "Processamento de OCR",
+        "name": "OCR Inteligente (IA Local)",
         "icon": "scan-text",
-        "category": "Recomendado",
-        "desc": "Realiza o reconhecimento óptico de caracteres (OCR) para tornar o texto pesquisável e converte para PDF/A para preservação digital.",
-        "btn_label": "Processar OCR",
-    },
-    "tables": {
-        "id": "tables",
-        "name": "Extrair Tabelas",
-        "icon": "table",
-        "category": "Recomendado",
-        "desc": "Identifica automaticamente tabelas em documentos PDF e as extrai para planilhas Excel (.xlsx) calculáveis (=SOMA).",
-        "btn_label": "Extrair para Excel",
-    },
-    "auditner": {
-        "id": "auditner",
-        "name": "AuditNER & LGPD",
-        "icon": "file-search",
-        "category": "Recomendado",
-        "desc": "Localização automatizada de CPFs e CNPJs validados pelo Módulo 11 da Receita Federal, datas e valores monetários com realce visual.",
-        "btn_label": "Inspecionar Entidades",
+        "category": "OCR com IA",
+        "desc": "Gera PDF pesquisável combinando geometria do Tesseract com reconhecimento visual Qwen3-VL em trechos degradados, manuscritos e carimbos.",
+        "btn_label": "Gerar PDF Pesquisável",
     },
     "local-ai": {
         "id": "local-ai",
-        "name": "IA Local Especialista",
+        "name": "Transcrição com IA",
         "icon": "bot",
-        "category": "Recomendado",
-        "desc": "Transcrição multimodal assistida de manuscritos, notas fiscais degradadas e carimbos via modelo VLM local 100% offline.",
+        "category": "Análise com IA",
+        "desc": "Transcrição multimodal assistida em Markdown de manuscritos, notas fiscais degradadas e despachos via modelo VLM local 100% offline.",
         "btn_label": "Transcrever com IA",
-    },
-
-    # 2. Grupo: Edição de Documentos
-    "merge": {
-        "id": "merge",
-        "name": "Juntar PDFs",
-        "icon": "combine",
-        "category": "Edição de Documentos",
-        "desc": "Combine múltiplos arquivos PDF ou imagens em um único documento contínuo e organizado.",
-        "btn_label": "Unir Documentos",
-    },
-    "compare": {
-        "id": "compare",
-        "name": "Comparar",
-        "icon": "git-compare",
-        "category": "Edição de Documentos",
-        "desc": "Compare duas versões de um documento PDF para identificar alterações de texto, valores ou elementos visuais lado a lado.",
-        "btn_label": "Comparar Versões",
-    },
-    "compress": {
-        "id": "compress",
-        "name": "Comprimir",
-        "icon": "minimize",
-        "category": "Edição de Documentos",
-        "desc": "Reduza o tamanho do arquivo PDF mantendo a qualidade visual ideal para armazenamento ou anexos no SEI-Rio.",
-        "btn_label": "Comprimir PDF",
-    },
-    "convert": {
-        "id": "convert",
-        "name": "Converter",
-        "icon": "arrow-right-left",
-        "category": "Edição de Documentos",
-        "desc": "Converta arquivos PDF para formatos editáveis (Word .docx, Texto puro) ou imagens em PDF padronizado.",
-        "btn_label": "Converter Arquivo",
-    },
-
-    # 3. Grupo: Edição de PDF
-    "crop": {
-        "id": "crop",
-        "name": "Recortar",
-        "icon": "crop",
-        "category": "Edição de PDF",
-        "desc": "Ajuste e recorte as margens de páginas do PDF para eliminar bordas brancas excessivas ou enquadrar o conteúdo útil.",
-        "btn_label": "Aplicar Recorte",
-    },
-    "rotate": {
-        "id": "rotate",
-        "name": "Girar",
-        "icon": "rotate-cw",
-        "category": "Edição de PDF",
-        "desc": "Rotacione páginas individuais ou em lote para a orientação correta de leitura (retrato ou paisagem).",
-        "btn_label": "Girar Páginas",
-    },
-    "split": {
-        "id": "split",
-        "name": "Dividir",
-        "icon": "split-square-horizontal",
-        "category": "Edição de PDF",
-        "desc": "Separe autos ou processos extensos em volumes menores por intervalo de folhas, tamanho em MB ou marcadores.",
-        "btn_label": "Dividir Volume",
-    },
-    "redact": {
-        "id": "redact",
-        "name": "Tarja LGPD",
-        "icon": "shield-alert",
-        "category": "Edição de PDF",
-        "desc": "Aplique tarjamento definitivo (redaction) na camada visual e na camada de OCR para conformidade estrita com a LGPD e LAI.",
-        "btn_label": "Aplicar Tarja Definitiva",
-    },
-    "remove-pages": {
-        "id": "remove-pages",
-        "name": "Remover Páginas",
-        "icon": "file-minus",
-        "category": "Edição de PDF",
-        "desc": "Exclua páginas específicas, páginas em branco detectadas ou anexos desnecessários mantendo a integridade do restante.",
-        "btn_label": "Remover Folhas",
-    },
-    "visual-adjust": {
-        "id": "visual-adjust",
-        "name": "Ajuste Visual",
-        "icon": "sliders",
-        "category": "Edição de PDF",
-        "desc": "Otimize a qualidade visual de digitalizações antigas com correção de inclinação (auto-deskew), nitidez e binarização adaptativa.",
-        "btn_label": "Otimizar Visualmente",
     },
 }
 
 TOOL_GROUPS = [
-    ("Recomendado", ["ocr", "tables", "auditner", "local-ai"]),
-    ("Edição de Documentos", ["merge", "compare", "compress", "convert"]),
-    ("Edição de PDF", ["crop", "rotate", "split", "redact", "remove-pages", "visual-adjust"])
+    ("OCR com IA", ["ocr"]),
+    ("Análise com IA", ["local-ai"]),
 ]
+
+
+def resolve_tesseract_cmd() -> Optional[str]:
+    """
+    Resolve o caminho absoluto do executável do Tesseract OCR no sistema operacional.
+    Verifica na seguinte ordem de precedência:
+      a) Variável de ambiente TESSERACT_CMD (se definida e o caminho existir);
+      b) shutil.which("tesseract");
+      c) C:\\Program Files\\Tesseract-OCR\\tesseract.exe;
+      d) C:\\Program Files (x86)\\Tesseract-OCR\\tesseract.exe;
+      e) str(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Programs" / "Tesseract-OCR" / "tesseract.exe").
+    Retorna o primeiro caminho existente encontrado, ou None.
+    """
+    env_cmd = os.environ.get("TESSERACT_CMD")
+    if env_cmd and os.path.exists(env_cmd):
+        return env_cmd
+
+    which_cmd = shutil.which("tesseract")
+    if which_cmd and os.path.exists(which_cmd):
+        return which_cmd
+
+    candidates = [
+        r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+        r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+        str(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Programs" / "Tesseract-OCR" / "tesseract.exe"),
+    ]
+    for cand in candidates:
+        if os.path.exists(cand):
+            return cand
+
+    return None
+

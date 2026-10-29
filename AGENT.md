@@ -10,11 +10,11 @@ Este documento serve como diretriz técnica absoluta para modelos de linguagem e
 
 ### 1.1 Mandamentos Arquiteturais Inegociáveis (SAD v1.0)
 1. **Soberania de Dados e Zero Rede (RNF01):** Nenhuma requisição HTTP/HTTPS, telemetria, socket remoto ou comunicação externa é permitida. A aplicação opera 100% desconectada.
-2. **Teto Rigoroso de Memória RAM (< 2,0 GB) (RNF03 / RF06):** O processamento de processos de 100 a 5.000 páginas deve ser realizado via streaming estrito em lotes de **50 páginas** (`ChunkStreamer`), com acionamento ativo de `gc.collect()` após cada lote (`MemoryGovernor`).
+2. **Teto Rigoroso de Memória RAM (< 2,0 GB) (RNF03 / RF06):** O teto de 2,0 GB se aplica estritamente ao consumo de memória do **pipeline** (`MemoryGovernor.get_pipeline_rss_mb()`). O processamento de processos de 100 a 5.000 páginas é realizado via streaming em lotes de **50 páginas** (`ChunkStreamer`), com acionamento ativo de `gc.collect()` após cada lote (`MemoryGovernor`). Os pesos do modelo VLM (`4B.gguf` + `4B-mmproj.gguf`), carregados sob demanda via `mmap` em `VLMSession`, ficam reservados fora dessa cota do pipeline, exigindo ≥ 5 GB de RAM livre no sistema antes de inicializar (com fallback automático para o modo Rápido somente-Tesseract caso não haja RAM livre suficiente).
 3. **Calculabilidade Imediata no Excel (`=SOMA()`) (RF02 / RNF02):** Toda extração tabular convertida para `.xlsx` deve tratar valores em moeda brasileira (`R$`) e números contábeis como tipo `float` puro IEEE-754 no `openpyxl`. Jamais salve valores numéricos como texto.
-4. **Preservação Estrutural Lossless (RF01 / R1):** Manipulações de páginas (merge, split, rotate, crop) não podem recomprimir com perda as imagens originais do PDF. O OCR deve injetar uma camada de texto invisível sobre o documento original (ISO 19005 / PDF/A).
+4. **Preservação Estrutural Lossless (RF01 / R1):** O OCR Híbrido injeta a camada de texto invisível (`GlyphLessFont`, `render_mode=3`) diretamente sobre a página original sem rasterizar ou recomprimir as imagens do PDF (ISO 19005 / PDF/A).
 5. **Autonomia e Portabilidade (RNF04):** O sistema deve ser empacotado como binário portátil (*standalone/onedir*) executável no diretório de usuário sem requisição de privilégios de Administrador (`UAC`).
-6. **Conformidade Estrita com os Wireframes:** A interface segue rigorosamente o padrão de gaveta lateral (*Drawer Pattern*), o visualizador central com palco A4/grid e as **14 ferramentas documentadas**.
+6. **Conformidade Estrita com os Wireframes:** A interface segue rigorosamente o padrão de gaveta lateral (*Drawer Pattern*), o visualizador central com palco A4/grid e as **4 ferramentas especializadas de OCR com IA e Análise Documental** (`ocr`, `local-ai`, `tables`, `auditner`).
 
 ---
 
@@ -27,11 +27,14 @@ AuditPDF/
 ├── README.md                         # Documentação operacional e manual de build
 ├── AGENT.md                          # Este guia mestre de implementação
 ├── resources/                        # Ativos estáticos
+│   ├── branding/                     # Brasão e logotipo oficial da CGM-Rio
+│   ├── fonts/                        # Fontes embutidas
+│   │   └── GlyphLessFont.ttf         # Fonte invisível derivada do Tesseract para camada de texto OCR
 │   ├── icons/                        # Ícones SVG (Design System estilo Lucide / Stirling-PDF)
-│   ├── styles/                       # Estilos QSS (theme.qss com paleta CGM-Rio)
-│   └── branding/                     # Brasão e logotipo oficial da CGM-Rio
+│   └── styles/                       # Estilos QSS (theme.qss com paleta CGM-Rio)
 ├── models/                           # Pesos do modelo VLM local
-│   └── qwen2.5-vl-3b-q4_k_m.gguf     # Modelo quantizado para llama-cpp (~1,4 GB)
+│   ├── 4B.gguf                       # Qwen3-VL 4B Instruct quantizado Q5_K_M (~2,9 GB)
+│   └── 4B-mmproj.gguf                # Projetor multimodal mmproj-F16 (~836 MB)
 ├── src/
 │   ├── __init__.py
 │   ├── config/                       # Configurações, diretórios e constantes de hardware
@@ -47,14 +50,21 @@ AuditPDF/
 │   │   └── thread_pool.py            # Instância global gerenciada de QThreadPool
 │   ├── engines/                      # Motores nativos C/C++ e lógicas de negócio
 │   │   ├── __init__.py
-│   │   ├── pdf_structural.py         # PyMuPDF: merge, split, rotate, crop, zoom e miniaturas 72 DPI
-│   │   ├── ocr_engine.py             # Tesseract 5: OCR pesquisável PDF/A, deskew e remoção de páginas brancas
+│   │   ├── ocr/                      # Subpacote do pipeline OCR híbrido inteligente
+│   │   │   ├── models.py             # Dataclasses do pipeline (OCRToken, OCRBlock, RegionType, etc.)
+│   │   │   ├── preprocess.py         # Pré-processamento e normalização OpenCV / auto-deskew
+│   │   │   ├── tesseract_layout.py   # Extração de layout e tokens via Tesseract 5 hOCR/TSV
+│   │   │   ├── region_router.py      # Roteamento inteligente de regiões (Tesseract vs VLM)
+│   │   │   ├── aligner.py            # Alinhamento e fusão de predições multimodais com tokens
+│   │   │   ├── guards.py             # Guardas anti-alucinação e validações sintáticas/geométricas
+│   │   │   ├── text_layer.py         # Injeção de camada invisível GlyphLessFont com render_mode=3
+│   │   │   └── pipeline.py           # Orquestrador do pipeline de OCR híbrido por página
+│   │   ├── ocr_engine.py             # Fachada de OCR: coordenação do pipeline, PDF/A e streaming
+│   │   ├── local_ai_engine.py        # llama-cpp: VLMSession (Qwen3-VL 4B mmap) e LocalAIEngine sob demanda
 │   │   ├── table_extractor.py        # OpenCV: detecção morfológica Lattice, spans e fallback Stream
 │   │   ├── excel_exporter.py         # openpyxl: formatação BRL nativa, float IEEE-754 e =SOMA()
 │   │   ├── audit_ner.py              # Regex + Validador Módulo 11 da Receita Federal (CPF/CNPJ)
-│   │   ├── comparator.py             # Comparação visual e estrutural lado a lado de PDFs
-│   │   ├── compressor.py             # Compressão segura de documentos para o padrão SEI-Rio
-│   │   └── local_ai_engine.py        # llama-cpp: carregamento dinâmico sob demanda do modelo VLM
+│   │   └── pdf_structural.py         # PyMuPDF: inspeção estrutural, zoom e renderização de miniaturas 72 DPI
 │   ├── db/                           # Banco relacional local (SQLite em modo WAL)
 │   │   ├── __init__.py
 │   │   ├── connection.py             # Gerenciamento de conexões com PRAGMAs de alta velocidade
@@ -75,21 +85,9 @@ AuditPDF/
 │   │   │   └── toast.py              # Toast notification flutuante
 │   │   └── drawers/                  # Coluna 4: Gaveta Lateral Direita (360px - Drawer Pattern)
 │   │       ├── drawer_manager.py     # Controlador de slide-out (Catálogo) e slide-in (Detalhes)
-│   │       ├── drawer_catalogue.py   # Lista agrupada das 14 ferramentas com busca
-│   │       ├── ocr_drawer.py         # Painel de parâmetros de OCR e conformidade PDF/A
-│   │       ├── tables_drawer.py      # Painel de extração contábil para Excel
-│   │       ├── ner_drawer.py         # Painel de navegação de entidades e LGPD
-│   │       ├── ai_drawer.py          # Painel de IA local e seleção de prompts
-│   │       ├── merge_drawer.py       # Painel de junção de arquivos
-│   │       ├── split_drawer.py       # Painel de divisão de volumes
-│   │       ├── rotate_drawer.py      # Painel de rotação em lote
-│   │       ├── compress_drawer.py    # Painel de compressão para SEI
-│   │       ├── redact_drawer.py      # Painel de tarjamento digital definitivo
-│   │       ├── crop_drawer.py        # Painel de recorte de margens
-│   │       ├── compare_drawer.py     # Painel de comparação de versões
-│   │       ├── convert_drawer.py     # Painel de conversão de formatos
-│   │       ├── remove_pages_drawer.py# Painel de descarte de folhas
-│   │       └── visual_adjust_drawer.py# Painel de otimização gráfica de contraste/ruído
+│   │       ├── drawer_catalogue.py   # Lista agrupada das 4 ferramentas oficiais com busca
+│   │       ├── drawer_details.py     # Contêiner de opções com retorno ao catálogo e execução
+│   │       └── tool_options.py       # Painéis de opções das ferramentas (OCR, IA, Tabelas, NER)
 │   └── utils/                        # Utilitários de sistema
 │       ├── __init__.py
 │       ├── formatters.py             # Formatação de moedas brasileiras, CPFs e máscaras
@@ -97,11 +95,17 @@ AuditPDF/
 │       ├── image_helpers.py          # Conversão QPixmap/QImage para buffers OpenCV/MuPDF
 │       └── system_info.py            # Inspeção de recursos de hardware locais
 └── tests/                            # Bateria completa de testes automatizados
-    ├── test_pdf_structural.py        # Testes de operações estruturais lossless
+    ├── test_ocr_aligner.py           # Testes de alinhamento e interpolação de bboxes
+    ├── test_ocr_guards.py            # Testes das guardas anti-alucinação e validações
+    ├── test_vlm_parsing.py           # Testes de parsing de saídas estruturadas do VLM
+    ├── test_text_layer.py            # Testes de injeção de camada de texto invisível lossless
+    ├── test_ocr_pipeline.py          # Testes de integração do pipeline de OCR híbrido
+    ├── test_ui_smoke.py              # Teste de fumaça da interface gráfica e drawers
+    ├── test_vlm_real.py              # Teste real com modelo Qwen3-VL local (marcado com @pytest.mark.slow)
     ├── test_table_accuracy.py        # Testes de tipagem float e compatibilidade =SOMA()
     ├── test_ner_modulo11.py          # Testes de validação matemática de CPF/CNPJ
-    ├── test_memory_limits.py         # Teste de estresse com 1.000 páginas sob 2,0 GB RAM
-    └── test_wireframes_suite.py      # Teste de aderência e integridade dos wireframes
+    ├── test_memory_limits.py         # Teste de estresse com 1.000 páginas sob 2,0 GB RAM do pipeline
+    └── test_full_pipeline.py         # Teste ponta a ponta (E2E) integrando fluxos completos
 ```
 
 ---
@@ -136,7 +140,7 @@ A interface deve seguir com rigor os wireframes aprovados (`docs/wireframes/wire
    - **Visão 1 — Empty Stage (Sem documento carregado):**
      - Brasão e título AuditPDF centrais;
      - Dropzone dashed expansiva para arrastar e soltar PDFs ou imagens;
-     - Grid de 4 cartões de atalho rápido (OCR, Extrair Tabelas, Juntar PDFs, IA Local).
+     - Grid de 4 cartões de atalho rápido (OCR Inteligente Híbrido, Transcrição com IA, Extrair Tabelas, AuditNER & LGPD — IDs: `ocr`, `local-ai`, `tables`, `auditner`).
    - **Visão 2 — Viewer Stage (Com documento carregado):**
      - Toolbar superior centralizada (largura máxima 800px):
        - Metadados do arquivo e badge de status verde;
@@ -152,36 +156,26 @@ A interface deve seguir com rigor os wireframes aprovados (`docs/wireframes/wire
      - **Painel A — Catálogo de Ferramentas (`drawer_catalogue.py`):**
        - Cabeçalho com indicador de hardware: `Sistema 100% Offline (Pronto)` e medidor de RAM;
        - Campo de busca instantânea para filtrar ferramentas;
-       - Lista agrupada das **14 ferramentas oficiais**:
-         - *Recomendado:* `ocr`, `tables`, `auditner`, `local-ai`;
-         - *Edição de Documentos:* `merge`, `compare`, `compress`, `convert`;
-         - *Edição de PDF:* `crop`, `rotate`, `split`, `redact`, `remove-pages`, `visual-adjust`.
+       - Lista agrupada das **4 ferramentas oficiais em 3 grupos especializados**:
+         - *OCR com IA:* `ocr` (OCR Inteligente Híbrido Tesseract + Qwen3-VL);
+         - *Análise com IA:* `local-ai` (Transcrição com IA e Regras Institucionais CGM-Rio);
+         - *Análise Documental:* `tables` (Extrair Tabelas para Excel), `auditner` (AuditNER & LGPD).
      - **Painel B — Gaveta de Detalhes da Ferramenta (`drawer_details.py`):**
        - Barra superior com botão `[← Todas as Ferramentas]` para retorno imediato ao catálogo;
        - Cabeçalho da ferramenta com ícone gradiente, categoria, título e descrição funcional;
-       - Corpo rolável com as opções específicas da ferramenta;
+       - Corpo rolável com as opções específicas da ferramenta (`tool_options.py`);
        - Rodapé fixo com botão primário largo `[▶ Executar Tarefa]` e atalho para redefinir parâmetros.
 
 ---
 
-## 4. As 14 Ferramentas Oficiais e Suas Regras de Negócio
+## 4. As 4 Ferramentas Oficiais e Suas Regras de Negócio
 
 | ID | Nome | Categoria | Entrada / Opções | Motor Responsável | Saída Esperada |
 |---|---|---|---|---|---|
-| `ocr` | Processamento de OCR | Recomendado | Idioma (Português/Inglês), Forçar OCR (ignorar texto prévio), Perfil PDF/A (PDF/A-1b, PDF/A-2b), Pré-limpeza (auto-deskew) | `ocr_engine.py` (Tesseract 5 + OpenCV) | PDF pesquisável com camada invisível mantendo imagem 100% íntegra |
-| `tables` | Extrair Tabelas | Recomendado | Detecção morfológica (Lattice/Stream), unir células mescladas, tratamento monetário BRL | `table_extractor.py` + `excel_exporter.py` | Planilha `.xlsx` nativa com tipos `float` IEEE-754 e compatível com `=SOMA()` |
-| `auditner` | AuditNER & LGPD | Recomendado | Filtros de busca: CPF (Módulo 11), CNPJ, Valores R$, Datas; ação de highlight e tarjamento | `audit_ner.py` | Relatório de entidades localizadas com coordenadas bbox para marcação |
-| `local-ai` | IA Local Especialista | Recomendado | Modelo Qwen2.5-VL 3B, seleção das 8 regras institucionais, prompt customizado | `local_ai_engine.py` (llama-cpp) | Transcrição semântica de manuscritos/carimbos em Markdown |
-| `merge` | Juntar PDFs | Edição de Docs | Lista ordenada de arquivos PDF, opção de mesclar tudo ou páginas selecionadas | `pdf_structural.py` (PyMuPDF) | PDF único consolidado sem recompressão |
-| `compare` | Comparar | Edição de Docs | Seleção de dois arquivos PDF para análise de diferenças de texto e layout | `comparator.py` | Relatório visual e textual das diferenças lado a lado |
-| `compress` | Comprimir | Edição de Docs | Nível de compressão (Leve para SEI, Equilibrada, Máxima), manter legibilidade | `compressor.py` | PDF otimizado com redução volumétrica em MB |
-| `convert` | Converter | Edição de Docs | Formato alvo: Word (`.docx`), Texto Puro (`.txt`), Imagens PNG/TIFF | `pdf_structural.py` / `docx` | Arquivo no formato alvo selecionado |
-| `crop` | Recortar | Edição de PDF | Ajuste de margens superior/inferior/esquerda/direita em milímetros ou seleção visual | `pdf_structural.py` (PyMuPDF) | PDF com margens retificadas sem perda de conteúdo útil |
-| `rotate` | Girar | Edição de PDF | Ângulo (90° horário, 90° anti-horário, 180°), escopo (página atual, selecionadas, todas) | `pdf_structural.py` (PyMuPDF) | PDF com metadados de orientação corrigidos sem recodificar imagens |
-| `split` | Dividir | Edição de PDF | Modo de divisão: a cada N páginas, por intervalos (ex: 1-10, 11-50), por marcadores | `pdf_structural.py` (PyMuPDF) | Múltiplos arquivos PDF salvos na pasta indicada |
-| `redact` | Tarja LGPD | Edição de PDF | Bboxes selecionadas ou termos sensíveis (CPFs); aplicação de tarja preta definitiva | `pdf_structural.py` (PyMuPDF) | PDF com conteúdo visual e camada de texto eliminados permanentemente |
-| `remove-pages` | Remover Páginas | Edição de PDF | Lista de folhas a excluir ou remoção automática de páginas em branco detectadas | `pdf_structural.py` (PyMuPDF) | PDF saneado sem as páginas descartadas |
-| `visual-adjust` | Ajuste Visual | Edição de PDF | Correção angular (auto-deskew), ajuste de contraste, binarização adaptativa | `ocr_engine.py` (OpenCV) | PDF com qualidade visual de escaneamento aprimorada |
+| `ocr` | OCR Inteligente Híbrido | OCR com IA | Idioma (Português/Inglês), Modo de Execução (Híbrido Tesseract+VLM ou Rápido Tesseract), Pré-limpeza (auto-deskew), Perfil PDF/A | `ocr_engine.py` + subpacote `src/engines/ocr/` (Tesseract 5 + Qwen3-VL + OpenCV) | PDF pesquisável com camada de texto invisível (`GlyphLessFont`, `render_mode=3`) sobreposta à imagem original sem recompressão (lossless) |
+| `local-ai` | Transcrição com IA | Análise com IA | Modelo Qwen3-VL 4B local, seleção das 8 regras institucionais CGM-Rio, prompt customizado multimodal | `local_ai_engine.py` (`VLMSession` sob demanda via `llama-cpp`) | Transcrição semântica estruturada de manuscritos, carimbos e campos em Markdown/JSON |
+| `tables` | Extrair Tabelas | Análise Documental | Detecção morfológica (Lattice/Stream), unir células mescladas, tratamento monetário BRL | `table_extractor.py` + `excel_exporter.py` | Planilha `.xlsx` nativa com tipos `float` IEEE-754 e compatível com `=SOMA()` |
+| `auditner` | AuditNER & LGPD | Análise Documental | Filtros de busca: CPF (Módulo 11), CNPJ, Valores R$, Datas; ação de highlight e tarjamento digital | `audit_ner.py` | Relatório de entidades localizadas com coordenadas bbox para inspeção ou tarjamento |
 
 ---
 
@@ -271,18 +265,30 @@ A interface deve seguir com rigor os wireframes aprovados (`docs/wireframes/wire
 
 ## 8. Verificação e Testes de Aceite
 
-O software deve ser homologado com a execução dos seguintes testes:
+O software deve ser homologado com a execução da seguinte bateria de testes automatizados:
 
-1. **`tests/test_pdf_structural.py`:**
-   - Valida que merge, split, rotate e crop não alteram a resolução nem recomprimem imagens originais.
-2. **`tests/test_table_accuracy.py`:**
-   - Extrai tabela contábil de teste e valida por asserção que todas as células financeiras são do tipo `float` e que a fórmula `=SOMA()` do Excel retorna o somatório exato.
-3. **`tests/test_ner_modulo11.py`:**
-   - Submete uma lista de 50 CPFs e CNPJs válidos e 50 inválidos, verificando taxa de 100% de precisão na validação matemática do Módulo 11.
-4. **`tests/test_memory_limits.py`:**
-   - Executa streaming contínuo em documento sintético de 1.000 páginas monitorando o RSS do processo; o teste falha se a RAM ultrapassar 2.048 MB em qualquer instante.
-5. **`test_wireframes_suite.py`:**
-   - Garante a presença, integridade de IDs, gatilhos de clique e ausência de elementos redundantes em conformidade com as 14 ferramentas dos wireframes.
+1. **`tests/test_ocr_aligner.py`:**
+   - Valida o alinhamento geométrico, fusão de tokens do Tesseract com predições VLM e interpolação de bounding boxes.
+2. **`tests/test_ocr_guards.py`:**
+   - Valida as guardas anti-alucinação: rejeição de textos inventados, verificação de consistência geométrica e sintática.
+3. **`tests/test_vlm_parsing.py`:**
+   - Testa o parser de respostas do modelo Qwen3-VL, extração de JSON/Markdown e tratamento de saídas parciais ou ruidosas.
+4. **`tests/test_text_layer.py`:**
+   - Valida a injeção da camada de texto invisível com `GlyphLessFont` (`render_mode=3`), garantindo preservação visual 100% lossless da página original.
+5. **`tests/test_ocr_pipeline.py`:**
+   - Testa a orquestração ponta a ponta do pipeline de OCR híbrido página a página com mock de VLM e Tesseract.
+6. **`tests/test_ui_smoke.py`:**
+   - Teste de fumaça da interface gráfica PySide6, verificando abertura dos drawers, navegação do catálogo e troca de parâmetros.
+7. **`tests/test_vlm_real.py` (`@pytest.mark.slow`):**
+   - Teste de inferência real contra os modelos `4B.gguf` e `4B-mmproj.gguf` em `models/`, verificando precisão de transcrição e consumo de memória.
+8. **`tests/test_table_accuracy.py`:**
+   - Extrai tabela contábil de teste e valida por asserção que todas as células financeiras são do tipo `float` puro IEEE-754 e que a fórmula `=SOMA()` do Excel retorna o somatório exato.
+9. **`tests/test_ner_modulo11.py`:**
+   - Submete listas de CPFs e CNPJs válidos e inválidos, verificando taxa de 100% de precisão na validação matemática do algoritmo de Módulo 11 da Receita Federal.
+10. **`tests/test_memory_limits.py`:**
+    - Executa streaming contínuo em documento sintético de 1.000 páginas monitorando o RSS do pipeline (`get_pipeline_rss_mb()`); o teste falha se exceder o teto de 2.048 MB.
+11. **`tests/test_full_pipeline.py`:**
+    - Teste de integração ponta a ponta (E2E) simulando processo administrativo SEI completo, da abertura à exportação e auditoria imutável.
 
 ---
-*Este guia estabelece o padrão de engenharia corporativa do AuditPDF para a CGM-Rio. Qualquer modificação que comprometa o isolamento 100% offline ou o teto de 2,0 GB de RAM é terminantemente proibida.*
+*Este guia estabelece o padrão de engenharia corporativa do AuditPDF para a CGM-Rio. Qualquer modificação que comprometa o isolamento 100% offline ou o teto de 2,0 GB de RAM do pipeline é terminantemente proibida.*

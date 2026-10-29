@@ -1,0 +1,196 @@
+"""
+Testes unitários para guardas anti-alucinação e validação de OCR (guards.py).
+AuditPDF - CGM-Rio.
+"""
+import numpy as np
+import pytest
+
+from src.engines.ocr.guards import (
+    compute_text_similarity,
+    evaluate_vlm_block_transcription,
+    truncate_repetition_loops,
+    validate_orphan_region_ink,
+)
+from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrWord
+
+
+class TestOcrGuardsRepetitionLoops:
+    """Valida identificação e corte determinístico de repetições degeneradas."""
+
+    def test_truncate_1gram_repetition_loop(self):
+        """Loop de 1 palavra repetida além do teto é truncado para 4 repetições."""
+        raw_text = "assinado assinado assinado assinado assinado assinado assinado"
+        cleaned, was_truncated = truncate_repetition_loops(raw_text, max_repeats=4)
+        assert was_truncated is True
+        assert cleaned == "assinado assinado assinado assinado"
+
+    def test_truncate_multigram_repetition_loop(self):
+        """Loop de bi-grama ('em anexo') repetido é truncado para 4 repetições."""
+        raw_text = "em anexo em anexo em anexo em anexo em anexo em anexo"
+        cleaned, was_truncated = truncate_repetition_loops(raw_text, max_repeats=4)
+        assert was_truncated is True
+        assert cleaned == "em anexo em anexo em anexo em anexo"
+
+    def test_truncate_single_character_over_12(self):
+        """Caractere repetido > 12 vezes seguidas é truncado para 12 ocorrências."""
+        raw_text = "R$ 100,00......................."
+        cleaned, was_truncated = truncate_repetition_loops(raw_text)
+        assert was_truncated is True
+        assert cleaned == "R$ 100,00............"
+        assert "." * 12 in cleaned
+        assert "." * 13 not in cleaned
+
+    def test_normal_text_without_loop_not_truncated(self):
+        """Texto documental padrão sem loops repetitivos é mantido inalterado."""
+        text = "Relatório de Auditoria Contábil e Financeira do Exercício 2025"
+        cleaned, was_truncated = truncate_repetition_loops(text)
+        assert was_truncated is False
+        assert cleaned == text
+
+    def test_empty_text_handled_safely(self):
+        cleaned, was_truncated = truncate_repetition_loops("")
+        assert was_truncated is False
+        assert cleaned == ""
+
+
+class TestOcrGuardsBlockEvaluation:
+    """Valida regras de aceitação e rejeição de transcrições VLM contra blocos Tesseract."""
+
+    def _build_block(self, words_text_conf: list, label: str = "impresso", is_orphan: bool = False) -> OcrBlock:
+        words = []
+        for i, (text, conf) in enumerate(words_text_conf):
+            box = BBox(float(i * 50), 0.0, float((i + 1) * 50), 20.0)
+            words.append(OcrWord(text=text, bbox=box, confidence=conf, line_index=0, word_index=i))
+        full_box = BBox(0.0, 0.0, float(max(1, len(words) * 50)), 20.0)
+        line = OcrLine(words=words, bbox=full_box, line_index=0)
+        return OcrBlock(
+            block_id=1,
+            lines=[line] if words else [],
+            bbox=full_box,
+            label=label,
+            is_orphan=is_orphan,
+        )
+
+    def test_reject_hallucination_divergence_high_conf_tesseract(self):
+        """Bloco impresso com conf=85.0 rejeita alucinação divergente (similarity < 0.35)."""
+        block = self._build_block([
+            ("Processo", 85.0),
+            ("Administrativo", 85.0),
+            ("04/123.456/2026", 85.0),
+        ], label="impresso")
+
+        hallucinated = "Receita de bolo de cenoura com chocolate"
+        result = evaluate_vlm_block_transcription(block, hallucinated)
+
+        assert result.accepted is False
+        assert result.reason == "rejected_low_similarity_high_conf_tess"
+        assert result.final_text == block.text.strip()
+        assert result.similarity < 0.35
+
+    def test_reject_length_ratio_too_long(self):
+        """Bloco com texto de 40 chars rejeita transcrição desproporcionalmente longa (razão > 2.5)."""
+        base_text = "Certifico que as certidões foram juntad"  # 40 chars
+        tokens = base_text.split()
+        block = self._build_block([(t, 65.0) for t in tokens], label="impresso")
+        assert len(block.text.strip()) == len(base_text)
+
+        vlm_long = "X" * 200  # Razão 5.0 > 2.5
+        result = evaluate_vlm_block_transcription(block, vlm_long)
+
+        assert result.accepted is False
+        assert result.reason == "rejected_length_ratio"
+        assert result.final_text == block.text.strip()
+
+    def test_reject_length_ratio_too_short(self):
+        """Bloco com texto de 40 chars rejeita transcrição desproporcionalmente curta (razão < 0.4)."""
+        base_text = "Certifico que as certidões foram juntad"  # 40 chars
+        tokens = base_text.split()
+        block = self._build_block([(t, 65.0) for t in tokens], label="impresso")
+
+        vlm_short = "Sim"  # 3 chars, razão 3/40 = 0.075 < 0.4
+        result = evaluate_vlm_block_transcription(block, vlm_short)
+
+        assert result.accepted is False
+        assert result.reason == "rejected_length_ratio"
+        assert result.final_text == block.text.strip()
+
+    def test_accept_legitimate_ocr_correction(self):
+        """Erros de OCR corrigidos pelo VLM são aceitos com sucesso."""
+        block = self._build_block([
+            ("Pr0cess0", 70.0),
+            ("Adm1n1strat1v0", 70.0),
+        ], label="impresso")
+
+        vlm_corrected = "Processo Administrativo"
+        result = evaluate_vlm_block_transcription(block, vlm_corrected)
+
+        assert result.accepted is True
+        assert result.reason == "accepted"
+        assert result.final_text == "Processo Administrativo"
+        assert result.similarity > 0.70
+
+    def test_reject_empty_or_illegible_vlm_on_confident_tesseract(self):
+        """VLM retornando '[ilegível]' ou vazio quando Tesseract tem boa confiança é rejeitado."""
+        block = self._build_block([("Secretaria", 80.0), ("Municipal", 80.0)], label="impresso")
+
+        res_illegible = evaluate_vlm_block_transcription(block, "[ilegível]")
+        assert res_illegible.accepted is False
+        assert res_illegible.reason == "rejected_empty_vlm"
+        assert res_illegible.final_text == block.text.strip()
+
+        res_empty = evaluate_vlm_block_transcription(block, "   ")
+        assert res_empty.accepted is False
+        assert res_empty.reason == "rejected_empty_vlm"
+
+    def test_accept_orphan_block_transcription(self):
+        """Bloco órfão (sem palavras no Tesseract) é aceito sem confrontação de similaridade."""
+        block = OcrBlock(
+            block_id=99,
+            lines=[],
+            bbox=BBox(10.0, 10.0, 200.0, 80.0),
+            label="manuscrito",
+            is_orphan=True,
+        )
+
+        vlm_text = "Anotação do fiscal: ciente em 27/10."
+        result = evaluate_vlm_block_transcription(block, vlm_text)
+
+        assert result.accepted is True
+        assert result.reason == "accepted_orphan"
+        assert result.final_text == vlm_text
+
+
+class TestOcrGuardsInkValidation:
+    """Valida verificação de tinta física via Otsu em recortes órfãos."""
+
+    def test_validate_orphan_region_ink_white_image(self):
+        """Recorte 100% branco não possui tinta suficiente (is_valid=False)."""
+        white_crop = np.full((80, 200, 3), 255, dtype=np.uint8)
+        is_valid, ink_ratio, reason = validate_orphan_region_ink(white_crop, min_ink_ratio=0.01)
+
+        assert is_valid is False
+        assert ink_ratio == 0.0
+        assert reason == "insufficient_ink"
+
+    def test_validate_orphan_region_ink_with_ink_traces(self):
+        """Recorte com tinta (> 2% dos pixels) é validado com sucesso (is_valid=True)."""
+        crop = np.full((80, 200, 3), 255, dtype=np.uint8)
+        # 10 linhas x 50 colunas de pixels pretos = 500 pixels de 16.000 (~3.1%)
+        crop[:10, :50] = 0
+
+        is_valid, ink_ratio, reason = validate_orphan_region_ink(crop, min_ink_ratio=0.01)
+
+        assert is_valid is True
+        assert ink_ratio > 0.02
+        assert reason == "valid_ink"
+
+    def test_validate_orphan_region_ink_empty_or_none(self):
+        """Recorte nulo ou vazio retorna False imediatamente."""
+        is_valid, ink_ratio, reason = validate_orphan_region_ink(None)
+        assert is_valid is False
+        assert reason == "empty_image_crop"
+
+        empty_crop = np.zeros((0, 0, 3), dtype=np.uint8)
+        is_valid, _, reason = validate_orphan_region_ink(empty_crop)
+        assert is_valid is False
+        assert reason == "empty_image_crop"

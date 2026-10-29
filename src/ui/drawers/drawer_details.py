@@ -65,7 +65,7 @@ class DrawerDetails(QWidget):
         title_row.addWidget(self.tool_icon_lbl)
 
         self.lbl_title = QLabel("Nome da Ferramenta")
-        self.lbl_title.setStyleSheet("font-size: 16px; font-weight: 800; color: #293241;")
+        self.lbl_title.setObjectName("DrawerToolTitle")
         self.lbl_title.setWordWrap(True)
         title_row.addWidget(self.lbl_title, stretch=1)
         h_layout.addLayout(title_row)
@@ -80,12 +80,13 @@ class DrawerDetails(QWidget):
         # 3. Corpo Rolável com Opções Específicas
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
-        self.scroll_area.setStyleSheet("background: transparent; border: none;")
+        self.scroll_area.setObjectName("DrawerScrollArea")
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
         self.options_container = QWidget()
-        self.options_container.setStyleSheet("background: transparent;")
+        self.options_container.setObjectName("DrawerOptionsContainer")
         self.options_layout = QVBoxLayout(self.options_container)
-        self.options_layout.setContentsMargins(0, 0, 2, 0)
+        self.options_layout.setContentsMargins(0, 0, 4, 0)
         self.options_layout.setSpacing(10)
 
         self.scroll_area.setWidget(self.options_container)

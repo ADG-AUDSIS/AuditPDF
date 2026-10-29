@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "auditpdf"
 version = "1.0.0"
-description = "Solução Unificada de Manipulação de PDF, OCR Pesquisável, Extração Tabular e Inteligência Artificial Local da CGM-Rio"
+description = "Solução de OCR Inteligente e Análise Documental com Inteligência Artificial Local da CGM-Rio"
 readme = "README.md"
 requires-python = ">=3.12"
 license = {text = "GNU AGPL v3+"}
@@ -44,3 +44,14 @@ python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 norecursedirs = ["Fiel_Conversor", "OCR-IA", "Stirling-PDF-3.1.0", "Pack CGM", "_internal", ".git", ".venv"]
+markers = [
+    "slow: testes que carregam o modelo VLM real (pesados)"
+]
+
+[tool.setuptools]
+py-modules = ["main"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
+

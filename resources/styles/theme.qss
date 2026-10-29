@@ -72,6 +72,9 @@ QPushButton#NavBrandBtn {
     background: transparent;
     border: 1px solid transparent;
     border-radius: 10px;
+    padding: 0px;
+    min-height: 54px;
+    min-width: 50px;
 }
 QPushButton#NavBrandBtn:hover {
     background: @bg-elevated@;
@@ -118,7 +121,7 @@ QListWidget#FileList::item {
     color: @text-secondary@;
     border: 1px solid transparent;
     border-radius: 8px;
-    padding: 9px 10px;
+    padding: 9px 30px 9px 10px;
     margin: 2px 0;
 }
 QListWidget#FileList::item:hover {
@@ -131,6 +134,23 @@ QListWidget#FileList::item:selected {
     color: @primary@;
     border-color: @primary-border@;
     font-weight: 600;
+}
+QPushButton.FileItemRemoveBtn {
+    background: transparent;
+    border: 1px solid transparent;
+    min-width: 20px;
+    min-height: 20px;
+    max-width: 22px;
+    max-height: 22px;
+    padding: 0px;
+    border-radius: 5px;
+}
+QPushButton.FileItemRemoveBtn:hover {
+    background: @danger-soft@;
+    border: 1px solid @danger-border@;
+}
+QPushButton.FileItemRemoveBtn:pressed {
+    background: @danger-hover@;
 }
 
 /* Coluna 3: Stage Viewport, Barra de Busca e Toolbar do Leitor */
@@ -164,7 +184,17 @@ QLabel#DocTitle {
     font-size: 13px;
     font-weight: 700;
 }
-QPushButton.ViewerBtnIcon, QPushButton#btn-toggle-lib, QWidget#TopSearchBar QPushButton {
+QPushButton.ViewerBtnIcon {
+    color: @text-secondary@;
+    background: @bg-surface@;
+    border: 1px solid @border-subtle@;
+    border-radius: 8px;
+    padding: 0px;
+    min-height: 28px;
+    min-width: 28px;
+    font-weight: 600;
+}
+QPushButton#btn-toggle-lib, QWidget#TopSearchBar QPushButton {
     color: @text-secondary@;
     background: @bg-surface@;
     border: 1px solid @border-subtle@;
@@ -172,6 +202,11 @@ QPushButton.ViewerBtnIcon, QPushButton#btn-toggle-lib, QWidget#TopSearchBar QPus
     padding: 5px 10px;
     min-height: 20px;
     font-weight: 600;
+}
+QWidget#TopSearchBar QPushButton.ViewerBtnIcon {
+    padding: 0px;
+    min-width: 28px;
+    min-height: 28px;
 }
 QPushButton.ViewerBtnIcon:hover, QWidget#TopSearchBar QPushButton:hover {
     color: @primary@;
@@ -217,7 +252,7 @@ QLabel.PageBadge, QLabel.ZoomBadge {
 
 /* Empty Stage (Dropzone e Cartões Rápidos) */
 QLabel#EmptyStageTitle {
-    font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
+    font-family: "Hepta Slab", "Barlow Semi Condensed", "Segoe UI", sans-serif;
     font-size: 30px;
     font-weight: 800;
     color: @navy@;
@@ -481,27 +516,58 @@ QPushButton#BtnDrawerReset:hover {
     color: @navy@;
     text-decoration: underline;
 }
+QPushButton#BtnBrowseOutput {
+    color: @text-secondary@;
+    background: @bg-surface@;
+    border: 1px solid @control-border@;
+    border-radius: 8px;
+    padding: 6px 12px;
+    min-height: 20px;
+    font-weight: 600;
+}
+QPushButton#BtnBrowseOutput:hover {
+    color: @primary@;
+    background: @bg-elevated@;
+    border-color: @primary-border@;
+}
+QPushButton#BtnBrowseOutput:pressed {
+    background: @primary-soft@;
+}
 
 /* Form controls */
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTextEdit {
     color: @text-primary@;
     background: @bg-surface@;
-    border: 1px solid @border-subtle@;
+    border: 1px solid @control-border@;
     border-radius: 8px;
     padding: 6px 10px;
     min-height: 20px;
     selection-background-color: @primary@;
 }
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QTextEdit:hover {
-    border-color: @border-hover@;
+    border-color: @control-border-hover@;
 }
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QTextEdit:disabled {
     color: @text-muted@;
     background: @bg-app@;
 }
+QComboBox {
+    padding-right: 28px;
+    min-height: 24px;
+}
 QComboBox::drop-down {
-    border: 0;
-    width: 24px;
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 26px;
+    border-left: 1px solid @border-subtle@;
+    background: @bg-elevated@;
+    border-top-right-radius: 7px;
+    border-bottom-right-radius: 7px;
+}
+QComboBox::down-arrow {
+    image: url(@icons-dir@/chevron-down.svg);
+    width: 12px;
+    height: 12px;
 }
 QComboBox QAbstractItemView {
     color: @text-primary@;
@@ -526,7 +592,7 @@ QCheckBox::indicator, QRadioButton::indicator {
     width: 16px;
     height: 16px;
     background: @bg-surface@;
-    border: 1px solid @border-hover@;
+    border: 1.5px solid @control-border@;
 }
 QCheckBox::indicator {
     border-radius: 4px;
@@ -705,4 +771,65 @@ QScrollBar::handle:horizontal:hover {
 }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
     width: 0;
+}
+
+/* ScrollAreas e containers transparentes de gavetas por objectName (Bug #4) */
+QScrollArea#DrawerScrollArea, QWidget#DrawerOptionsContainer,
+QScrollArea#CatalogueScrollArea, QWidget#CatalogueContainer,
+QWidget#PageGridContainer {
+    background: transparent;
+    border: none;
+}
+
+/* Classes e seletores de componentes institucionais (Bug #9) */
+QLabel.ThumbPageBadge {
+    font-size: 11px;
+    font-weight: 700;
+    color: @navy@;
+}
+QLabel#DrawerToolTitle {
+    font-size: 16px;
+    font-weight: 800;
+    color: @navy@;
+}
+QLabel#HelpModalTitle {
+    font-size: 18px;
+    font-weight: 800;
+    color: @navy@;
+}
+QLabel#HelpModalSubtitle {
+    font-size: 12px;
+    color: @text-muted@;
+}
+QLabel#ModalTitle {
+    font-size: 14px;
+    color: @navy@;
+}
+QLabel#ModalSub {
+    font-size: 12px;
+    color: @text-muted@;
+}
+QLabel#ModalMetrics {
+    font-size: 11px;
+    color: @navy@;
+}
+QLabel#ModalRam {
+    font-size: 11px;
+    color: @success@;
+}
+QLabel#ModalRam[ramState="warn"] {
+    font-size: 11px;
+    color: @danger@;
+    font-weight: 700;
+}
+QFrame#AiStatusBox {
+    background: @primary-soft@;
+    border: 1px solid @primary-border@;
+    border-radius: 8px;
+    padding: 6px;
+}
+QLabel#CatalogueEmptyFilter {
+    color: @text-muted@;
+    padding: 20px 8px;
+    font-style: italic;
 }
