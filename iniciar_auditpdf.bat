@@ -1,157 +1,166 @@
 @echo off
-setlocal EnableDelayedExpansion
-chcp 65001 >nul
+setlocal
 cd /d "%~dp0"
 
 echo ===============================================================================
-echo               AuditPDF — CGM-Rio ^| Instalador e Inicializador
+echo                AuditPDF - CGM-Rio : Instalador e Inicializador
 echo ===============================================================================
 echo.
 
 set "ARG1=%~1"
+set "SYS_PY="
 
 :: -----------------------------------------------------------------------------
-:: Etapa 1 — Verificar Python
+:: Etapa 1 - Localizar Python 3.12+
 :: -----------------------------------------------------------------------------
 echo [1/6] Verificando instalacao do Python...
 python --version >nul 2>&1
-if errorlevel 1 (
-    echo [ERRO] Python nao foi encontrado no sistema.
-    echo Por favor, instale o Python 3.12+ (ex: winget install Python.Python.3.12)
-    echo e certifique-se de marcar a opcao "Add Python to PATH".
-    echo.
-    pause
-    exit /b 1
-)
-for /f "tokens=*" %%v in ('python --version 2^>^&1') do echo [OK] %%v detectado.
+if not errorlevel 1 set "SYS_PY=python"
+if defined SYS_PY goto PYTHON_OK
+
+py -3 --version >nul 2>&1
+if not errorlevel 1 set "SYS_PY=py -3"
+if defined SYS_PY goto PYTHON_OK
+
+echo [ERRO] Python nao foi encontrado no sistema.
+echo Instale o Python 3.12+ pelo comando: winget install Python.Python.3.12
+echo e marque a opcao Add Python to PATH.
+echo.
+pause
+exit /b 1
+
+:PYTHON_OK
+%SYS_PY% --version
 echo.
 
 :: -----------------------------------------------------------------------------
-:: Etapa 2 — Verificar Tesseract OCR
+:: Etapa 2 - Verificar Tesseract OCR
 :: -----------------------------------------------------------------------------
 echo [2/6] Verificando Tesseract OCR...
-set "TESSERACT_FOUND=0"
+if exist "C:\Program Files\Tesseract-OCR\tesseract.exe" goto TESS_OK
+if exist "C:\Program Files (x86)\Tesseract-OCR\tesseract.exe" goto TESS_OK
+if exist "%LOCALAPPDATA%\Programs\Tesseract-OCR\tesseract.exe" goto TESS_OK
+where tesseract >nul 2>&1
+if not errorlevel 1 goto TESS_OK
 
-if exist "C:\Program Files\Tesseract-OCR\tesseract.exe" (
-    set "TESSERACT_FOUND=1"
-) else if exist "C:\Program Files (x86)\Tesseract-OCR\tesseract.exe" (
-    set "TESSERACT_FOUND=1"
-) else if exist "%LOCALAPPDATA%\Programs\Tesseract-OCR\tesseract.exe" (
-    set "TESSERACT_FOUND=1"
-) else (
-    where tesseract >nul 2>&1
-    if not errorlevel 1 set "TESSERACT_FOUND=1"
-)
+echo [AVISO] Tesseract OCR nao encontrado nos caminhos padrao.
+where winget >nul 2>&1
+if errorlevel 1 goto TESS_MANUAL
+echo Tentando instalar Tesseract OCR via winget...
+winget install -e --id UB-Mannheim.TesseractOCR --accept-source-agreements --accept-package-agreements
+echo [IMPORTANTE] Certifique-se de que o arquivo por.traineddata esteja na pasta tessdata.
+goto TESS_DONE
 
-if "!TESSERACT_FOUND!"=="1" (
-    echo [OK] Tesseract OCR detectado no sistema.
-) else (
-    echo [AVISO] Tesseract OCR nao foi encontrado nos caminhos padrao ou no PATH.
-    echo Tentando instalar automaticamente via winget...
-    where winget >nul 2>&1
-    if not errorlevel 1 (
-        winget install -e --id UB-Mannheim.TesseractOCR --accept-source-agreements --accept-package-agreements
-        echo Lembre-se de garantir o arquivo por.traineddata na pasta tessdata do Tesseract.
-    ) else (
-        echo [AVISO] winget nao disponivel. Por favor, instale o Tesseract OCR 5 manualmente
-        echo e garanta o pacote de idioma portugues (por.traineddata).
-    )
-)
+:TESS_MANUAL
+echo [AVISO] Instale o Tesseract OCR 5 manualmente com o pacote de idioma Portugues - por.traineddata.
+goto TESS_DONE
+
+:TESS_OK
+echo [OK] Tesseract OCR detectado no sistema.
+
+:TESS_DONE
 echo.
 
 :: -----------------------------------------------------------------------------
-:: Etapa 3 — Criar e Ativar Ambiente Virtual (.venv)
+:: Etapa 3 - Verificar ou Criar Ambiente Virtual .venv
 :: -----------------------------------------------------------------------------
-echo [3/6] Configurando ambiente virtual (.venv)...
-if not exist ".venv\Scripts\python.exe" (
-    echo Criando ambiente virtual Python em .venv...
-    python -m venv .venv
-    if errorlevel 1 (
-        echo [ERRO] Falha ao criar ambiente virtual .venv.
-        pause
-        exit /b 1
-    )
-)
+echo [3/6] Verificando ambiente virtual .venv...
+set "VENV_PY=.venv\Scripts\python.exe"
+if exist "%VENV_PY%" goto VENV_OK
 
-call ".venv\Scripts\activate.bat"
-if errorlevel 1 (
-    echo [ERRO] Falha ao ativar ambiente virtual .venv.
-    pause
-    exit /b 1
-)
-echo [OK] Ambiente virtual ativado (.venv).
+echo Criando ambiente virtual em .venv...
+%SYS_PY% -m venv .venv
+if errorlevel 1 goto VENV_ERR
+
+:VENV_OK
+echo [OK] Ambiente virtual pronto em .venv.
 echo.
+goto STEP_DEPS
+
+:VENV_ERR
+echo [ERRO] Falha ao criar o ambiente virtual .venv.
+pause
+exit /b 1
 
 :: -----------------------------------------------------------------------------
-:: Etapa 4 — Instalar Dependencias
+:: Etapa 4 - Instalar Dependencias
 :: -----------------------------------------------------------------------------
+:STEP_DEPS
 echo [4/6] Verificando dependencias Python...
-set "NEED_INSTALL=0"
-if not exist ".venv\.installed" set "NEED_INSTALL=1"
-if /i "%ARG1%"=="--reinstall" set "NEED_INSTALL=1"
+if /i "%ARG1%"=="--reinstall" goto DO_INSTALL
+if not exist ".venv\.installed" goto DO_INSTALL
+"%VENV_PY%" -c "import PySide6, fitz, cv2, pytesseract, openpyxl, pydantic, psutil, docx" >nul 2>&1
+if errorlevel 1 goto DO_INSTALL
 
-if "!NEED_INSTALL!"=="1" (
-    echo Atualizando gerenciador de pacotes pip...
-    python -m pip install --upgrade pip
+echo [OK] Dependencias ja instaladas. Use --reinstall se quiser atualizar.
+goto DEPS_DONE
 
-    echo Instalando dependencias principais e de desenvolvimento...
-    python -m pip install -e ".[dev]"
-    if errorlevel 1 (
-        echo [ERRO] Falha ao instalar dependencias do projeto.
-        pause
-        exit /b 1
-    )
+:DO_INSTALL
+echo Atualizando pip...
+"%VENV_PY%" -m pip install --upgrade pip
 
-    echo Verificando instalacao opcional de IA Local (llama-cpp-python)...
-    python -m pip install -e ".[ai]"
-    if errorlevel 1 (
-        echo [AVISO] llama-cpp-python nao instalado; o AuditPDF funcionara normalmente no Modo Rapido (Tesseract).
-    ) else (
-        echo [OK] Dependencias de IA Local instaladas com sucesso.
-    )
+echo Instalando dependencias principais do AuditPDF...
+"%VENV_PY%" -m pip install -e ".[dev]"
+if errorlevel 1 goto DEPS_ERR
 
-    echo ok > ".venv\.installed"
-    echo [OK] Instalacao de dependencias concluida com sucesso.
-) else (
-    echo [OK] Dependencias ja instaladas. Para forcar reinstalacao, execute com --reinstall.
-)
+echo Verificando pacote opcional de IA Local - llama-cpp-python...
+"%VENV_PY%" -m pip install -e ".[ai]"
+if errorlevel 1 echo [AVISO] llama-cpp-python nao instalado. O AuditPDF operara no Modo Rapido Tesseract.
+
+echo ok > ".venv\.installed"
+echo [OK] Dependencias instaladas com sucesso.
+goto DEPS_DONE
+
+:DEPS_ERR
+echo [ERRO] Falha ao instalar as dependencias principais do projeto.
+pause
+exit /b 1
+
+:DEPS_DONE
 echo.
 
 :: -----------------------------------------------------------------------------
-:: Etapa 5 — Verificar Modelos VLM
+:: Etapa 5 - Verificar Modelos VLM Locais
 :: -----------------------------------------------------------------------------
-echo [5/6] Verificando modelos neurais VLM locais...
-if exist "models\4B.gguf" (
-    if exist "models\4B-mmproj.gguf" (
-        echo [OK] Modelos VLM encontrados em models\ (Modo Hibrido com IA habilitado).
-    ) else (
-        echo [INFO] Modelos VLM (4B.gguf / 4B-mmproj.gguf) ausentes em models\ — operando em Modo Rapido (Tesseract).
-    )
-) else (
-    echo [INFO] Modelos VLM (4B.gguf / 4B-mmproj.gguf) ausentes em models\ — operando em Modo Rapido (Tesseract).
-)
+echo [5/6] Verificando modelos neurais VLM em models\...
+if not exist "models\4B.gguf" goto VLM_MISSING
+if not exist "models\4B-mmproj.gguf" goto VLM_MISSING
+echo [OK] Modelos VLM 4B.gguf e 4B-mmproj.gguf encontrados - Modo Hibrido IA habilitado.
+goto VLM_DONE
+
+:VLM_MISSING
+echo [INFO] Modelos VLM ausentes em models\ - operando em Modo Rapido Tesseract.
+
+:VLM_DONE
 echo.
 
 :: -----------------------------------------------------------------------------
-:: Etapa 6 — Execucao (Testes ou Aplicacao)
+:: Etapa 6 - Executar Testes ou Iniciar Aplicacao
 :: -----------------------------------------------------------------------------
-echo [6/6] Execucao...
-if /i "%ARG1%"=="--test" (
-    echo Executando bateria de testes automatizados (Modo Rapido)...
-    echo.
-    python -m pytest -q -m "not slow"
-    set "TEST_CODE=!ERRORLEVEL!"
-    echo.
-    pause
-    exit /b !TEST_CODE!
-) else (
-    echo Iniciando AuditPDF...
-    echo.
-    python main.py
-    if errorlevel 1 (
-        echo.
-        echo [ERRO] O AuditPDF encerrou com erro.
-        pause
-        exit /b 1
-    )
-)
+echo [6/6] Iniciando...
+if /i "%ARG1%"=="--test" goto RUN_TESTS
+if /i "%ARG1%"=="--check" goto RUN_CHECK
+
+echo Abrindo AuditPDF...
+"%VENV_PY%" main.py
+if errorlevel 1 goto APP_ERR
+exit /b 0
+
+:RUN_TESTS
+echo Executando bateria de testes automatizados...
+echo.
+"%VENV_PY%" -m pytest -q -m "not slow"
+set "EXIT_CODE=%ERRORLEVEL%"
+echo.
+pause
+exit /b %EXIT_CODE%
+
+:RUN_CHECK
+echo [OK] Verificacao de ambiente concluida com sucesso.
+exit /b 0
+
+:APP_ERR
+echo.
+echo [ERRO] O AuditPDF encerrou com falha. Verifique os logs acima.
+pause
+exit /b 1
