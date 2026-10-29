@@ -49,7 +49,14 @@ Os pesos dos modelos neurais devem residir no diretório `models/`:
    ```
 3. **Modelos de IA Local (Opcional para Modo Híbrido / VLM):** copiar `4B.gguf` e `4B-mmproj.gguf` para a pasta `models/` (consulte [`models/README.md`](models/README.md)). Sem estes arquivos, a aplicação funciona perfeitamente no Modo Rápido (Tesseract OCR).
 
-### 3.1 Clonar o Repositório e Configurar Ambiente
+### 3.1 Instalação e Inicialização Rápida (1 Clique via `.bat`) — Recomendado
+Para configurar o ambiente e executar o AuditPDF de forma automatizada no Windows:
+
+- **Iniciar aplicação:** dê um duplo clique no script `iniciar_auditpdf.bat` (ou execute `.\iniciar_auditpdf.bat` no terminal). O script verificará o Python e o Tesseract OCR, criará o ambiente virtual `.venv`, instalará todas as dependências necessárias e iniciará a aplicação.
+- **Executar testes na nova máquina:** execute `.\iniciar_auditpdf.bat --test` para rodar a suíte de testes automatizados.
+- **Forçar reinstalação:** execute `.\iniciar_auditpdf.bat --reinstall` para atualizar e reinstalar os pacotes Python.
+
+### 3.2 Configuração Manual do Ambiente (Alternativa)
 ```bash
 git clone https://github.com/CGM-Rio/AuditPDF.git
 cd AuditPDF
@@ -65,12 +72,12 @@ pip install -e .
 pip install -e ".[ai,dev]"
 ```
 
-### 3.2 Executar a Aplicação
+### 3.3 Executar a Aplicação Manualmente
 ```bash
 python main.py
 ```
 
-### 3.3 Rodar a Suíte de Testes Automatizados
+### 3.4 Rodar a Suíte de Testes Automatizados Manualmente
 ```bash
 # Executa a suíte rápida de testes unitários e de integração (sem inferência real de VLM):
 python -m pytest -q -m "not slow"
