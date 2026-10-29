@@ -89,7 +89,7 @@ exit /b 1
 echo [4/6] Verificando dependencias Python...
 if /i "%ARG1%"=="--reinstall" goto DO_INSTALL
 if not exist ".venv\.installed" goto DO_INSTALL
-"%VENV_PY%" -c "import PySide6, fitz, cv2, pytesseract, openpyxl, pydantic, psutil, docx" >nul 2>&1
+"%VENV_PY%" -c "import PySide6, fitz, cv2, pytesseract, openpyxl, pydantic, psutil, docx, llama_cpp" >nul 2>&1
 if errorlevel 1 goto DO_INSTALL
 
 echo [OK] Dependencias ja instaladas. Use --reinstall se quiser atualizar.
@@ -103,9 +103,18 @@ echo Instalando dependencias principais do AuditPDF...
 "%VENV_PY%" -m pip install -e ".[dev]"
 if errorlevel 1 goto DEPS_ERR
 
-echo Verificando pacote opcional de IA Local - llama-cpp-python...
-"%VENV_PY%" -m pip install -e ".[ai]"
+echo Instalando motor de IA Local pre-compilado - llama-cpp-python...
+if exist "resources\wheels\llama_cpp_python-0.3.36-py3-none-win_amd64.whl" goto INSTALL_LOCAL_WHL
+"%VENV_PY%" -m pip install llama-cpp-python --prefer-binary --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+goto CHECK_LLAMA
+
+:INSTALL_LOCAL_WHL
+"%VENV_PY%" -m pip install "resources\wheels\llama_cpp_python-0.3.36-py3-none-win_amd64.whl"
+
+:CHECK_LLAMA
+"%VENV_PY%" -c "import llama_cpp" >nul 2>&1
 if errorlevel 1 echo [AVISO] llama-cpp-python nao instalado. O AuditPDF operara no Modo Rapido Tesseract.
+if not errorlevel 1 echo [OK] llama-cpp-python instalado com sucesso sem necessidade de CMake.
 
 echo ok > ".venv\.installed"
 echo [OK] Dependencias instaladas com sucesso.
