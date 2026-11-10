@@ -19,6 +19,7 @@ from PySide6.QtGui import (
 )
 
 from src.config.constants import APP_NAME, APP_SUBTITLE, APP_VERSION
+from src.config.settings import settings
 from src.ui.components.nav_rail import NavRail
 from src.ui.components.library_sidebar import LibrarySidebar
 from src.ui.components.stage_viewport import StageViewport
@@ -612,8 +613,13 @@ class MainWindow(QMainWindow):
         if not worker._started:
             QTimer.singleShot(0, lambda: JobController.start_worker(worker))
 
-        modal.exec()
-        self.drawer_manager.set_executing_state(False)
+        try:
+            modal.exec()
+        finally:
+            self.active_progress_modal = None
+            self._modal_on_success_custom = None
+            modal.deleteLater()
+            self.drawer_manager.set_executing_state(False)
 
     def _run_ocr_task(self, options: Dict[str, Any]) -> None:
         page_scope = options.get("page_scope", "all")
@@ -662,6 +668,8 @@ class MainWindow(QMainWindow):
                 "acceleration": options.get("acceleration", "auto"),
                 "pages": pages_arg,
                 "export_only_selected_pages": bool(options.get("export_only_selected_pages", False)),
+                "model_path": options.get("model_path") or settings.selected_model_path,
+                "thinking_mode": bool(options.get("thinking_mode", False)),
                 "worker": worker,
             }
             # Repassa parâmetros completos com suporte reflexivo a variações de assinatura
@@ -869,6 +877,9 @@ class MainWindow(QMainWindow):
             )
             return
 
+        thinking_mode = bool(options.get("thinking_mode", False))
+        model_path = options.get("model_path") or settings.selected_model_path
+
         if page_scope in ("all", "custom") or len(selected_pages) > 1 or bool(page_range.strip()):
             suffix = "_transcricao_completa.md" if (page_scope == "all" and len(selected_pages) == page_count) else "_transcricao_selecao.md"
             out_md = self._resolve_output_path(options, f"{p.stem}{suffix}", ".md")
@@ -882,6 +893,8 @@ class MainWindow(QMainWindow):
                     custom_prompt=custom_prompt,
                     pages=selected_pages,
                     worker=worker,
+                    model_path=model_path,
+                    thinking_mode=thinking_mode,
                 )
                 duration_ms = int((time.time() - start_t) * 1000)
                 record_audit_log(
@@ -920,7 +933,12 @@ class MainWindow(QMainWindow):
                     pix = doc[target_page - 1].get_pixmap(dpi=200)
                     img_bytes = pix.tobytes("png")
 
-                res_text = LocalAIEngine.transcribe_with_rules(img_bytes, custom_prompt)
+                res_text = LocalAIEngine.transcribe_with_rules(
+                    img_bytes,
+                    custom_prompt,
+                    model_path=model_path,
+                    thinking_mode=thinking_mode,
+                )
 
                 # Grava transcrição em formato Markdown ao lado do PDF
                 try:

@@ -404,15 +404,30 @@ def write_invisible_text_layer(
         # Altura tipográfica aproximada baseada na altura da caixa delimitadora
         fontsize = max(1.0, box_h * 0.85)
 
+        # Margem de segurança na borda direita para garantir que palavras consecutivas
+        # com caixas adjacentes não colapsem sem espaço no leitor de PDF (MuPDF / Acrobat)
+        right_margin = min(3.0, max(0.5, box_w * 0.10))
+        max_allowed_w = max(0.5, box_w - right_margin)
+
         # Medição da largura natural do texto na fonte e tamanho selecionados
         try:
             natural_w = float(font_obj.text_length(clean_text, fontsize=fontsize))
         except Exception:
             natural_w = 0.0
 
-        # Cálculo do fator de escala horizontal para preenchimento exato da caixa
+        # Se a largura da caixa for restrita em relação ao texto, ajusta fontsize para
+        # evitar que a palavra ultrapasse o limite horizontal e colapse o espaçamento no leitor
+        if natural_w > max_allowed_w and natural_w > 0.01:
+            fontsize = max(1.0, fontsize * (max_allowed_w / natural_w))
+            try:
+                natural_w = float(font_obj.text_length(clean_text, fontsize=fontsize))
+            except Exception:
+                pass
+
+        # Cálculo do fator de escala horizontal para preenchimento controlado e contido na caixa
+        target_w = min(max_allowed_w, natural_w) if natural_w > 0.01 else max_allowed_w
         if natural_w > 0.01:
-            sx = box_w / natural_w
+            sx = target_w / natural_w
         else:
             sx = 1.0
         # Limita a uma faixa segura para evitar deformações desmedidas

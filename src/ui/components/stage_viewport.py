@@ -361,8 +361,8 @@ class StageViewport(QWidget):
         cards_grid.setSpacing(10)
 
         quick_tools = [
-            ("ocr", "scan-text", "OCR Inteligente (IA)", "Gerar PDF pesquisável híbrido"),
-            ("local-ai", "bot", "Transcrição com IA", "Manuscritos e despachos em .md"),
+            ("ocr", "scan-text", "OCR Inteligente (IA)", "PDF pesquisável (Tesseract + NuExtract3)"),
+            ("local-ai", "bot", "Transcrição com IA", "NuExtract3 Thinking Mode em .md"),
         ]
 
         for idx, (tid, ticon, tname, tdesc) in enumerate(quick_tools):

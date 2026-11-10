@@ -6,12 +6,14 @@ import numpy as np
 import pytest
 
 from src.engines.ocr.aligner import (
+    _align_orphan_block,
     align_vlm_to_tesseract_block,
     detect_horizontal_text_bands,
     interpolate_words_in_bbox,
     layout_orphan_block_lines,
     normalize_token_for_match,
     tokenize_vlm_text,
+    validate_and_align,
 )
 from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrWord
 
@@ -254,3 +256,55 @@ class TestOcrAlignerOrphanBlocks:
         result_lines = align_vlm_to_tesseract_block(block, "")
         assert len(result_lines) == 1
         assert result_lines[0].words[0].text == "Original"
+
+    def test_align_orphan_block_supports_up_to_35_lines(self):
+        """_align_orphan_block suporta mais de 5 linhas (ex: 12 linhas) sem truncamento artificial."""
+        block_box = BBox(50.0, 50.0, 500.0, 800.0)
+        lines_12 = "\n".join(f"Linha de despacho numero {i}" for i in range(1, 13))
+        lines = _align_orphan_block(block_box, lines_12)
+        assert len(lines) == 12
+        assert lines[0].words[0].text == "Linha"
+        assert lines[11].words[-1].text == "12"
+
+    def test_align_orphan_block_word_height_clamping(self):
+        """Em caixas muito altas, altura individual das palavras é limitada a 90.0 px centralizada."""
+        # Caixa de 300 px de altura para uma única linha
+        block_box = BBox(50.0, 100.0, 400.0, 400.0)
+        lines = _align_orphan_block(block_box, "PalavraGrande")
+        assert len(lines) == 1
+        word = lines[0].words[0]
+        assert word.bbox.height <= 90.0
+        # Centralizado na faixa da linha (faixa y0=100 a y1=400, centro em 250)
+        line_mid = (100.0 + 400.0) / 2.0
+        word_mid = (word.bbox.y0 + word.bbox.y1) / 2.0
+        assert abs(word_mid - line_mid) <= 1.0
+
+    def test_validate_and_align_handwritten_low_confidence_bypasses_length_ratio(self):
+        """validate_and_align aceita bloco manuscrito de baixa confiança evitando descarte por length_ratio."""
+        w_noise = OcrWord(text="||", bbox=BBox(10.0, 10.0, 30.0, 20.0), confidence=35.0)
+        line_noise = OcrLine(words=[w_noise], bbox=BBox(10.0, 10.0, 30.0, 20.0))
+        block = OcrBlock(
+            block_id=5,
+            lines=[line_noise],
+            bbox=BBox(10.0, 10.0, 500.0, 300.0),
+            label="manuscrito",
+            is_orphan=False,
+        )
+        # Transcrição longa (length_ratio seria > 20 se avaliado contra "||")
+        vlm_text = "Certifico que o processo administrativo foi despachado e deferido pelo auditor competente."
+        accepted, lines, decision = validate_and_align(block, vlm_text)
+        assert accepted is True
+        assert decision == "accepted_orphan"
+        assert len(lines) >= 1
+        assert any("despachado" in [w.text for w in l.words] for l in lines)
+
+    def test_align_orphan_block_partitions_dense_paragraphs_in_tall_box(self):
+        """_align_orphan_block particiona parágrafos longos quando a caixa é alta para manter proporção."""
+        block_box = BBox(50.0, 50.0, 400.0, 500.0)
+        p1 = "Despacho do auditor responsavel:"
+        p2 = "O processo administrativo foi deferido com base na documentacao comprovatoria apresentada pelo requerente conforme estabelecido no regulamento interno da CGM-Rio de 2026."
+        text = f"{p1}\n{p2}"
+        lines = _align_orphan_block(block_box, text)
+        assert len(lines) > 2  # Particionou o segundo parágrafo longo em múltiplas linhas
+        assert lines[0].words[0].text == "Despacho"
+        assert any("comprovatoria" in [w.text for w in l.words] for l in lines)

@@ -1,0 +1,86 @@
+[
+  {
+    "name": "Qwen3-VL 4B (Baseline)",
+    "status": "SUCCESS",
+    "model_path": "4B.gguf",
+    "mmproj_path": "4B-mmproj.gguf",
+    "thinking_mode": false,
+    "load_time_sec": 21.46,
+    "inference_time_sec": 98.09,
+    "model_ram_delta_mb": 1224.0,
+    "rss_peak_mb": 5235.9,
+    "rss_freed_mb": 5076.2,
+    "output_chars": 175,
+    "evaluation": {
+      "score": 4,
+      "max_score": 6,
+      "entities": {
+        "cgm": true,
+        "processo": true,
+        "cnpj": true,
+        "valor": true,
+        "data": false,
+        "carimbo": false
+      },
+      "has_forbidden_html": false,
+      "has_thinking_tags": false
+    },
+    "transcription": "CONTROLADORA GERAL DO MUNICÍPIO - CGM-RIO\nProcesso Administrativo: 01/002.345/2026\nCredor: Carioca Engenharia e Obras Ltda\nCNPJ: 42.498.600/0001-71\nValor Empenho: R$ 124.500,0"
+  },
+  {
+    "name": "NuExtract3 Non-Thinking",
+    "status": "SUCCESS",
+    "model_path": "NuExtract3-Q5_K_M.gguf",
+    "mmproj_path": "NuExtract3-Q5_K_M-mmproj-BF16.gguf",
+    "thinking_mode": false,
+    "load_time_sec": 23.55,
+    "inference_time_sec": 65.13,
+    "model_ram_delta_mb": 397.3,
+    "rss_peak_mb": 4296.9,
+    "rss_freed_mb": 4137.1,
+    "output_chars": 190,
+    "evaluation": {
+      "score": 4,
+      "max_score": 6,
+      "entities": {
+        "cgm": true,
+        "processo": true,
+        "cnpj": true,
+        "valor": true,
+        "data": false,
+        "carimbo": false
+      },
+      "has_forbidden_html": false,
+      "has_thinking_tags": false
+    },
+    "transcription": "# CONTROLORIA GERAL DO MUNICÍPIO - CGM-RIO\n\n---\n\nProcesso Administrativo: 01/002.345/2026\nCredor: Carioca Engenharia e Obras Ltda\nCNPJ: 42.498.600/0001-71\nValor Empenhado: R$ 124.500,00\nData"
+  },
+  {
+    "name": "NuExtract3 Thinking 0.6",
+    "status": "SUCCESS",
+    "model_path": "NuExtract3-Q5_K_M.gguf",
+    "mmproj_path": "NuExtract3-Q5_K_M-mmproj-BF16.gguf",
+    "thinking_mode": true,
+    "load_time_sec": 0.96,
+    "inference_time_sec": 70.1,
+    "model_ram_delta_mb": 397.8,
+    "rss_peak_mb": 4297.8,
+    "rss_freed_mb": 4137.9,
+    "output_chars": 252,
+    "evaluation": {
+      "score": 6,
+      "max_score": 6,
+      "entities": {
+        "cgm": true,
+        "processo": true,
+        "cnpj": true,
+        "valor": true,
+        "data": true,
+        "carimbo": true
+      },
+      "has_forbidden_html": false,
+      "has_thinking_tags": false
+    },
+    "transcription": "CONTROLLADORIA GERAL DO MUNICÍPIO - CGM-RIO\n---\n\nProcesso Administrativo: 01/002.345/2026\nCredor: Carioca Engenharia e Obras Ltda\nCNPJ: 42.498.600/0001-71\nValor Empenhado: R$ 124.500,00\nData da Liquidação: 15/03/2026\n\nAUDITADO E CONFORME\nCGM-RIO / 2026"
+  }
+]

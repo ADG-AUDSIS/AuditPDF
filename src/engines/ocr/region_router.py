@@ -86,10 +86,40 @@ def should_route_block_to_vlm(
     # 3.4 Proporção elevada de palavras com baixa confiança individual
     uncertain_ratio = block.low_confidence_word_ratio(low_word_conf_threshold)
     if uncertain_ratio > low_word_ratio_threshold:
+        # Se for bloco impresso de alta qualidade geral (mean_conf >= 80.0 e >= 10 palavras com conf >= 85.0),
+        # evita enviar ao VLM se o único ruído forem tokens isolados de logotipo/brasão ou pontuação na margem
+        lbl = getattr(block, "label", "impresso")
+        if lbl == "impresso" and mean_conf >= 80.0:
+            words = getattr(block, "words", [])
+            high_conf_count = sum(1 for w in words if getattr(w, "confidence", 0.0) >= 85.0)
+            if high_conf_count >= 10:
+                low_conf_words = [w for w in words if getattr(w, "confidence", 0.0) < low_word_conf_threshold]
+                # Se há apenas 1 ou 2 tokens isolados ruidosos em um bloco majoritariamente excelente
+                if len(low_conf_words) <= 2:
+                    return (False, "high_conf_tesseract_isolated_noise")
         return (True, "high_uncertain_words_ratio")
 
     # 3.5 Bloco confiável mantido pelo Tesseract sem custo de inferência VLM
     return (False, "high_conf_tesseract")
+
+
+def select_blocks_for_vlm(
+    blocks: List[OcrBlock],
+    mode: Union[OcrMode, str] = OcrMode.HYBRID,
+) -> List[OcrBlock]:
+    """
+    Filtra e seleciona a lista de blocos elegíveis para transcrição multimodal via VLM.
+    Evita enviar blocos impressos de alta confiança (mean_confidence >= 80.0 e >= 10 palavras
+    com confidence >= 85.0) cujo único ruído sejam tokens isolados na margem extrema.
+    """
+    selected: List[OcrBlock] = []
+    for b in blocks:
+        routed, reason = should_route_block_to_vlm(b, mode)
+        b.routed_to_vlm = routed
+        b.routing_reason = reason
+        if routed:
+            selected.append(b)
+    return selected
 
 
 def merge_vlm_regions_with_tesseract_blocks(
@@ -103,27 +133,17 @@ def merge_vlm_regions_with_tesseract_blocks(
     """
     Funde regiões visuais identificadas pelo modelo VLM com os blocos geométricos
     extraídos previamente pelo Tesseract 5:
-    1. Se a região do VLM sobrepõe um bloco do Tesseract (IoU >= threshold), atualiza
-       o rótulo do bloco caso seja manuscrito, carimbo ou assinatura.
-    2. Se a região do VLM não sobrepõe nenhum bloco existente (IoU < threshold),
-       é considerada candidata a região órfã (ex: anotação à caneta na margem ignorada
-       pelo Tesseract). Valida a presença física de tinta na imagem via Otsu invertido
-       e, se confirmada, cria um novo `OcrBlock` marcado com `is_orphan=True`.
-    3. Reordena todos os blocos na ordem natural de leitura (top-down, left-to-right)
-       e aplica a avaliação de roteamento `should_route_block_to_vlm` em cada um.
-
-    :param tess_blocks: Lista original de blocos estruturados pelo Tesseract.
-    :param vlm_regions: Regiões de interesse localizadas visualmente pelo VLM na página.
-    :param page_bgr: Imagem BGR pré-processada da página para validação de tinta em órfãos.
-    :param iou_orphan_threshold: Limiar de IoU abaixo do qual a região é considerada órfã.
-    :param min_ink_ratio: Proporção mínima de pixels de tinta para aceitar região órfã.
-    :param mode: Modo de OCR (`OcrMode.FAST`, `HYBRID` ou `ACCURATE`).
-    :return: Lista consolidada de `OcrBlock` ordenada e com flags de roteamento preenchidas.
+    1. Absorção por contenção: quando uma região "manuscrito" contiver fragmentos
+       de baixa confiança (< 65.0), substitui esses fragmentos pelo bloco unificado.
+    2. Se a região do VLM sobrepõe um bloco do Tesseract (IoU >= threshold), expande
+       a bbox pela união geométrica e atualiza rótulo; se baixa confiança, descarta ruído.
+    3. Se a região do VLM não sobrepõe nenhum bloco existente (IoU < threshold),
+       ignora se label == "impresso" e cria bloco órfão se validada presença de tinta.
+    4. Reordena todos os blocos na ordem natural de leitura e anota decisões de roteamento.
     """
     merged_blocks: List[OcrBlock] = list(tess_blocks)
 
     if not vlm_regions:
-        # Reordena e anota decisões de roteamento para cada bloco existente
         ordered_blocks = sort_blocks_reading_order(merged_blocks)
         for b in ordered_blocks:
             routed, reason = should_route_block_to_vlm(b, mode)
@@ -131,15 +151,51 @@ def merge_vlm_regions_with_tesseract_blocks(
             b.routing_reason = reason
         return ordered_blocks
 
-    # Determina o próximo ID livre para novos blocos órfãos
     next_id = max((b.block_id for b in merged_blocks), default=0) + 1
     h_img, w_img = page_bgr.shape[:2] if page_bgr is not None else (0, 0)
 
     for reg in vlm_regions:
+        # Absorção por contenção:
+        # quando uma região "manuscrito" ou "assinatura" maior contiver (intersection_area / b.bbox.area >= 0.60)
+        # blocos fragmentados de baixa confiança do Tesseract (mean_confidence < 65.0),
+        # remover esses fragmentos da lista e substituí-los pela região unificada.
+        if reg.label in ("manuscrito", "assinatura"):
+            absorbed_blocks = []
+            for b in list(merged_blocks):
+                b_area = b.bbox.area
+                if b_area > 0.0 and not getattr(b, "is_orphan", False) and b.mean_confidence < 65.0:
+                    ix0 = max(reg.bbox.x0, b.bbox.x0)
+                    iy0 = max(reg.bbox.y0, b.bbox.y0)
+                    ix1 = min(reg.bbox.x1, b.bbox.x1)
+                    iy1 = min(reg.bbox.y1, b.bbox.y1)
+                    if ix1 > ix0 and iy1 > iy0:
+                        inter_area = (ix1 - ix0) * (iy1 - iy0)
+                        if (inter_area / b_area) >= 0.60:
+                            absorbed_blocks.append(b)
+                            merged_blocks.remove(b)
+
+            if absorbed_blocks:
+                unified_box = reg.bbox
+                for ab in absorbed_blocks:
+                    unified_box = unified_box.union(ab.bbox)
+                orphan_block = OcrBlock(
+                    block_id=next_id,
+                    lines=[],
+                    bbox=unified_box,
+                    label=reg.label,
+                    is_orphan=True,
+                )
+                next_id += 1
+                merged_blocks.append(orphan_block)
+                logger.info(
+                    f"Região '{reg.label}' {orphan_block.block_id} absorveu {len(absorbed_blocks)} "
+                    f"fragmentos ruidosos do Tesseract."
+                )
+                continue
+
         best_iou = 0.0
         best_block: Optional[OcrBlock] = None
 
-        # Calcula a máxima sobreposição espacial (IoU) contra os blocos existentes
         for b in merged_blocks:
             curr_iou = reg.bbox.iou(b.bbox)
             if curr_iou > best_iou:
@@ -147,15 +203,31 @@ def merge_vlm_regions_with_tesseract_blocks(
                 best_block = b
 
         if best_iou >= iou_orphan_threshold and best_block is not None:
-            # Sobreposição significativa com bloco conhecido: atualiza o rótulo semântico
+            # Ao fundir regiões, expande a BBox do bloco para abranger a região VLM
+            best_block.bbox = best_block.bbox.union(reg.bbox)
+
             if reg.label in ("manuscrito", "carimbo", "assinatura"):
                 best_block.label = reg.label
+
+            # Se reg.label in ("manuscrito", "assinatura") e best_block.mean_confidence < 65.0,
+            # marcar is_orphan = True e descartar as palavras de ruído do Tesseract
+            if reg.label in ("manuscrito", "assinatura") and best_block.mean_confidence < 65.0:
+                best_block.is_orphan = True
+                best_block.lines = []
+                logger.debug(
+                    f"Bloco {best_block.block_id} convertido em órfão '{reg.label}' "
+                    f"descartando ruído de baixa confiança do Tesseract."
+                )
+            else:
                 logger.debug(
                     f"Bloco {best_block.block_id} rotulado como '{reg.label}' "
                     f"via sobreposição VLM (IoU={best_iou:.2f})."
                 )
         else:
-            # Candidato a região órfã (o Tesseract não detectou texto nesta área)
+            # Ignorar regiões label == "impresso" para criação de blocos órfãos
+            if reg.label == "impresso":
+                continue
+
             if page_bgr is not None and h_img > 0 and w_img > 0:
                 y0 = max(0, min(h_img, int(round(reg.bbox.y0))))
                 y1 = max(0, min(h_img, int(round(reg.bbox.y1))))
@@ -187,7 +259,6 @@ def merge_vlm_regions_with_tesseract_blocks(
                             f"(tipo='{reg.label}', tinta={ink_ratio:.4f})."
                         )
             else:
-                # Caso a matriz de imagem não esteja disponível, confia na região do VLM
                 orphan_block = OcrBlock(
                     block_id=next_id,
                     lines=[],
@@ -198,10 +269,7 @@ def merge_vlm_regions_with_tesseract_blocks(
                 next_id += 1
                 merged_blocks.append(orphan_block)
 
-    # Reordena todos os blocos na ordem natural de leitura
     ordered_blocks = sort_blocks_reading_order(merged_blocks)
-
-    # Aplica decisão determinística de roteamento para cada bloco consolidado
     for b in ordered_blocks:
         routed, reason = should_route_block_to_vlm(b, mode)
         b.routed_to_vlm = routed

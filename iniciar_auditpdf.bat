@@ -132,13 +132,16 @@ echo.
 :: Etapa 5 - Verificar Modelos VLM Locais
 :: -----------------------------------------------------------------------------
 echo [5/6] Verificando modelos neurais VLM em models\...
-if not exist "models\4B.gguf" goto VLM_MISSING
-if not exist "models\4B-mmproj.gguf" goto VLM_MISSING
-echo [OK] Modelos VLM 4B.gguf e 4B-mmproj.gguf encontrados - Modo Hibrido IA habilitado.
-goto VLM_DONE
-
-:VLM_MISSING
+if exist "models\NuExtract3-Q5_K_M.gguf" (
+    echo [OK] Modelo neural NuExtract3-Q5_K_M.gguf encontrado - Modo Hibrido IA habilitado.
+    goto VLM_DONE
+)
+if exist "models\4B.gguf" (
+    echo [OK] Modelo neural 4B.gguf encontrado - Modo Hibrido IA habilitado.
+    goto VLM_DONE
+)
 echo [INFO] Modelos VLM ausentes em models\ - operando em Modo Rapido Tesseract.
+goto VLM_DONE
 
 :VLM_DONE
 echo.

@@ -26,9 +26,10 @@ from src.engines.ocr.models import (
     VlmProtocol,
     VlmRegion,
 )
-from src.engines.ocr.preprocess import PreparedPage
+from src.engines.ocr.preprocess import PreparedPage, detect_unmapped_ink_regions
 from src.engines.ocr.region_router import (
     merge_vlm_regions_with_tesseract_blocks,
+    select_blocks_for_vlm,
     should_route_block_to_vlm,
 )
 from src.engines.ocr.pipeline import HybridOcrPipeline
@@ -332,3 +333,136 @@ class TestPipelineBlankAndExistingTextGuards:
         assert len(out_doc) == 1
         assert "substancial" in out_doc[0].get_text()
         out_doc.close()
+
+
+class TestOcrHandwritingInkAndRouting:
+    """Valida detecção morfológica de tinta, roteamento inteligente e fusão de manuscritos."""
+
+    def test_detect_unmapped_ink_regions_captures_handwriting_ignoring_tables(self):
+        """detect_unmapped_ink_regions detecta componente de tinta manuscrita ignorando linhas de tabela."""
+        img_bgr = np.full((1000, 1000, 3), 255, dtype=np.uint8)
+
+        # 1. Linhas longas de tabela horizontal e vertical (devem ser descartadas)
+        img_bgr[200:203, 50:950] = 0   # Linha horizontal longa
+        img_bgr[50:950, 200:203] = 0   # Linha vertical longa
+
+        # 2. Bloco confiável Tesseract na parte superior (deve ser mascarado)
+        w1 = OcrWord(text="Oficial", bbox=BBox(300.0, 50.0, 500.0, 90.0), confidence=95.0)
+        w2 = OcrWord(text="CGM", bbox=BBox(510.0, 50.0, 600.0, 90.0), confidence=95.0)
+        line_tess = OcrLine(words=[w1, w2], bbox=BBox(300.0, 50.0, 600.0, 90.0))
+        block_tess = OcrBlock(block_id=1, lines=[line_tess], bbox=BBox(300.0, 50.0, 600.0, 90.0))
+
+        # 3. Anotação manuscrita com traços textuais na parte inferior (y: 600..750, x: 250..950)
+        # Traços de caracteres (>1500 pixels de tinta)
+        cv2.putText(img_bgr, "Despacho manuscrito deferido pelo auditor fiscal", (250, 650), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 0), 3)
+        cv2.putText(img_bgr, "Processo aprovado em 27/10/2026", (250, 720), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 0), 3)
+
+        regions = detect_unmapped_ink_regions(img_bgr, [block_tess])
+        assert len(regions) >= 1
+        assert any(r.label == "manuscrito" for r in regions)
+        # A região deve cobrir a mancha manuscrita
+        reg = next(r for r in regions if r.label == "manuscrito")
+        assert reg.bbox.y0 >= 550.0
+        assert reg.bbox.y1 <= 800.0
+
+    def test_merge_vlm_regions_absorbs_low_confidence_fragments(self):
+        """Região manuscrita maior contendo fragmentos de baixa confiança do Tesseract absorve e unifica."""
+        # Dois fragmentos de baixa confiança do Tesseract sobre o manuscrito
+        frag1 = OcrBlock(
+            block_id=1,
+            lines=[OcrLine(words=[OcrWord(text="~-", bbox=BBox(100.0, 100.0, 180.0, 140.0), confidence=30.0)], bbox=BBox(100.0, 100.0, 180.0, 140.0))],
+            bbox=BBox(100.0, 100.0, 180.0, 140.0),
+        )
+        frag2 = OcrBlock(
+            block_id=2,
+            lines=[OcrLine(words=[OcrWord(text="--", bbox=BBox(190.0, 100.0, 260.0, 140.0), confidence=40.0)], bbox=BBox(190.0, 100.0, 260.0, 140.0))],
+            bbox=BBox(190.0, 100.0, 260.0, 140.0),
+        )
+        # Macro-região manuscrita do VLM abrangendo ambos
+        reg_vlm = VlmRegion(bbox=BBox(90.0, 90.0, 300.0, 160.0), label="manuscrito")
+
+        merged = merge_vlm_regions_with_tesseract_blocks(
+            tess_blocks=[frag1, frag2],
+            vlm_regions=[reg_vlm],
+            page_bgr=None,
+            mode="hybrid",
+        )
+
+        # Os dois fragmentos devem ter sido substituídos por 1 bloco unificado
+        assert len(merged) == 1
+        b_uni = merged[0]
+        assert b_uni.is_orphan is True
+        assert b_uni.label == "manuscrito"
+        assert b_uni.routed_to_vlm is True
+
+    def test_merge_vlm_regions_expands_bbox_and_discards_noise_on_low_conf(self):
+        """Ao sobrepor bloco de baixa confiança, expande BBox por union, define is_orphan=True e esvazia lines."""
+        frag = OcrBlock(
+            block_id=1,
+            lines=[OcrLine(words=[OcrWord(text="ruido", bbox=BBox(100.0, 100.0, 200.0, 150.0), confidence=45.0)], bbox=BBox(100.0, 100.0, 200.0, 150.0))],
+            bbox=BBox(100.0, 100.0, 200.0, 150.0),
+        )
+        reg_vlm = VlmRegion(bbox=BBox(80.0, 90.0, 250.0, 180.0), label="assinatura")
+
+        merged = merge_vlm_regions_with_tesseract_blocks(
+            tess_blocks=[frag],
+            vlm_regions=[reg_vlm],
+            page_bgr=None,
+            mode="hybrid",
+        )
+
+        assert len(merged) == 1
+        b = merged[0]
+        assert b.is_orphan is True
+        assert b.label == "assinatura"
+        assert b.lines == []  # Ruído descartado
+        # BBox expandida
+        assert b.bbox.x0 <= 80.0
+        assert b.bbox.x1 >= 250.0
+
+    def test_merge_vlm_regions_ignores_impresso_for_orphan(self):
+        """Região com label='impresso' sem sobreposição a bloco existente não gera bloco órfão."""
+        reg_imp = VlmRegion(bbox=BBox(500.0, 500.0, 600.0, 600.0), label="impresso")
+        merged = merge_vlm_regions_with_tesseract_blocks(
+            tess_blocks=[],
+            vlm_regions=[reg_imp],
+            page_bgr=None,
+            mode="hybrid",
+        )
+        assert len(merged) == 0
+
+    def test_select_blocks_for_vlm_ignores_high_conf_with_marginal_noise(self):
+        """Bloco impresso com >=10 palavras com conf>=85% e apenas 1 ruído marginal não é roteado ao VLM."""
+        words = [
+            OcrWord(text=f"Palavra{i}", bbox=BBox(float(i * 40), 10.0, float((i + 1) * 40), 30.0), confidence=92.0)
+            for i in range(12)
+        ]
+        # Adiciona 1 token isolado de ruído com baixa confiança
+        words.append(OcrWord(text=".", bbox=BBox(500.0, 10.0, 505.0, 30.0), confidence=40.0))
+
+        line = OcrLine(words=words, bbox=BBox(0.0, 10.0, 505.0, 30.0))
+        block = OcrBlock(block_id=1, lines=[line], bbox=BBox(0.0, 10.0, 505.0, 30.0), label="impresso")
+
+        selected = select_blocks_for_vlm([block], mode="hybrid")
+        assert len(selected) == 0  # Não selecionado para VLM por ter alta qualidade geral
+
+    def test_merge_vlm_regions_does_not_absorb_existing_orphan_block(self):
+        """Um bloco que já é órfão (is_orphan=True) não deve ser tratado como fragmento descartável do Tesseract."""
+        orphan = OcrBlock(
+            block_id=1,
+            lines=[],
+            bbox=BBox(100.0, 100.0, 200.0, 150.0),
+            label="manuscrito",
+            is_orphan=True,
+        )
+        reg_vlm = VlmRegion(bbox=BBox(90.0, 90.0, 210.0, 160.0), label="manuscrito")
+        merged = merge_vlm_regions_with_tesseract_blocks(
+            tess_blocks=[orphan],
+            vlm_regions=[reg_vlm],
+            page_bgr=None,
+            mode="hybrid",
+        )
+        assert len(merged) == 1
+        assert merged[0].is_orphan is True
+        assert merged[0].block_id == 1  # Bloco preservado e expandido via union
+

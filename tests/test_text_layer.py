@@ -349,3 +349,40 @@ class TestPdfaMetadataApplication:
         assert meta.get("producer") == "AuditPDF CGM-Rio"
         assert meta.get("creator") == "AuditPDF OCR Híbrido"
         check_doc.close()
+
+    def test_write_invisible_text_layer_narrow_box_adjusts_fontsize_preserving_spaces(self):
+        """Ajusta fontsize em caixas estreitas evitando que palavras invadam o x0 seguinte e colapsem espaços."""
+        doc = fitz.open()
+        page = doc.new_page(width=595.0, height=842.0)
+
+        # Duas palavras consecutivas onde a primeira é longa e tem caixa estreita
+        words = [
+            PlacedWord(text="Controladoria", rect_pdf=(50.0, 100.0, 95.0, 140.0)),
+            PlacedWord(text="Geral", rect_pdf=(100.0, 100.0, 140.0, 140.0)),
+        ]
+        count = write_invisible_text_layer(page, words)
+        assert count == 2
+
+        extracted = page.get_text().strip()
+        assert "Controladoria Geral" in extracted or ("Controladoria" in extracted and "Geral" in extracted)
+        # As palavras não devem colapsar sem espaço (não deve ser "ControladoriaGeral")
+        assert "ControladoriaGeral" not in extracted
+        doc.close()
+
+    def test_write_invisible_text_layer_abutting_boxes_preserves_spaces(self):
+        """Garante que caixas adjacentes (x1 da palavra anterior == x0 da seguinte) não colapsem sem espaço no MuPDF."""
+        doc = fitz.open()
+        page = doc.new_page(width=595.0, height=842.0)
+
+        # Caixas que se tocam exatamente na fronteira x=100.0
+        words = [
+            PlacedWord(text="Processo", rect_pdf=(50.0, 100.0, 100.0, 120.0)),
+            PlacedWord(text="Administrativo", rect_pdf=(100.0, 100.0, 200.0, 120.0)),
+        ]
+        count = write_invisible_text_layer(page, words)
+        assert count == 2
+
+        extracted = page.get_text().strip()
+        assert "Processo Administrativo" in extracted
+        assert "ProcessoAdministrativo" not in extracted
+        doc.close()

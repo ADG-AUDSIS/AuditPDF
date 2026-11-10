@@ -46,6 +46,12 @@ class DrawerManager(QWidget):
 
     def _animate_panel(self, target_widget: QWidget) -> None:
         """Executa transição visual suave de opacidade ao alternar painéis da gaveta."""
+        if self._anim is not None:
+            try:
+                self._anim.stop()
+            except Exception:
+                pass
+            self._anim = None
         effect = QGraphicsOpacityEffect(target_widget)
         target_widget.setGraphicsEffect(effect)
         anim = QPropertyAnimation(effect, b"opacity", self)

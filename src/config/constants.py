@@ -5,7 +5,7 @@ Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 import os
 import shutil
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
 
 # --- Informações Institucionais e da Aplicação ---
 APP_NAME = "AuditPDF"
@@ -35,9 +35,9 @@ MODELS_DIR = BASE_DIR / "models"
 
 # --- Configurações do OCR Híbrido e VLM Local ---
 GLYPHLESS_FONT_PATH = FONTS_DIR / "GlyphLessFont.ttf"
-VLM_MODEL_PATH = MODELS_DIR / "4B.gguf"
-VLM_MMPROJ_PATH = MODELS_DIR / "4B-mmproj.gguf"
-VLM_MIN_FREE_RAM_MB = 5120       # Mínimo de 5 GB livres exigidos para carregar o VLM 4B + mmproj
+VLM_MODEL_PATH = MODELS_DIR / "NuExtract3-Q5_K_M.gguf"
+VLM_MMPROJ_PATH = MODELS_DIR / "NuExtract3-Q5_K_M-mmproj-BF16.gguf"
+VLM_MIN_FREE_RAM_MB = 5120       # Mínimo de 5 GB livres exigidos para carregar o VLM + mmproj
 VLM_CTX = 8192                   # Janela de contexto multimodal para suportar tokens de imagem + saída
 ROUTER_BLOCK_CONF = 80.0         # Limiar de confiança média do bloco abaixo do qual o bloco é enviado ao VLM
 ROUTER_LOW_WORD_CONF = 60.0      # Limiar de confiança individual de palavra considerada incerta
@@ -82,7 +82,7 @@ TOOLS_CATALOG = {
         "name": "OCR Inteligente (IA Local)",
         "icon": "scan-text",
         "category": "OCR com IA",
-        "desc": "Gera PDF pesquisável combinando geometria do Tesseract com reconhecimento visual Qwen3-VL em trechos degradados, manuscritos e carimbos.",
+        "desc": "Gera PDF pesquisável combinando geometria do Tesseract com reconhecimento visual NuExtract3 (ou Qwen3-VL) em trechos degradados, manuscritos e carimbos.",
         "btn_label": "Gerar PDF Pesquisável",
     },
     "local-ai": {
@@ -90,7 +90,7 @@ TOOLS_CATALOG = {
         "name": "Transcrição com IA",
         "icon": "bot",
         "category": "Análise com IA",
-        "desc": "Transcrição multimodal assistida em Markdown de manuscritos, notas fiscais degradadas e despachos via modelo VLM local 100% offline.",
+        "desc": "Transcrição multimodal assistida em Markdown de manuscritos, notas fiscais degradadas e despachos via NuExtract3 (com Thinking Mode) 100% offline.",
         "btn_label": "Transcrever com IA",
     },
 }
@@ -99,6 +99,49 @@ TOOL_GROUPS = [
     ("OCR com IA", ["ocr"]),
     ("Análise com IA", ["local-ai"]),
 ]
+
+AVAILABLE_VLM_MODELS = [
+    ("NuExtract3 Q5_K_M (Recomendado)", "models/NuExtract3-Q5_K_M.gguf"),
+    ("Qwen3-VL 4B (Alternativo)", "models/4B.gguf"),
+]
+
+
+def resolve_model_path(model_path: Optional[Union[str, Path]] = None) -> Path:
+    """
+    Resolve o caminho absoluto do arquivo GGUF do modelo VLM local.
+    Trata caminhos relativos a BASE_DIR ou apenas nomes de arquivo em MODELS_DIR.
+    """
+    if not model_path:
+        return VLM_MODEL_PATH
+
+    m_path = Path(model_path)
+    if m_path.is_file():
+        return m_path
+
+    cand_base = BASE_DIR / m_path
+    if cand_base.is_file():
+        return cand_base
+
+    cand_models = MODELS_DIR / m_path.name
+    if cand_models.is_file():
+        return cand_models
+
+    cand_models_gguf = MODELS_DIR / f"{m_path.name}.gguf"
+    if cand_models_gguf.is_file():
+        return cand_models_gguf
+
+    return m_path
+
+
+def get_model_display_name(model_path: Optional[Union[str, Path]] = None) -> str:
+    """Retorna o nome amigável do modelo VLM para exibição na interface."""
+    resolved = resolve_model_path(model_path)
+    name_lower = resolved.name.lower()
+    if "nuextract3" in name_lower:
+        return "NuExtract3 Q5_K_M"
+    if "4b" in name_lower or "qwen" in name_lower:
+        return "Qwen3-VL 4B"
+    return resolved.stem or "VLM Local"
 
 
 def resolve_tesseract_cmd() -> Optional[str]:
@@ -130,4 +173,60 @@ def resolve_tesseract_cmd() -> Optional[str]:
             return cand
 
     return None
+
+
+def resolve_mmproj_path(model_path: Optional[Union[str, Path]] = None) -> Path:
+    """
+    Resolve dinamicamente o projetor multimodal (mmproj) para o modelo especificado.
+    Procura no mesmo diretório do modelo (ou em MODELS_DIR):
+      1. {stem}-mmproj-BF16.gguf (ex: NuExtract3-Q5_K_M-mmproj-BF16.gguf)
+      2. {stem}-mmproj.gguf (ex: 4B-mmproj.gguf)
+      3. {stem}*-mmproj*.gguf
+      4. Fallback seguro para VLM_MMPROJ_PATH
+    """
+    if not model_path:
+        return VLM_MMPROJ_PATH
+
+    m_path = Path(model_path)
+    # Se o caminho for relativo ou apenas o nome do arquivo, procura em MODELS_DIR
+    if not m_path.is_file():
+        if (MODELS_DIR / m_path.name).is_file():
+            m_path = MODELS_DIR / m_path.name
+        elif (MODELS_DIR / f"{m_path.name}.gguf").is_file():
+            m_path = MODELS_DIR / f"{m_path.name}.gguf"
+
+    parent = m_path.parent
+    stem = m_path.stem
+
+    dirs_to_check = [parent]
+    if parent != MODELS_DIR and MODELS_DIR.is_dir():
+        dirs_to_check.append(MODELS_DIR)
+
+    for p_dir in dirs_to_check:
+        # 1. Candidato direto -mmproj-BF16.gguf
+        cand_bf16 = p_dir / f"{stem}-mmproj-BF16.gguf"
+        if cand_bf16.is_file():
+            return cand_bf16
+
+        # 2. Candidato padrão {stem}-mmproj.gguf
+        cand_default = p_dir / f"{stem}-mmproj.gguf"
+        if cand_default.is_file():
+            return cand_default
+
+        # 3. Busca dinâmica por padrão {stem}*-mmproj*.gguf
+        try:
+            if p_dir.is_dir():
+                matched = sorted(p_dir.glob(f"{stem}*-mmproj*.gguf"))
+                if matched and matched[0].is_file():
+                    return matched[0]
+                base_prefix = stem.split("-")[0]
+                if base_prefix and base_prefix != stem:
+                    matched_prefix = sorted(p_dir.glob(f"{base_prefix}*-mmproj*.gguf"))
+                    if matched_prefix and matched_prefix[0].is_file():
+                        return matched_prefix[0]
+        except Exception:
+            pass
+
+    # 4. Fallback seguro para o mmproj padrão
+    return VLM_MMPROJ_PATH
 

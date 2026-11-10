@@ -16,3 +16,16 @@ def qapp():
     if app is None:
         app = QApplication([])
     yield app
+
+
+@pytest.fixture(autouse=True)
+def _cleanup_top_level_widgets(qapp):
+    """Fecha e agenda destruição limpa de janelas/widgets órfãos após cada teste para evitar crash C++ no shutdown."""
+    yield
+    for widget in list(qapp.topLevelWidgets()):
+        try:
+            widget.close()
+            widget.deleteLater()
+        except Exception:
+            pass
+    qapp.processEvents()

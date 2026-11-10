@@ -242,7 +242,8 @@ class VlmProtocol(Protocol):
         crop_rgb: Any,
         tesseract_hint: str = "",
         label: str = "impresso",
-        rules_prompt: str = ""
+        rules_prompt: str = "",
+        thinking_mode: bool = False,
     ) -> str:
         """
         Transcreve com alta precisão o texto contido em um recorte de imagem,

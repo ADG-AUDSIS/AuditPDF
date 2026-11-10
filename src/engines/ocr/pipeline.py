@@ -27,6 +27,7 @@ from src.db.repository import get_active_prompt_rules
 from src.engines.ocr.aligner import (
     align_vlm_to_tesseract_block,
     layout_orphan_block_lines,
+    validate_and_align,
 )
 from src.engines.ocr.guards import evaluate_vlm_block_transcription
 from src.engines.ocr.models import (
@@ -37,9 +38,10 @@ from src.engines.ocr.models import (
     VlmProtocol,
     VlmRegion,
 )
-from src.engines.ocr.preprocess import prepare_page
+from src.engines.ocr.preprocess import detect_unmapped_ink_regions, prepare_page
 from src.engines.ocr.region_router import (
     merge_vlm_regions_with_tesseract_blocks,
+    select_blocks_for_vlm,
     should_route_block_to_vlm,
 )
 from src.engines.ocr.tesseract_layout import extract_tesseract_layout
@@ -78,6 +80,8 @@ class HybridOcrPipeline:
         checkpoint_frequency: Optional[int] = None,
         pages: Optional[List[int]] = None,
         export_only_selected_pages: bool = False,
+        model_path: Optional[Union[str, Path]] = None,
+        thinking_mode: bool = False,
     ):
         """
         Inicializa o pipeline de OCR Híbrido com parâmetros operacionais auditáveis.
@@ -117,6 +121,8 @@ class HybridOcrPipeline:
         self.checkpoint_frequency = checkpoint_frequency or CHECKPOINT_FREQUENCY
         self.pages = pages
         self.export_only_selected_pages = export_only_selected_pages
+        self.model_path = model_path
+        self.thinking_mode = bool(thinking_mode)
 
         # Rastreabilidade de contingência e fallback de hardware
         self.fallback_triggered: bool = False
@@ -202,6 +208,17 @@ class HybridOcrPipeline:
                     )
                     vlm_regions = []
 
+                # Detecção morfológica de tinta não mapeada (manuscritos negligenciados pelo Tesseract)
+                try:
+                    ink_regions = detect_unmapped_ink_regions(prep.bgr, blocks)
+                    for ir in ink_regions:
+                        if not any(ir.bbox.iou(vr.bbox) >= 0.50 for vr in vlm_regions):
+                            vlm_regions.append(ir)
+                except Exception as exc_ink:
+                    logger.warning(
+                        f"Folha {page_number}: Erro na detecção morfológica de tinta ({exc_ink})."
+                    )
+
             # Fusão de regiões visuais com blocos do Tesseract e decisão de roteamento
             blocks = merge_vlm_regions_with_tesseract_blocks(
                 tess_blocks=blocks,
@@ -211,14 +228,12 @@ class HybridOcrPipeline:
             )
 
             # Transcreve apenas os blocos elegíveis selecionados pelo roteador
-            for b in blocks:
+            vlm_blocks = select_blocks_for_vlm(blocks, mode=self.mode)
+            for b in vlm_blocks:
                 if worker:
                     worker.check_pause()
                     if worker.is_cancelled:
                         break
-
-                if not b.routed_to_vlm:
-                    continue
 
                 # Expansão suave da bounding box com margem de 8 pixels para contexto
                 exp_bbox = b.bbox.expand(8.0, prep.width_px, prep.height_px)
@@ -233,12 +248,21 @@ class HybridOcrPipeline:
 
                 # Transcrição visual via VLM local com dicas do Tesseract e regras de conformidade
                 try:
-                    vlm_txt = active_vlm.transcribe_crop(
-                        crop_rgb=crop_rgb,
-                        tesseract_hint=b.text,
-                        label=b.label,
-                        rules_prompt=rules_prompt,
-                    )
+                    try:
+                        vlm_txt = active_vlm.transcribe_crop(
+                            crop_rgb=crop_rgb,
+                            tesseract_hint=b.text,
+                            label=b.label,
+                            rules_prompt=rules_prompt,
+                            thinking_mode=self.thinking_mode,
+                        )
+                    except TypeError:
+                        vlm_txt = active_vlm.transcribe_crop(
+                            crop_rgb=crop_rgb,
+                            tesseract_hint=b.text,
+                            label=b.label,
+                            rules_prompt=rules_prompt,
+                        )
                 except Exception as exc_trans:
                     logger.warning(
                         f"Folha {page_number}, bloco {b.block_id}: Falha ao transcrever com VLM ({exc_trans}). "
@@ -248,28 +272,21 @@ class HybridOcrPipeline:
 
                 b.vlm_raw_text = vlm_txt
 
-                # Auditoria anti-alucinação pelas guardas determinísticas
-                guard = evaluate_vlm_block_transcription(b, vlm_txt)
-                b.guard_decision = guard.reason
+                # Auditoria anti-alucinação e alinhamento geométrico de palavras
+                by0 = max(0, min(prep.height_px, int(round(b.bbox.y0))))
+                by1 = max(0, min(prep.height_px, int(round(b.bbox.y1))))
+                bx0 = max(0, min(prep.width_px, int(round(b.bbox.x0))))
+                bx1 = max(0, min(prep.width_px, int(round(b.bbox.x1))))
+                block_crop_bgr = prep.cv_bgr[by0:by1, bx0:bx1]
 
-                # Alinhamento espacial das palavras caso a transcrição tenha sido aprovada
-                if guard.accepted:
-                    if b.is_orphan or not b.words:
-                        by0 = max(0, min(prep.height_px, int(round(b.bbox.y0))))
-                        by1 = max(0, min(prep.height_px, int(round(b.bbox.y1))))
-                        bx0 = max(0, min(prep.width_px, int(round(b.bbox.x0))))
-                        bx1 = max(0, min(prep.width_px, int(round(b.bbox.x1))))
-                        orphan_crop_bgr = prep.cv_bgr[by0:by1, bx0:bx1]
-                        b.lines = layout_orphan_block_lines(
-                            bbox=b.bbox,
-                            vlm_text=guard.final_text,
-                            crop_bgr=orphan_crop_bgr if orphan_crop_bgr.size > 0 else crop_bgr,
-                        )
-                    else:
-                        b.lines = align_vlm_to_tesseract_block(
-                            block=b,
-                            vlm_text=guard.final_text,
-                        )
+                accepted, new_lines, decision = validate_and_align(
+                    block=b,
+                    vlm_text=vlm_txt,
+                    crop_bgr=block_crop_bgr if block_crop_bgr.size > 0 else crop_bgr,
+                )
+                b.guard_decision = decision
+                if accepted:
+                    b.lines = new_lines
 
         # 6. Mapeamento matemático das palavras para coordenadas tipográficas PDF (72 DPI)
         placed_words = build_placed_words(page, prep, blocks)
@@ -341,7 +358,10 @@ class HybridOcrPipeline:
 
         if active_vlm is None and self.mode in (OcrMode.HYBRID, OcrMode.ACCURATE):
             try:
-                vlm_session_managed = VLMSession(acceleration=self.acceleration)
+                vlm_session_managed = VLMSession(
+                    model_path=self.model_path,
+                    acceleration=self.acceleration,
+                )
                 vlm_session_managed.__enter__()
                 active_vlm = vlm_session_managed
                 logger.info("Sessão VLM local inicializada com sucesso para o pipeline.")

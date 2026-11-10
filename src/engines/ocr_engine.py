@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from pathlib import Path
 from typing import Optional, Union
 
 import numpy as np
@@ -76,6 +77,8 @@ class OCREngine:
         dpi: int = OCR_DPI,
         pages: Optional[list[int]] = None,
         export_only_selected_pages: bool = False,
+        model_path: Optional[Union[str, Path]] = None,
+        thinking_mode: bool = False,
     ) -> str:
         """
         Gera PDF pesquisável utilizando streaming por lotes de 50 páginas (RNF03),
@@ -126,6 +129,8 @@ class OCREngine:
             checkpoint_frequency=current_chk_freq,
             pages=pages,
             export_only_selected_pages=export_only_selected_pages,
+            model_path=model_path,
+            thinking_mode=thinking_mode,
         )
 
         return pipeline.run(

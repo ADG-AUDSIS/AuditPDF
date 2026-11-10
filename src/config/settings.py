@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import List, Optional
 from pydantic import BaseModel, Field
 
-from src.config.constants import SETTINGS_PATH
+from src.config.constants import SETTINGS_PATH, VLM_MODEL_PATH, resolve_model_path
 
 logger = logging.getLogger("AuditPDF.Settings")
 
@@ -31,9 +31,9 @@ class UserSettings(BaseModel):
     excel_open_after_export: bool = Field(default=False, description="Abrir o Excel automaticamente após exportar")
     
     # IA Local e VLM
-    selected_model_path: str = Field(default="models/4B.gguf", description="Caminho do modelo GGUF")
+    selected_model_path: str = Field(default="models/NuExtract3-Q5_K_M.gguf", description="Caminho do modelo GGUF")
     vlm_acceleration: str = Field(default="auto", description="Aceleração de hardware VLM: auto, cpu ou gpu")
-    vlm_model_variant: str = Field(default="4B", description="Variante do modelo VLM local (2B, 4B, 8B)")
+    vlm_model_variant: str = Field(default="NuExtract3", description="Variante do modelo VLM local (NuExtract3, 4B)")
     active_prompt_rules: List[str] = Field(
         default_factory=lambda: ["KEEP_LAYOUT", "STRIP_HEADERS", "TRANSCRIBE_HAND", "STANDARDIZE_CURR"],
         description="Códigos das regras institucionais ativas"
@@ -73,7 +73,28 @@ class UserSettings(BaseModel):
             try:
                 with open(SETTINGS_PATH, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                    return cls(**data)
+                instance = cls(**data)
+                migrated = False
+                legacy_models = {
+                    "models/qwen2.5-vl-3b-q4_k_m.gguf",
+                    "qwen2.5-vl-3b-q4_k_m.gguf",
+                    "",
+                }
+                resolved_current = resolve_model_path(instance.selected_model_path)
+                if (
+                    instance.selected_model_path in legacy_models
+                    or (not resolved_current.is_file() and VLM_MODEL_PATH.is_file())
+                ):
+                    instance.selected_model_path = "models/NuExtract3-Q5_K_M.gguf"
+                    instance.vlm_model_variant = "NuExtract3"
+                    migrated = True
+                elif "nuextract3" in instance.selected_model_path.lower() and instance.vlm_model_variant != "NuExtract3":
+                    instance.vlm_model_variant = "NuExtract3"
+                    migrated = True
+
+                if migrated:
+                    instance.save()
+                return instance
             except Exception as e:
                 logger.warning(f"Falha ao ler {SETTINGS_PATH}, recriando padrões: {e}")
         instance = cls()

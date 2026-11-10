@@ -330,17 +330,17 @@ def detect_horizontal_text_bands(
     return _uniform_bands()
 
 
-def layout_orphan_block_lines(
+def _align_orphan_block(
     bbox: BBox,
     vlm_text: str,
     crop_bgr: Optional[np.ndarray] = None,
 ) -> List[OcrLine]:
     """
     Estrutura linhas e palavras para blocos órfãos (ex.: manuscritos, carimbos)
-    onde o Tesseract não gerou palavras ou caixas:
-    - Divide o texto do VLM em linhas não vazias.
-    - Obtém as faixas horizontais correspondentes via detecção morfológica ou repartição uniforme.
-    - Distribui proporcionalmente as palavras em cada linha através de interpolate_words_in_bbox.
+    ou blocos de baixa confiança:
+    - Permite até 35 linhas conforme a quantidade de linhas e palavras (sem limite artificial de 5).
+    - Obtém faixas horizontais via detecção morfológica ou divisão uniforme.
+    - Interpola palavras limitando a altura individual a no máximo 90.0 px centralizadas na faixa da linha.
     """
     if not vlm_text:
         return []
@@ -349,6 +349,23 @@ def layout_orphan_block_lines(
     raw_lines = [ln.strip() for ln in vlm_text.splitlines() if ln.strip()]
     if not raw_lines:
         return []
+
+    # Se houver linhas com muitos tokens em uma caixa alta, particiona em múltiplas linhas (até 35)
+    if bbox.height > 60.0:
+        words_per_line = max(5, min(12, int(np.ceil(bbox.width / 120.0))))
+        partitioned: List[str] = []
+        for line_str in raw_lines:
+            line_tokens = line_str.split()
+            if len(line_tokens) > int(words_per_line * 1.5) and len(partitioned) < 35:
+                for i in range(0, len(line_tokens), words_per_line):
+                    chunk = " ".join(line_tokens[i : i + words_per_line])
+                    if chunk:
+                        partitioned.append(chunk)
+            else:
+                partitioned.append(line_str)
+        raw_lines = partitioned[:35]
+    else:
+        raw_lines = raw_lines[:35]
 
     # Localiza as caixas delimitadoras para cada linha
     bands = detect_horizontal_text_bands(crop_bgr, bbox, len(raw_lines))
@@ -366,16 +383,49 @@ def layout_orphan_block_lines(
                 line_index=idx,
                 source="vlm_orphan",
             )
+            # Limita a altura das palavras individuais (word_h <= 90.0 px) centralizadas na faixa da linha
             for w_i, w in enumerate(words):
                 if hasattr(w, "word_index"):
                     w.word_index = w_i
+                w_h = w.bbox.height
+                if w_h > 90.0:
+                    mid_y = (w.bbox.y0 + w.bbox.y1) / 2.0
+                    w.bbox = _create_bbox(
+                        w.bbox.x0,
+                        round(mid_y - 45.0, 2),
+                        w.bbox.x1,
+                        round(mid_y + 45.0, 2),
+                    )
         else:
             words = []
+
+        # Ajusta também a altura da caixa da linha se superior a 90.0 px
+        line_h = line_bbox.height
+        if line_h > 90.0:
+            mid_y = (line_bbox.y0 + line_bbox.y1) / 2.0
+            line_bbox = _create_bbox(
+                line_bbox.x0,
+                round(mid_y - 45.0, 2),
+                line_bbox.x1,
+                round(mid_y + 45.0, 2),
+            )
 
         line = _create_ocr_line(words=words, bbox=line_bbox, line_index=idx)
         ocr_lines.append(line)
 
     return ocr_lines
+
+
+def layout_orphan_block_lines(
+    bbox: BBox,
+    vlm_text: str,
+    crop_bgr: Optional[np.ndarray] = None,
+) -> List[OcrLine]:
+    """
+    Estrutura linhas e palavras para blocos órfãos (compatibilidade retroativa).
+    Delega para _align_orphan_block.
+    """
+    return _align_orphan_block(bbox=bbox, vlm_text=vlm_text, crop_bgr=crop_bgr)
 
 
 def align_vlm_to_tesseract_block(block: OcrBlock, vlm_text: str) -> List[OcrLine]:
@@ -607,3 +657,48 @@ def align_vlm_to_tesseract_block(block: OcrBlock, vlm_text: str) -> List[OcrLine
         reconstructed_lines.append(line)
 
     return reconstructed_lines
+
+
+def validate_and_align(
+    block: OcrBlock,
+    vlm_text: str,
+    crop_bgr: Optional[np.ndarray] = None,
+) -> Tuple[bool, List[OcrLine], str]:
+    """
+    Valida e alinha a transcrição visual com a geometria do bloco:
+    - Se (block.is_orphan and not block.words) ou (block.label in ("manuscrito", "assinatura") and block.mean_confidence < 65.0):
+      trata diretamente via _align_orphan_block, evitando que o length_ratio descarte o texto VLM.
+    - Caso contrário, avalia pelas guardas anti-alucinação e alinha via align_vlm_to_tesseract_block.
+    Retorna tupla: (accepted: bool, lines: List[OcrLine], decision: str).
+    """
+    is_orphan_cond = (
+        getattr(block, "is_orphan", False)
+        or not getattr(block, "words", [])
+    )
+    is_handwritten_low_conf = (
+        getattr(block, "label", "impresso") in ("manuscrito", "assinatura")
+        and float(getattr(block, "mean_confidence", 0.0)) < 65.0
+    )
+
+    if is_orphan_cond or is_handwritten_low_conf:
+        # Poda de cercas e repetições
+        cleaned = re.sub(r"```[\s\S]*?```", " ", vlm_text or "").replace("```", " ").strip()
+        stripped_lower = re.sub(r"[\[\]\.\s]+", "", cleaned.lower())
+        if not cleaned or stripped_lower in {"ilegível", "ilegivel", "illegible", ""}:
+            return (False, list(getattr(block, "lines", [])), "rejected_empty_vlm")
+
+        from src.engines.ocr.guards import truncate_repetition_loops
+        cleaned, was_truncated = truncate_repetition_loops(cleaned)
+
+        lines = _align_orphan_block(bbox=block.bbox, vlm_text=cleaned, crop_bgr=crop_bgr)
+        decision = "accepted_orphan_truncated" if was_truncated else "accepted_orphan"
+        return (True, lines, decision)
+
+    # Blocos padrão avaliados contra as guardas completas
+    from src.engines.ocr.guards import evaluate_vlm_block_transcription
+    guard = evaluate_vlm_block_transcription(block, vlm_text)
+    if guard.accepted:
+        lines = align_vlm_to_tesseract_block(block, guard.final_text)
+        return (True, lines, guard.reason)
+    else:
+        return (False, list(getattr(block, "lines", [])), guard.reason)

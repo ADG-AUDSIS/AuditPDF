@@ -11,6 +11,11 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QSize
 
+from src.config.constants import (
+    AVAILABLE_VLM_MODELS,
+    get_model_display_name,
+    resolve_model_path,
+)
 from src.config.settings import settings
 from src.ui.components.icon_provider import IconProvider
 from src.db.repository import get_all_prompt_rules, toggle_prompt_rule
@@ -94,6 +99,101 @@ class BaseToolOptionsWidget(QWidget):
     def reset_options(self) -> None:
         """Restaura os valores padrão dos controles da ferramenta."""
         pass
+
+    def _init_vlm_model_and_status(
+        self,
+        layout: QVBoxLayout,
+        include_fallback_note: bool = True,
+    ) -> None:
+        """
+        Inicializa no topo do formulário o painel dinâmico de status da IA Local,
+        o seletor de modelo GGUF (NuExtract3 vs Qwen3-VL 4B) e o checkbox de Thinking Mode.
+        """
+        self._vlm_include_fallback_note = include_fallback_note
+
+        self.status_frame = QFrame()
+        self.status_frame.setObjectName("AiStatusBox")
+        status_layout = QVBoxLayout(self.status_frame)
+        status_layout.setContentsMargins(8, 8, 8, 8)
+
+        self.lbl_status = QLabel("")
+        self.lbl_status.setWordWrap(True)
+        status_layout.addWidget(self.lbl_status)
+        layout.addWidget(self.status_frame)
+
+        layout.addWidget(QLabel("<b>Modelo de IA Local (.gguf):</b>"))
+        self.combo_model = QComboBox()
+        self.combo_model.setMinimumContentsLength(12)
+        self.combo_model.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        for label_txt, rel_path in AVAILABLE_VLM_MODELS:
+            self.combo_model.addItem(label_txt, rel_path)
+
+        # Seleciona o modelo salvo nas configurações (ou NuExtract3 por padrão)
+        saved_model = (settings.selected_model_path or "").strip()
+        selected_idx = 0
+        for i in range(self.combo_model.count()):
+            item_path = str(self.combo_model.itemData(i))
+            if saved_model and (
+                item_path == saved_model
+                or Path(item_path).name.lower() == Path(saved_model).name.lower()
+            ):
+                selected_idx = i
+                break
+        self.combo_model.setCurrentIndex(selected_idx)
+        layout.addWidget(self.combo_model)
+
+        self.chk_thinking = QCheckBox("Modo de Raciocínio Profundo (Thinking Mode — temp=0.6)")
+        self.chk_thinking.setToolTip(
+            "Habilita raciocínio deliberado passo a passo (thinking_mode=True, temperature=0.6) "
+            "recomendado para o NuExtract3 em manuscritos complexos, carimbos sobrepostos e layouts difíceis."
+        )
+        self.chk_thinking.setChecked(False)
+        layout.addWidget(self.chk_thinking)
+
+        self.combo_model.currentIndexChanged.connect(self._on_vlm_model_changed)
+        self._refresh_vlm_status()
+
+    def _on_vlm_model_changed(self, index: int) -> None:
+        model_rel = self.combo_model.currentData() or AVAILABLE_VLM_MODELS[0][1]
+        settings.selected_model_path = str(model_rel)
+        settings.vlm_model_variant = "NuExtract3" if "nuextract3" in str(model_rel).lower() else "4B"
+        settings.save()
+        self._refresh_vlm_status()
+
+    def _refresh_vlm_status(self) -> None:
+        if not hasattr(self, "lbl_status"):
+            return
+        model_rel = (
+            self.combo_model.currentData()
+            if hasattr(self, "combo_model")
+            else settings.selected_model_path
+        ) or AVAILABLE_VLM_MODELS[0][1]
+        model_name = get_model_display_name(model_rel)
+        try:
+            avail = VLMSession.check_availability(model_path=resolve_model_path(model_rel))
+            if avail.get("available", False):
+                gpu_txt = "GPU detectada (CUDA acelerado)" if avail.get("gpu_supported") else "Apenas CPU (sem GPU dedicada)"
+                ram_txt = f"{avail.get('free_ram_mb', 0):.0f} MB livres"
+                status_text = (
+                    f"<b>Status da IA Local ({model_name}):</b> Pronto para inferência.<br/>"
+                    f"RAM livre: {ram_txt} | Aceleração: {gpu_txt}"
+                )
+            else:
+                reason = avail.get("reason", "Modelo ou dependências não localizados")
+                ram_txt = f"{avail.get('free_ram_mb', 0):.0f} MB livres"
+                fallback_suffix = (
+                    " O processamento utilizará o modo Rápido (Tesseract)."
+                    if getattr(self, "_vlm_include_fallback_note", True)
+                    else ""
+                )
+                status_text = (
+                    f"<b>Status da IA Local ({model_name}):</b> Indisponível ({reason}).<br/>"
+                    f"RAM livre: {ram_txt}.{fallback_suffix}"
+                )
+        except Exception as e:
+            status_text = f"<b>Status da IA Local ({model_name}):</b> Não foi possível verificar ({e})."
+
+        self.lbl_status.setText(status_text)
 
     def _init_page_selector(
         self,
@@ -204,6 +304,7 @@ class OCROptionsWidget(BaseToolOptionsWidget):
     """
     Formulário do pipeline unificado de OCR e geração de PDF/A pesquisável.
     Integra seleção de motor (Híbrido IA / Rápido Tesseract / Máxima Precisão VLM),
+    seletor de modelo VLM (NuExtract3 / Qwen3-VL), Thinking Mode,
     telemetria de prontidão do modelo local e opções de pós-processamento.
     """
     def __init__(self, parent=None):
@@ -212,35 +313,8 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
 
-        # 1. Painel informativo de status da IA Local (QFrame#AiStatusBox)
-        status_frame = QFrame()
-        status_frame.setObjectName("AiStatusBox")
-        status_layout = QVBoxLayout(status_frame)
-        status_layout.setContentsMargins(8, 8, 8, 8)
-
-        try:
-            avail = VLMSession.check_availability()
-            if avail.get("available", False):
-                gpu_txt = "GPU detectada (CUDA acelerado)" if avail.get("gpu_supported") else "Apenas CPU (sem GPU dedicada)"
-                ram_txt = f"{avail.get('free_ram_mb', 0):.0f} MB livres"
-                status_text = (
-                    f"<b>Status da IA Local (Qwen3-VL 4B):</b> Pronto para inferência.<br/>"
-                    f"RAM livre: {ram_txt} | Aceleração: {gpu_txt}"
-                )
-            else:
-                reason = avail.get("reason", "Modelo ou dependências não localizados")
-                ram_txt = f"{avail.get('free_ram_mb', 0):.0f} MB livres"
-                status_text = (
-                    f"<b>Status da IA Local (Qwen3-VL 4B):</b> Indisponível ({reason}).<br/>"
-                    f"RAM livre: {ram_txt}. O processamento utilizará o modo Rápido (Tesseract)."
-                )
-        except Exception as e:
-            status_text = f"<b>Status da IA Local:</b> Não foi possível verificar ({e})."
-
-        lbl_status = QLabel(status_text)
-        lbl_status.setWordWrap(True)
-        status_layout.addWidget(lbl_status)
-        layout.addWidget(status_frame)
+        # 1. Painel informativo de status da IA Local + Seletor de Modelo (.gguf) + Thinking Mode
+        self._init_vlm_model_and_status(layout, include_fallback_note=True)
 
         # Seletor de Páginas
         self._init_page_selector(layout, "<b>Páginas para Aplicar OCR:</b>", include_export_only_toggle=True)
@@ -251,7 +325,7 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         # Impede que textos longos nos itens do combobox forcem largura mínima maior que os 360px da gaveta lateral
         self.combo_mode.setMinimumContentsLength(12)
         self.combo_mode.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.combo_mode.addItem("Híbrido IA (Recomendado — Tesseract + Qwen3-VL)", "hybrid")
+        self.combo_mode.addItem("Híbrido IA (Recomendado — Tesseract + NuExtract3 / VLM)", "hybrid")
         self.combo_mode.addItem("Rápido (Somente Tesseract)", "fast")
         self.combo_mode.addItem("Máxima Precisão (IA em todos os blocos)", "accurate")
         layout.addWidget(self.combo_mode)
@@ -330,12 +404,17 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         is_fast = (self.combo_mode.currentData() == "fast" or index == 1)
         self.chk_handwriting.setEnabled(not is_fast)
         self.combo_accel.setEnabled(not is_fast)
+        if hasattr(self, "combo_model"):
+            self.combo_model.setEnabled(not is_fast)
+        if hasattr(self, "chk_thinking"):
+            self.chk_thinking.setEnabled(not is_fast)
 
     def get_options(self) -> Dict[str, Any]:
         mode_val = self.combo_mode.currentData() or ("fast" if self.combo_mode.currentIndex() == 1 else ("accurate" if self.combo_mode.currentIndex() == 2 else "hybrid"))
         lang_val = self.combo_lang.currentData() or ("eng" if self.combo_lang.currentIndex() == 1 else "por")
         accel_val = self.combo_accel.currentData() or ("cpu" if self.combo_accel.currentIndex() == 1 else ("gpu" if self.combo_accel.currentIndex() == 2 else "auto"))
         force_ocr_bool = (self.combo_existing_text.currentData() is True) or (self.combo_existing_text.currentIndex() == 1) or self.chk_force_ocr.isChecked()
+        model_val = self.combo_model.currentData() or settings.selected_model_path
 
         return {
             "page_scope": self.combo_page_scope.currentData() or "all",
@@ -343,6 +422,8 @@ class OCROptionsWidget(BaseToolOptionsWidget):
             "export_only_selected_pages": self.chk_export_only_selected.isChecked(),
             "mode": mode_val,
             "lang": lang_val,
+            "model_path": model_val,
+            "thinking_mode": self.chk_thinking.isChecked(),
             "detect_handwriting": self.chk_handwriting.isChecked(),
             "force_ocr": force_ocr_bool,
             "auto_deskew": self.chk_deskew.isChecked(),
@@ -356,6 +437,9 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         }
 
     def reset_options(self) -> None:
+        self.combo_model.setCurrentIndex(0)
+        self._on_vlm_model_changed(0)
+        self.chk_thinking.setChecked(False)
         self.combo_page_scope.setCurrentIndex(0)
         self.pages_input.clear()
         self.chk_export_only_selected.setChecked(False)
@@ -498,12 +582,15 @@ class NEROptionsWidget(BaseToolOptionsWidget):
 
 # 4. IA Local
 class AIOptionsWidget(BaseToolOptionsWidget):
-    """Formulário da IA Local Especialista (Qwen3-VL 4B) com 8 Diretrizes CGM-Rio."""
+    """Formulário da IA Local Especialista (NuExtract3 / Qwen3-VL) com 8 Diretrizes CGM-Rio."""
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
+
+        # 1. Status da IA Local + Seletor de Modelo (.gguf) + Thinking Mode no topo (visível sem rolagem)
+        self._init_vlm_model_and_status(layout, include_fallback_note=False)
 
         self._init_page_selector(layout, "<b>Páginas para Transcrever:</b>", include_export_only_toggle=False)
         self.combo_scope = self.combo_page_scope
@@ -535,16 +622,22 @@ class AIOptionsWidget(BaseToolOptionsWidget):
     def get_options(self) -> Dict[str, Any]:
         active_codes = [c for c, chk in self.rule_checkboxes.items() if chk.isChecked()]
         scope_val = self.combo_page_scope.currentData() or "all"
+        model_val = self.combo_model.currentData() or settings.selected_model_path
         return {
             "scope": scope_val,
             "page_scope": scope_val,
             "page_range": self.pages_input.text().strip(),
+            "model_path": model_val,
             "active_rules": active_codes,
             "custom_prompt": self.prompt_edit.toPlainText().strip(),
+            "thinking_mode": self.chk_thinking.isChecked(),
             "output_path": self.output_path_edit.text().strip(),
         }
 
     def reset_options(self) -> None:
+        self.combo_model.setCurrentIndex(0)
+        self._on_vlm_model_changed(0)
+        self.chk_thinking.setChecked(False)
         self.combo_page_scope.setCurrentIndex(0)
         self.pages_input.clear()
         for code, chk in self.rule_checkboxes.items():

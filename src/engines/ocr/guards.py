@@ -196,7 +196,12 @@ def evaluate_vlm_block_transcription(block: OcrBlock, vlm_text: str) -> GuardRes
     tess_text = block.text.strip() if getattr(block, "text", None) else ""
     mean_conf = float(getattr(block, "mean_confidence", 0.0))
     is_orphan = bool(
-        getattr(block, "is_orphan", False) or not getattr(block, "words", None)
+        getattr(block, "is_orphan", False)
+        or not getattr(block, "words", None)
+        or (
+            getattr(block, "label", "impresso") in ("manuscrito", "assinatura")
+            and mean_conf < 65.0
+        )
     )
 
     is_illegible_or_empty = (

@@ -810,4 +810,156 @@ def test_ocr_and_ai_page_selection_and_partial_export(tmp_path, qapp, monkeypatc
         win.close()
 
 
+def test_nuextract3_ui_controls_settings_migration_and_e2e_wiring(tmp_path, qapp, monkeypatch):
+    """
+    11. Valida que todas as novas implementações do NuExtract3 aparecem claramente na UI:
+    - TOOLS_CATALOG, EmptyStage e HelpModal exibem NuExtract3;
+    - UserSettings.load() migra automaticamente selected_model_path legado para NuExtract3;
+    - OCROptionsWidget e AIOptionsWidget possuem AiStatusBox dinâmico, combo_model e chk_thinking no topo;
+    - model_path e thinking_mode são propagados de ponta a ponta para OCR e Transcrição IA.
+    """
+    import json
+    from src.config.settings import UserSettings
+    from src.ui.components.help_modal import HelpModal
+
+    initialize_database()
+    seed_database()
+
+    # 1. Migração automática de settings.json legado
+    fake_settings_file = tmp_path / "legacy_settings.json"
+    fake_settings_file.write_text(
+        json.dumps({
+            "selected_model_path": "models/qwen2.5-vl-3b-q4_k_m.gguf",
+            "vlm_model_variant": "4B",
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("src.config.settings.SETTINGS_PATH", fake_settings_file)
+    migrated = UserSettings.load()
+    assert migrated.selected_model_path == "models/NuExtract3-Q5_K_M.gguf"
+    assert migrated.vlm_model_variant == "NuExtract3"
+    saved_disk = json.loads(fake_settings_file.read_text(encoding="utf-8"))
+    assert saved_disk["selected_model_path"] == "models/NuExtract3-Q5_K_M.gguf"
+
+    # 2. Catálogo e HelpModal exibem NuExtract3
+    assert "NuExtract3" in TOOLS_CATALOG["ocr"]["desc"]
+    assert "NuExtract3" in TOOLS_CATALOG["local-ai"]["desc"]
+
+    help_dlg = HelpModal()
+    try:
+        sub_labels = [lbl.text() for lbl in help_dlg.findChildren(QLabel)]
+        assert any("NuExtract3" in t for t in sub_labels)
+    finally:
+        help_dlg.close()
+
+    # 3. Verificação visual e funcional em OCROptionsWidget e AIOptionsWidget
+    orig_model = settings.selected_model_path
+    orig_variant = settings.vlm_model_variant
+    settings.selected_model_path = "models/NuExtract3-Q5_K_M.gguf"
+    settings.vlm_model_variant = "NuExtract3"
+
+    pdf_test = tmp_path / "doc_e2e_vlm.pdf"
+    doc = fitz.open()
+    p = doc.new_page(width=595, height=842)
+    p.insert_text((50, 50), "Processo CGM-Rio Teste E2E VLM")
+    doc.save(str(pdf_test))
+    doc.close()
+
+    win = MainWindow()
+    try:
+        win.show()
+        qapp.processEvents()
+        win.load_pdf_file(str(pdf_test))
+        qapp.processEvents()
+
+        # Abre OCR Inteligente
+        win.drawer_manager.open_tool("ocr")
+        qapp.processEvents()
+        ocr_w = win.drawer_manager.details.options_widget
+        assert isinstance(ocr_w, OCROptionsWidget)
+        assert hasattr(ocr_w, "lbl_status")
+        assert hasattr(ocr_w, "combo_model")
+        assert hasattr(ocr_w, "chk_thinking")
+        assert "NuExtract3" in ocr_w.lbl_status.text()
+        assert ocr_w.combo_model.currentData() == "models/NuExtract3-Q5_K_M.gguf"
+        assert ocr_w.chk_thinking.isVisible()
+
+        captured_ocr_calls = []
+
+        def mock_gen_pdf(**kwargs):
+            captured_ocr_calls.append(kwargs)
+            w = kwargs.get("worker")
+            if w:
+                w.emit_finished(True, kwargs["output_path"])
+            return kwargs["output_path"]
+
+        monkeypatch.setattr(OCREngine, "generate_searchable_pdf", mock_gen_pdf)
+        monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: None)
+        monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: None)
+
+        orig_exec = ProgressModal.exec
+        def safe_exec(modal_self):
+            timer = QTimer(modal_self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(modal_self.reject)
+            timer.start(3000)
+            try:
+                return orig_exec(modal_self)
+            finally:
+                timer.stop()
+        monkeypatch.setattr(ProgressModal, "exec", safe_exec)
+
+        # Submete OCR Híbrido com NuExtract3 (thinking_mode=True)
+        ocr_w.chk_thinking.setChecked(True)
+        qapp.processEvents()
+        win._run_ocr_task(ocr_w.get_options())
+        qapp.processEvents()
+        assert len(captured_ocr_calls) == 1
+        assert captured_ocr_calls[0]["model_path"] == "models/NuExtract3-Q5_K_M.gguf"
+        assert captured_ocr_calls[0]["thinking_mode"] is True
+
+        # Troca ao vivo para Qwen3-VL 4B (thinking_mode=False) e submete novamente
+        ocr_w.combo_model.setCurrentIndex(1)
+        ocr_w.chk_thinking.setChecked(False)
+        qapp.processEvents()
+        assert "Qwen3-VL 4B" in ocr_w.lbl_status.text()
+        opts_ocr = ocr_w.get_options()
+        assert opts_ocr["model_path"] == "models/4B.gguf"
+        assert opts_ocr["thinking_mode"] is False
+
+        win._run_ocr_task(opts_ocr)
+        qapp.processEvents()
+        assert len(captured_ocr_calls) == 2
+        assert captured_ocr_calls[1]["model_path"] == "models/4B.gguf"
+        assert captured_ocr_calls[1]["thinking_mode"] is False
+
+        # Abre Transcrição com IA
+        win.drawer_manager.open_tool("local-ai")
+        qapp.processEvents()
+        ai_w = win.drawer_manager.details.options_widget
+        assert isinstance(ai_w, AIOptionsWidget)
+        assert hasattr(ai_w, "lbl_status")
+        assert hasattr(ai_w, "combo_model")
+        assert hasattr(ai_w, "chk_thinking")
+        assert ai_w.chk_thinking.isVisible()
+
+        # chk_thinking deve estar no topo (acima do editor de prompt customizado)
+        chk_y = ai_w.chk_thinking.mapTo(ai_w, ai_w.chk_thinking.rect().topLeft()).y()
+        prompt_y = ai_w.prompt_edit.mapTo(ai_w, ai_w.prompt_edit.rect().topLeft()).y()
+        assert chk_y < prompt_y, f"chk_thinking ({chk_y}) deveria estar acima de prompt_edit ({prompt_y})"
+
+        ai_w.reset_options()
+        qapp.processEvents()
+        assert "NuExtract3" in ai_w.lbl_status.text()
+        opts_ai = ai_w.get_options()
+        assert opts_ai["model_path"] == "models/NuExtract3-Q5_K_M.gguf"
+        assert opts_ai["thinking_mode"] is False
+    finally:
+        settings.selected_model_path = orig_model
+        settings.vlm_model_variant = orig_variant
+        JobController.shutdown(wait_ms=1000)
+        win.close()
+
+
+
 

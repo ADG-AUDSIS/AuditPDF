@@ -22,6 +22,8 @@ from src.config.constants import (
     VLM_MMPROJ_PATH,
     VLM_MIN_FREE_RAM_MB,
     VLM_CTX,
+    resolve_model_path,
+    resolve_mmproj_path,
 )
 from src.core.memory_governor import MemoryGovernor
 from src.db.repository import get_active_prompt_rules
@@ -157,6 +159,30 @@ def parse_vlm_regions_json(
             except Exception:
                 continue
 
+    # 4. Recuperação tolerante caso o array [ seja truncado no fim antes do fechamento ]
+    if parsed_data is None:
+        first_bracket = clean_text.find("[")
+        last_brace = clean_text.rfind("}")
+        if first_bracket != -1 and last_brace != -1 and last_brace > first_bracket:
+            try:
+                cand = clean_text[first_bracket : last_brace + 1] + "]"
+                parsed_data = json.loads(cand)
+            except Exception:
+                pass
+
+    # 5. Recuperação de múltiplos objetos JSON {...} válidos já fechados caso o array tenha sido truncado
+    if parsed_data is None:
+        recovered = []
+        for obj_match in re.finditer(r"\{[^{}]*\}", clean_text):
+            try:
+                obj = json.loads(obj_match.group(0))
+                if isinstance(obj, dict) and ("bbox_2d" in obj or "bbox" in obj):
+                    recovered.append(obj)
+            except Exception:
+                continue
+        if recovered:
+            parsed_data = recovered
+
     if parsed_data is None:
         logger.warning(
             f"Resposta do VLM não pôde ser interpretada como JSON estruturado: {clean_text[:120]}..."
@@ -232,11 +258,11 @@ def parse_vlm_regions_json(
 
         # Normalização institucional de labels documentais
         raw_label = str(item.get("label", "")).strip().lower()
-        if any(token in raw_label for token in ("manuscrit", "handwrit")):
+        if any(token in raw_label for token in ("manuscrit", "handwrit", "anota", "cursiv")):
             norm_label = "manuscrito"
-        elif any(token in raw_label for token in ("carimb", "stamp")):
+        elif any(token in raw_label for token in ("carimb", "stamp", "selo")):
             norm_label = "carimbo"
-        elif any(token in raw_label for token in ("assinat", "signat")):
+        elif any(token in raw_label for token in ("assinat", "signat", "rubric")):
             norm_label = "assinatura"
         else:
             norm_label = "impresso"
@@ -249,6 +275,73 @@ def parse_vlm_regions_json(
         regions.append(region)
 
     return regions
+
+
+def strip_thinking_content(text: str, thinking_mode: bool = False) -> str:
+    """
+    Remove conteúdo de raciocínio intermediário (<think>...</think>) gerado por modelos VLM.
+    Trata casos de fechamento normal, tags residuais e truncamento antes do fechamento de </think>.
+    """
+    if not text:
+        return ""
+
+    # Se thinking_mode está ativo mas nem </think> foi emitido, a geração truncou no pensamento pré-preenchido.
+    if thinking_mode and "</think>" not in text:
+        logger.warning("Inferência interrompida/truncada antes da conclusão do bloco </think>.")
+        return ""
+
+    result = text
+
+    # Remove blocos completos <think>...</think>
+    if "<think>" in result and "</think>" in result:
+        result = re.sub(r"<think>[\s\S]*?</think>", "", result)
+
+    # Se ainda houver </think> (ex: <think> constava no prompt de inicialização do assistente)
+    if "</think>" in result:
+        result = result.rsplit("</think>", 1)[-1]
+
+    # Se ainda houver <think> aberto sem fechamento (truncamento)
+    if "<think>" in result:
+        logger.warning("Resposta truncada antes do fechamento da tag </think>.")
+        result = re.sub(r"<think>[\s\S]*$", "", result)
+
+    # Limpeza de quaisquer tags residuais órfãs, tokens especiais e delimitadores NuExtract
+    result = re.sub(r"</?think>", "", result)
+    result = re.sub(r"<\|im_end\|>|<\|endoftext\|>|<\|im_start\|>|<\|vision_start\|>|<\|vision_end\|>|<\|image_pad\|>", "", result)
+    result = re.sub(r"【(?:document|template|instructions|examples?|example_input|example_output|previous_output|task)_(?:start|end)】", "", result)
+    result = re.sub(r"【task[^】]*】", "", result)
+
+    return result.strip()
+
+
+def strip_forbidden_crop_tags(text: str) -> str:
+    """
+    Higieniza tags HTML e marcações estruturadas proibidas em transcrições de recorte (transcribe_crop).
+    Converte quebras <br> em nova linha e expurga tags <table>, <figure>, <img>.
+    """
+    if not text:
+        return ""
+    # Converte quebras HTML em quebras de linha reais
+    res = re.sub(r"(?i)<br\s*/?>", "\n", text)
+    # Remove tags de figuras e imagens
+    res = re.sub(r"(?i)<figure\b[^>]*>[\s\S]*?</figure>", "", res)
+    res = re.sub(r"(?i)<(?:img|figure)\b[^>]*>", "", res)
+    # Remove tags de tabela preservando o conteúdo textual interno
+    res = re.sub(r"(?i)</?(?:table|tbody|thead|tfoot|tr|td|th)\b[^>]*>", " ", res)
+    # Remove múltiplos espaços horizontais repetidos
+    res = re.sub(r"[ \t]+", " ", res)
+    return res.strip()
+
+
+def strip_forbidden_doc_tags(text: str) -> str:
+    """
+    Expurga tags <figure> e <img> proibidas pelas diretrizes institucionais da CGM-Rio.
+    """
+    if not text:
+        return ""
+    res = re.sub(r"(?i)<figure\b[^>]*>[\s\S]*?</figure>", "", text)
+    res = re.sub(r"(?i)<(?:img|figure)\b[^>]*>", "", res)
+    return res.strip()
 
 
 def strip_markdown_fences(text: str) -> str:
@@ -292,8 +385,8 @@ class VLMSession:
         min_free_ram_mb: float = VLM_MIN_FREE_RAM_MB,
         require_available_ram: bool = True,
     ):
-        self.model_path = Path(model_path) if model_path else VLM_MODEL_PATH
-        self.mmproj_path = Path(mmproj_path) if mmproj_path else VLM_MMPROJ_PATH
+        self.model_path = resolve_model_path(model_path)
+        self.mmproj_path = Path(mmproj_path) if mmproj_path else resolve_mmproj_path(self.model_path)
         self.acceleration = acceleration
         self.n_ctx = n_ctx
         self.min_free_ram_mb = min_free_ram_mb
@@ -327,8 +420,8 @@ class VLMSession:
         Verifica a prontidão da estação de trabalho para execução do motor VLM local.
         Retorna dicionário estruturado para consumo pela interface gráfica e pelo orquestrador.
         """
-        m_path = Path(model_path or VLM_MODEL_PATH)
-        p_path = Path(mmproj_path or VLM_MMPROJ_PATH)
+        m_path = resolve_model_path(model_path)
+        p_path = Path(mmproj_path) if mmproj_path else resolve_mmproj_path(m_path)
         model_exists = m_path.is_file()
         mmproj_exists = p_path.is_file()
         free_ram_mb = MemoryGovernor.get_available_system_ram_mb()
@@ -452,6 +545,31 @@ class VLMSession:
                 use_mmap=True,
                 verbose=False,
             )
+
+            # Compatibilidade transparente para chamadas diretas a model.create_chat_completion com thinking_mode
+            orig_chat_completion = self.model.create_chat_completion
+            def _compat_create_chat_completion(*args, **call_kwargs):
+                thinking = call_kwargs.pop("thinking_mode", None)
+                if thinking is not None:
+                    call_kwargs.setdefault("enable_thinking", bool(thinking))
+                    if thinking and call_kwargs.get("temperature", 0.0) == 0.0:
+                        call_kwargs["temperature"] = 0.6
+                enable_th = call_kwargs.get("enable_thinking")
+                if enable_th is not None and self.chat_handler is not None:
+                    handler_kwargs = dict(call_kwargs)
+                    if args and "messages" not in handler_kwargs:
+                        handler_kwargs["messages"] = args[0]
+                    try:
+                        return self.chat_handler(
+                            llama=self.model,
+                            **handler_kwargs,
+                        )
+                    except TypeError:
+                        pass
+                call_kwargs.pop("enable_thinking", None)
+                return orig_chat_completion(*args, **call_kwargs)
+
+            self.model.create_chat_completion = _compat_create_chat_completion
         except Exception as err:
             self.close()
             raise VLMUnavailableError(f"Erro ao instanciar Llama: {err}") from err
@@ -478,6 +596,64 @@ class VLMSession:
         self._reserved_mb = 0.0
         gc.collect()
 
+    def create_chat_completion(
+        self,
+        messages: List[Dict[str, Any]],
+        max_tokens: int = 512,
+        temperature: float = 0.0,
+        thinking_mode: bool = False,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        """
+        Executa inferência compatível com chat_handler e create_chat_completion.
+        Configura enable_thinking e temperature=0.6 quando thinking_mode for solicitado.
+        """
+        if self.model is None:
+            raise VLMUnavailableError("Sessão VLM não está inicializada.")
+
+        if thinking_mode:
+            if temperature == 0.0:
+                temperature = 0.6
+            kwargs["enable_thinking"] = True
+            kwargs["thinking_mode"] = True
+        else:
+            kwargs.setdefault("enable_thinking", False)
+            kwargs.setdefault("thinking_mode", False)
+
+        if self.chat_handler is not None:
+            try:
+                return self.chat_handler(
+                    llama=self.model,
+                    messages=messages,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    **kwargs,
+                )
+            except TypeError:
+                try:
+                    return self.chat_handler(
+                        llama=self.model,
+                        messages=messages,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                    )
+                except Exception:
+                    pass
+
+        try:
+            return self.model.create_chat_completion(
+                messages=messages,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                **kwargs,
+            )
+        except TypeError:
+            return self.model.create_chat_completion(
+                messages=messages,
+                max_tokens=max_tokens,
+                temperature=temperature,
+            )
+
     def locate_regions(self, image_rgb: Any) -> List[VlmRegion]:
         """
         Localiza caixas delimitadoras e classifica regiões de interesse na imagem da página inteira.
@@ -486,16 +662,16 @@ class VLMSession:
         if self.model is None:
             raise VLMUnavailableError("Sessão VLM não está inicializada.")
 
-        data_uri, orig_w, orig_h = encode_image_to_data_uri(image_rgb, max_megapixels=0.8)
+        data_uri, orig_w, orig_h = encode_image_to_data_uri(image_rgb, max_megapixels=0.5)
 
         system_prompt = (
             "Você é um detector visual de documentos de processos públicos da CGM-Rio. "
-            "Identifique regiões visuais relevantes na página (carimbos, assinaturas, manuscritos, blocos impressos). "
+            "Localize exclusivamente anotações manuscritas, carimbos e assinaturas nesta página. "
+            "Identifique até 5 macro-regiões principais. "
             "Responda estritamente com um JSON no formato: "
-            '[{"bbox_2d": [x1, y1, x2, y2], "label": "impresso|manuscrito|carimbo|assinatura"}] '
+            '[{"bbox_2d": [x1, y1, x2, y2], "label": "manuscrito|carimbo|assinatura"}] '
             "onde x1, y1, x2, y2 estão na escala normalizada de 0 a 1000. Não inclua texto explicativo."
         )
-        user_prompt = "Localize carimbos, assinaturas, anotações manuscritas e texto impresso nesta página."
 
         messages = [
             {"role": "system", "content": system_prompt},
@@ -503,18 +679,19 @@ class VLMSession:
                 "role": "user",
                 "content": [
                     {"type": "image_url", "image_url": {"url": data_uri}},
-                    {"type": "text", "text": user_prompt},
                 ],
             },
         ]
 
-        response = self.model.create_chat_completion(
+        response = self.create_chat_completion(
             messages=messages,
-            max_tokens=384,
+            max_tokens=256,
             temperature=0.0,
+            thinking_mode=False,
         )
         content = response["choices"][0]["message"].get("content", "")
-        return parse_vlm_regions_json(content, orig_w, orig_h)
+        cleaned = strip_thinking_content(content, thinking_mode=False)
+        return parse_vlm_regions_json(cleaned, orig_w, orig_h)
 
     def transcribe_crop(
         self,
@@ -522,6 +699,7 @@ class VLMSession:
         tesseract_hint: str = "",
         label: str = "impresso",
         rules_prompt: str = "",
+        thinking_mode: bool = False,
     ) -> str:
         """
         Transcreve com alta precisão o texto visível em um recorte de imagem.
@@ -532,43 +710,88 @@ class VLMSession:
 
         data_uri, _, _ = encode_image_to_data_uri(crop_rgb, max_megapixels=0.6)
 
-        base_system = (
-            "Você é um motor de OCR especialista da CGM-Rio. "
-            "Transcreva exatamente o texto visível na imagem, preservando quebras de linha, números, valores e pontuação. "
-            "Se uma palavra for totalmente ilegível, escreva [ilegível]. Não adicione comentários nem explicações."
-        )
-        if rules_prompt and rules_prompt.strip():
-            base_system = f"{base_system}\n\n{rules_prompt.strip()}"
-
-        user_text = f"Transcreva o texto visível neste recorte documental ({label})."
-        if tesseract_hint and tesseract_hint.strip():
-            user_text += (
-                f"\nRascunho preliminar do OCR óptico (pode conter erros de caracteres; "
-                f"corrija apenas o que divergir da imagem): {tesseract_hint.strip()}"
+        system_parts = [
+            "Você é um motor de OCR especialista da CGM-Rio.",
+        ]
+        if label == "manuscrito":
+            system_parts.append(
+                "Transcreva com extrema atenção e fidelidade o texto manuscrito em caligrafia "
+                "administrativa visível neste recorte (despachos, notas, observações, valores ou datas cursivas). "
+                "Decifre a caligrafia cursiva ou de forma mantendo todas as palavras legíveis e quebras de linha originais."
+            )
+        elif label == "assinatura":
+            system_parts.append(
+                "Transcreva qualquer nome legível, rubrica identificada ou texto manuscrito "
+                "associado a esta assinatura, preservando quebras de linha."
+            )
+        else:
+            system_parts.append(
+                f"Transcreva exatamente o texto visível neste recorte documental ({label}), "
+                "preservando fielmente números, valores, pontuação e quebras de linha."
             )
 
-        # Cálculo de janela de resposta proporcional ao tamanho do rascunho
+        system_parts.append(
+            "É expressamente proibido o uso de tags HTML (tais como <table>, <tr>, <td>, <br>, <figure>, <img>) "
+            "e blocos Markdown. Retorne exclusivamente o texto transcrito puro."
+        )
+        system_parts.append(
+            "Se uma palavra for totalmente ilegível, escreva [ilegível]. Não adicione comentários, saudações nem explicações."
+        )
+
+        # Suprime tesseract_hint quando label in ("manuscrito", "assinatura") para evitar ancoragem em ruído do OCR
+        if tesseract_hint and tesseract_hint.strip() and label not in ("manuscrito", "assinatura"):
+            system_parts.append(
+                f"Rascunho preliminar do OCR óptico (pode conter erros de caracteres; "
+                f"corrija apenas o que divergir da imagem):\n{tesseract_hint.strip()}"
+            )
+        if rules_prompt and rules_prompt.strip():
+            system_parts.append(rules_prompt.strip())
+
+        full_system_prompt = "\n\n".join(system_parts)
+
+        # Cálculo de janela de resposta proporcional ao tamanho do rascunho e dimensões do recorte
+        crop_pixels = 0
+        if hasattr(crop_rgb, "shape") and len(crop_rgb.shape) >= 2:
+            crop_pixels = int(crop_rgb.shape[0]) * int(crop_rgb.shape[1])
+        elif hasattr(crop_rgb, "size"):
+            crop_pixels = int(crop_rgb.size[0]) * int(crop_rgb.size[1])
+
         tokens_hint = len(tesseract_hint.split()) * 3 if tesseract_hint else 128
-        max_tokens = max(96, min(512, tokens_hint))
+
+        if label == "manuscrito" or crop_pixels > 150_000:
+            base_tokens = 768
+        elif thinking_mode:
+            base_tokens = 512
+        else:
+            base_tokens = 256
+
+        if thinking_mode:
+            max_tokens = max(base_tokens, min(2048, tokens_hint + 512))
+            temp = 0.6
+        else:
+            max_tokens = max(base_tokens, min(1024, max(tokens_hint * 2, base_tokens)))
+            temp = 0.0
 
         messages = [
-            {"role": "system", "content": base_system},
+            {"role": "system", "content": full_system_prompt},
             {
                 "role": "user",
                 "content": [
                     {"type": "image_url", "image_url": {"url": data_uri}},
-                    {"type": "text", "text": user_text},
                 ],
             },
         ]
 
-        response = self.model.create_chat_completion(
+        response = self.create_chat_completion(
             messages=messages,
             max_tokens=max_tokens,
-            temperature=0.0,
+            temperature=temp,
+            thinking_mode=thinking_mode,
         )
         content = response["choices"][0]["message"].get("content", "")
-        return strip_markdown_fences(content).strip()
+        cleaned = strip_thinking_content(content, thinking_mode=thinking_mode)
+        sanitized = strip_forbidden_crop_tags(strip_markdown_fences(cleaned))
+        return sanitized.strip()
 
 
 # ==============================================================================
@@ -584,14 +807,15 @@ class LocalAIEngine:
     _session_instance: Optional[VLMSession] = None
 
     @classmethod
-    def is_model_available(cls, model_path: Union[str, Path] = "models/4B.gguf") -> bool:
+    def is_model_available(cls, model_path: Optional[Union[str, Path]] = None) -> bool:
         """Verifica se o arquivo de pesos quantizados GGUF existe localmente."""
-        return Path(model_path).is_file()
+        m_path = resolve_model_path(model_path)
+        return m_path.is_file()
 
     @classmethod
-    def load_model(cls, model_path: Union[str, Path] = "models/4B.gguf") -> Any:
+    def load_model(cls, model_path: Optional[Union[str, Path]] = None) -> Any:
         """Carrega o modelo GGUF sob demanda mantendo compatibilidade retroativa."""
-        m_path = Path(model_path)
+        m_path = resolve_model_path(model_path)
         if not cls.is_model_available(m_path):
             raise FileNotFoundError(
                 f"Pesos do modelo VLM não encontrados em {m_path}. Por favor, disponibilize o arquivo GGUF."
@@ -627,7 +851,8 @@ class LocalAIEngine:
         cls,
         image_bytes: bytes,
         custom_prompt: str = "",
-        model_path: Union[str, Path] = "models/4B.gguf",
+        model_path: Optional[Union[str, Path]] = None,
+        thinking_mode: bool = False,
     ) -> str:
         """
         Executa transcrição semântica aplicando as diretrizes institucionais do repositório.
@@ -637,18 +862,18 @@ class LocalAIEngine:
         system_instructions = "\n".join(
             [f"- {r.get('title', '')}: {r.get('system_prompt', '')}" for r in active_rules]
         )
+        user_content = custom_prompt or "Transcreva com máxima precisão o conteúdo desta página de processo municipal."
 
         full_system_prompt = (
             "Você é o assistente especialista de auditoria da CGM-Rio (Controladoria Geral do Município).\n"
             "Siga rigorosamente as diretrizes oficiais de transcrição abaixo:\n"
-            f"{system_instructions}\n"
+            f"{system_instructions}\n\n"
+            "Diretriz de formatação: Não emita tags <figure> ou <img>. Transcreva diretamente o conteúdo textual ou tabelas correspondentes em Markdown.\n\n"
+            f"Instrução de trabalho: {user_content}"
         )
-        user_content = custom_prompt or "Transcreva com máxima precisão o conteúdo desta página de processo municipal."
 
-        m_path = Path(model_path)
-        mmproj_path = m_path.parent / f"{m_path.stem}-mmproj.gguf"
-        if not mmproj_path.is_file():
-            mmproj_path = VLM_MMPROJ_PATH
+        m_path = resolve_model_path(model_path)
+        mmproj_path = resolve_mmproj_path(m_path)
 
         # Se o binário do modelo ou do projetor não estiverem presentes
         if not m_path.is_file() or not Path(mmproj_path).is_file():
@@ -671,17 +896,21 @@ class LocalAIEngine:
                         "role": "user",
                         "content": [
                             {"type": "image_url", "image_url": {"url": data_uri}},
-                            {"type": "text", "text": user_content},
                         ],
                     },
                 ]
-                response = session.model.create_chat_completion(
+                temp = 0.6 if thinking_mode else 0.1
+                max_tokens = 2048 if thinking_mode else 1024
+                response = session.create_chat_completion(
                     messages=messages,
-                    max_tokens=1024,
-                    temperature=0.1,
+                    max_tokens=max_tokens,
+                    temperature=temp,
+                    thinking_mode=thinking_mode,
                 )
                 output_text = response["choices"][0]["message"].get("content", "")
-                return strip_markdown_fences(output_text).strip()
+                cleaned = strip_thinking_content(output_text, thinking_mode=thinking_mode)
+                sanitized = strip_forbidden_doc_tags(strip_markdown_fences(cleaned))
+                return sanitized.strip()
         except VLMUnavailableError as exc_vlm:
             logger.warning(f"Inferência VLM cancelada por indisponibilidade de recursos: {exc_vlm}")
             return (
@@ -705,6 +934,7 @@ class LocalAIEngine:
         worker: Any = None,
         model_path: Optional[Union[str, Path]] = None,
         mmproj_path: Optional[Union[str, Path]] = None,
+        thinking_mode: bool = False,
     ) -> str:
         """
         Transcreve um documento completo mantendo uma única VLMSession aberta durante todo o job.
@@ -719,12 +949,15 @@ class LocalAIEngine:
         system_instructions = "\n".join(
             [f"- {r.get('title', '')}: {r.get('system_prompt', '')}" for r in active_rules]
         )
+        user_content = custom_prompt or "Transcreva com máxima precisão o conteúdo desta página de processo municipal."
+
         full_system_prompt = (
             "Você é o assistente especialista de auditoria da CGM-Rio (Controladoria Geral do Município).\n"
             "Transcreva fielmente o conteúdo do processo, preservando números, datas, carimbos e assinaturas.\n"
-            f"{system_instructions}\n"
+            f"{system_instructions}\n\n"
+            "Diretriz de formatação: Não emita tags <figure> ou <img>. Transcreva diretamente o conteúdo textual ou tabelas correspondentes em Markdown.\n\n"
+            f"Instrução de trabalho: {user_content}"
         )
-        user_content = custom_prompt or "Transcreva com máxima precisão o conteúdo desta página de processo municipal."
 
         import fitz
         doc = fitz.open(str(input_file))
@@ -773,18 +1006,22 @@ class LocalAIEngine:
                             "role": "user",
                             "content": [
                                 {"type": "image_url", "image_url": {"url": data_uri}},
-                                {"type": "text", "text": user_content},
                             ],
                         },
                     ]
 
-                    response = session.model.create_chat_completion(
+                    temp = 0.6 if thinking_mode else 0.0
+                    max_tokens = 2048 if thinking_mode else 1536
+
+                    response = session.create_chat_completion(
                         messages=messages,
-                        max_tokens=1536,
-                        temperature=0.0,
+                        max_tokens=max_tokens,
+                        temperature=temp,
+                        thinking_mode=thinking_mode,
                     )
                     page_raw = response["choices"][0]["message"].get("content", "")
-                    page_text = strip_markdown_fences(page_raw).strip()
+                    cleaned = strip_thinking_content(page_raw, thinking_mode=thinking_mode)
+                    page_text = strip_forbidden_doc_tags(strip_markdown_fences(cleaned)).strip()
                     transcribed_sections.append(f"## Página {page_num}\n\n{page_text}")
         except VLMUnavailableError as exc_vlm:
             logger.warning(

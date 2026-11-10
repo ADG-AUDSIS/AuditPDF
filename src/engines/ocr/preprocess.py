@@ -18,7 +18,7 @@ import pytesseract
 from PIL import Image
 
 from src.config.constants import resolve_tesseract_cmd
-from src.engines.ocr.models import BBox
+from src.engines.ocr.models import BBox, VlmRegion, OcrBlock
 from src.utils.image_helpers import pixmap_to_opencv
 
 logger = logging.getLogger("AuditPDF.OCRPreprocess")
@@ -46,6 +46,11 @@ class PreparedPage:
     is_blank: bool  # Indicador se a folha foi diagnosticada como vazia/em branco
     forward_matrix: np.ndarray  # Matriz 3x3 homogênea: (x_raw, y_raw, 1) -> (x_prep, y_prep, 1)
     inverse_matrix: np.ndarray  # Matriz 3x3 homogênea inversa: (x_prep, y_prep, 1) -> (x_raw, y_raw, 1)
+
+    @property
+    def bgr(self) -> np.ndarray:
+        """Alias para cv_bgr."""
+        return self.cv_bgr
 
     def map_bbox_to_raw_pixels(self, bbox: BBox) -> Tuple[float, float, float, float]:
         """
@@ -324,3 +329,138 @@ def prepare_page(
         forward_matrix=forward_matrix,
         inverse_matrix=inverse_matrix,
     )
+
+
+def detect_unmapped_ink_regions(
+    page_bgr: np.ndarray,
+    blocks: List[OcrBlock],
+) -> List[VlmRegion]:
+    """
+    Detecta regiões de tinta física (manuscritos, anotações e rubricas) ignoradas
+    ou fragmentadas pelo Tesseract:
+    1. Binarização de Otsu invertida limitada a min(otsu_val, 185).
+    2. Remoção morfológica de linhas de tabelas e molduras estruturadas.
+    3. Mascaramento de blocos de alta confiança (mean_confidence >= 70.0 e len(words) >= 2)
+       e palavras individuais confiáveis (confidence >= 75.0).
+    4. Dilatação morfológica de tinta remanescente com kernel (80, 45).
+    5. Análise de componentes conexos com ink_pixels >= 1500, densidade [0.015, 0.55]
+       e sobreposição com blocos confiáveis < 0.35.
+    6. Ajuste fino (tightening) da BBox aos pixels reais de tinta com margem de 12 px.
+    """
+    if page_bgr is None or not isinstance(page_bgr, np.ndarray) or page_bgr.size == 0:
+        return []
+
+    h, w = page_bgr.shape[:2]
+    if h < 50 or w < 50:
+        return []
+
+    try:
+        # Conversão para escala de cinza
+        gray = cv2.cvtColor(page_bgr, cv2.COLOR_BGR2GRAY) if len(page_bgr.shape) == 3 else page_bgr
+
+        # 1. Binarização Otsu invertida limitada a min(otsu_val, 185)
+        otsu_val, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        effective_thresh = min(float(otsu_val), 185.0)
+        _, binary_ink = cv2.threshold(gray, effective_thresh, 255, cv2.THRESH_BINARY_INV)
+
+        # 2. Remoção morfológica de linhas horizontais e verticais longas de tabelas/molduras
+        k_w = max(40, w // 30)
+        k_h = max(40, h // 40)
+        h_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k_w, 1))
+        v_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, k_h))
+
+        lines_h = cv2.morphologyEx(binary_ink, cv2.MORPH_OPEN, h_kernel)
+        lines_v = cv2.morphologyEx(binary_ink, cv2.MORPH_OPEN, v_kernel)
+        table_lines = cv2.bitwise_or(lines_h, lines_v)
+        ink_no_lines = cv2.bitwise_and(binary_ink, cv2.bitwise_not(table_lines))
+
+        # 3. Mascaramento de blocos e palavras confiáveis do Tesseract
+        trusted_mask = np.zeros((h, w), dtype=np.uint8)
+        for b in blocks or []:
+            b_words = getattr(b, "words", [])
+            mean_conf = float(getattr(b, "mean_confidence", 0.0))
+            if mean_conf >= 70.0 and len(b_words) >= 2:
+                bx0 = max(0, min(w, int(np.floor(b.bbox.x0))))
+                by0 = max(0, min(h, int(np.floor(b.bbox.y0))))
+                bx1 = max(0, min(w, int(np.ceil(b.bbox.x1))))
+                by1 = max(0, min(h, int(np.ceil(b.bbox.y1))))
+                if bx1 > bx0 and by1 > by0:
+                    trusted_mask[by0:by1, bx0:bx1] = 255
+
+            for word in b_words:
+                w_conf = float(getattr(word, "confidence", 0.0))
+                if w_conf >= 75.0:
+                    wx0 = max(0, min(w, int(np.floor(word.bbox.x0))))
+                    wy0 = max(0, min(h, int(np.floor(word.bbox.y0))))
+                    wx1 = max(0, min(w, int(np.ceil(word.bbox.x1))))
+                    wy1 = max(0, min(h, int(np.ceil(word.bbox.y1))))
+                    if wx1 > wx0 and wy1 > wy0:
+                        trusted_mask[wy0:wy1, wx0:wx1] = 255
+
+        unmapped_ink = cv2.bitwise_and(ink_no_lines, cv2.bitwise_not(trusted_mask))
+
+        # 4. Dilatação morfológica de tinta remanescente
+        dilate_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (80, 45))
+        dilated_ink = cv2.dilate(unmapped_ink, dilate_kernel, iterations=1)
+
+        # 5. Componentes conexos
+        num_labels, labels_im, stats, _ = cv2.connectedComponentsWithStats(dilated_ink, connectivity=8)
+
+        candidate_regions: List[VlmRegion] = []
+        for lbl_idx in range(1, num_labels):
+            cx = int(stats[lbl_idx, cv2.CC_STAT_LEFT])
+            cy = int(stats[lbl_idx, cv2.CC_STAT_TOP])
+            cw = int(stats[lbl_idx, cv2.CC_STAT_WIDTH])
+            ch = int(stats[lbl_idx, cv2.CC_STAT_HEIGHT])
+            c_area = cw * ch
+
+            if c_area <= 0:
+                continue
+
+            comp_mask = (labels_im[cy : cy + ch, cx : cx + cw] == lbl_idx)
+            crop_unmapped = unmapped_ink[cy : cy + ch, cx : cx + cw]
+            ink_pixels = int(np.count_nonzero((crop_unmapped > 0) & comp_mask))
+
+            # Filtro 1: Área mínima de tinta
+            if ink_pixels < 1500:
+                continue
+
+            # Filtro 2: Densidade de tinta [0.015, 0.55]
+            density = float(ink_pixels) / float(c_area)
+            if not (0.015 <= density <= 0.55):
+                continue
+
+            # Filtro 3: Cobertura por blocos confiáveis < 0.35
+            comp_trusted = trusted_mask[cy : cy + ch, cx : cx + cw]
+            trusted_cov = float(np.count_nonzero(comp_trusted)) / float(c_area)
+            if trusted_cov >= 0.35:
+                continue
+
+            # 6. Ajuste fino (tighten) da BBox aos pixels reais de tinta com margem de 12 px
+            ink_y, ink_x = np.where((crop_unmapped > 0) & comp_mask)
+            if len(ink_y) == 0:
+                continue
+
+            real_x0 = max(0.0, float(cx + np.min(ink_x) - 12))
+            real_y0 = max(0.0, float(cy + np.min(ink_y) - 12))
+            real_x1 = min(float(w), float(cx + np.max(ink_x) + 12))
+            real_y1 = min(float(h), float(cy + np.max(ink_y) + 12))
+
+            if (real_x1 - real_x0) >= 5.0 and (real_y1 - real_y0) >= 5.0:
+                region = VlmRegion(
+                    bbox=BBox(x0=real_x0, y0=real_y0, x1=real_x1, y1=real_y1),
+                    label="manuscrito",
+                    raw_bbox_norm=(
+                        (real_x0 / w) * 1000.0,
+                        (real_y0 / h) * 1000.0,
+                        (real_x1 / w) * 1000.0,
+                        (real_y1 / h) * 1000.0,
+                    ),
+                )
+                candidate_regions.append(region)
+
+        return candidate_regions
+
+    except Exception as exc:
+        logger.warning(f"Falha na detecção morfológica de tinta não mapeada: {exc}")
+        return []
