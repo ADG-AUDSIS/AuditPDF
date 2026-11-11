@@ -3,6 +3,7 @@ Gerenciador da Gaveta Lateral Direita (DrawerManager - 360px).
 Coordena a transição suave entre o Catálogo de Ferramentas e o Painel de Detalhes (Drawer Pattern).
 AuditPDF - CGM-Rio.
 """
+from typing import Optional
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QStackedWidget, QSizePolicy, QGraphicsOpacityEffect
 )
@@ -11,11 +12,12 @@ from PySide6.QtCore import Qt, Signal, QPropertyAnimation, QEasingCurve
 from src.ui.drawers.drawer_catalogue import DrawerCatalogue
 from src.ui.drawers.drawer_details import DrawerDetails
 
+
 class DrawerManager(QWidget):
     """Container da gaveta lateral de 360px com padrão de substituição de painéis e animação suave."""
-    execute_task_requested = Signal(str, dict) # tool_id, options
+    execute_task_requested = Signal(str, dict)  # tool_id, options
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setObjectName("RightSidebar")
         self.setAttribute(Qt.WA_StyledBackground, True)
@@ -27,22 +29,23 @@ class DrawerManager(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        self.stack = QStackedWidget()
+        self.stack = QStackedWidget(self)
 
-        # Painel 0: Catálogo das 14 Ferramentas
-        self.catalogue = DrawerCatalogue()
+        # Painel 0: Catálogo das 4 Ferramentas Especializadas
+        self.catalogue = DrawerCatalogue(self)
         self.catalogue.tool_selected.connect(self.open_tool)
         self.stack.addWidget(self.catalogue)
 
         # Painel 1: Detalhes e Opções da Ferramenta
-        self.details = DrawerDetails()
+        self.details = DrawerDetails(self)
         self.details.back_clicked.connect(self.show_catalogue)
         self.details.execute_clicked.connect(self.execute_task_requested.emit)
         self.stack.addWidget(self.details)
 
         layout.addWidget(self.stack)
 
-        self._anim: QPropertyAnimation | None = None
+        self._anim: Optional[QPropertyAnimation] = None
+        self.refresh_session_metrics()
 
     def _animate_panel(self, target_widget: QWidget) -> None:
         """Executa transição visual suave de opacidade ao alternar painéis da gaveta."""
@@ -66,7 +69,7 @@ class DrawerManager(QWidget):
     def show_catalogue(self) -> None:
         """Retorna ao catálogo de ferramentas."""
         self.setVisible(True)
-        self.catalogue.refresh_ram()
+        self.refresh_session_metrics()
         self.stack.setCurrentIndex(0)
         self._animate_panel(self.catalogue)
 
@@ -81,8 +84,13 @@ class DrawerManager(QWidget):
         """Alterna a visibilidade da gaveta lateral."""
         self.setVisible(not self.isVisible())
         if self.isVisible() and self.stack.currentIndex() == 0:
-            self.catalogue.refresh_ram()
+            self.refresh_session_metrics()
+
+    def refresh_session_metrics(self) -> None:
+        """Propaga a atualização das métricas reais para o catálogo."""
+        if hasattr(self, "catalogue") and hasattr(self.catalogue, "refresh_session_metrics"):
+            self.catalogue.refresh_session_metrics()
 
     def set_executing_state(self, is_running: bool) -> None:
-        """Atualiza o estado de bloqueio do botão de execução."""
+        """Atualiza o estado de bloqueio dos botões de execução."""
         self.details.set_executing_state(is_running)

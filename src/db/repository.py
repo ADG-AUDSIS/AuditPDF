@@ -57,6 +57,8 @@ def get_session_metrics() -> Dict[str, Any]:
             "total_pages": total_pages,
             "count": session_count,
             "pages": total_pages,
+            "documents_count": session_count,
+            "pages_count": total_pages,
         }
 
 def save_pages_metadata(session_id: int, pages: List[Dict[str, Any]]) -> None:

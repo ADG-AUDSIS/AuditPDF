@@ -266,6 +266,7 @@ class BaseToolOptionsWidget(QWidget):
 
         self.btn_browse_output = QPushButton(" Escolher...")
         self.btn_browse_output.setObjectName("BtnBrowseOutput")
+        self.btn_browse_output.setProperty("class", "btn-icon-folder")
         self.btn_browse_output.setIcon(IconProvider.get_icon("folder-open", color="#293241", size=14))
         self.btn_browse_output.setIconSize(QSize(14, 14))
         self.btn_browse_output.setCursor(Qt.PointingHandCursor)

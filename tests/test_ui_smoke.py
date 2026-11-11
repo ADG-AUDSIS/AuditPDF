@@ -1342,6 +1342,101 @@ def test_center_workspace_and_history_table(qapp):
         workspace.close()
 
 
+def test_bento_right_drawer_and_session_metrics(qapp):
+    """
+    Valida a integração da Sidebar Direita (DrawerManager):
+    1. Presença das 4 ferramentas oficiais no catálogo com ToolItemWidget.
+    2. refresh_session_metrics() atualizando os labels numéricos a partir do repositório SQLite.
+    3. Abertura de ferramenta com troca suave para a página 1 (details) e retorno à página 0 (catalogue)
+       tanto pelo botão Voltar quanto pelo botão Cancelar do rodapé.
+    4. Estado de bloqueio durante processamento (set_executing_state).
+    """
+    from src.db.repository import create_session, get_session_metrics
+    from src.ui.drawers.drawer_manager import DrawerManager
+
+    initialize_database()
+
+    # Cria sessão para garantir métricas reais no banco
+    sid = create_session(
+        file_path="SEI-050012/2026_Contrato_Merenda_Audit.pdf",
+        original_hash="sha256_drawer_metric_hash_456",
+        page_count=88,
+        file_size_bytes=4500000,
+    )
+    assert sid > 0
+
+    drawer = DrawerManager()
+    try:
+        drawer.show()
+        qapp.processEvents()
+
+        # 1. As 4 ferramentas no catálogo
+        tool_widgets = drawer.catalogue.tool_widgets
+        assert len(tool_widgets) == 4
+        expected_ids = ["ocr", "local-ai", "tables", "auditner"]
+        assert [w.tool_id for w in tool_widgets] == expected_ids
+
+        # Verifica SectionHeadline e card inferior de Resumo
+        assert drawer.catalogue.headline is not None
+        assert drawer.catalogue.summary_box is not None
+        assert drawer.catalogue.summary_box.objectName() == "AuditSummaryBox"
+
+        # 2. refresh_session_metrics() atualizando os contadores
+        metrics = get_session_metrics()
+        drawer.refresh_session_metrics()
+        qapp.processEvents()
+
+        expected_docs_str = f"{metrics['documents_count']:,}".replace(",", ".")
+        expected_pages_str = f"{metrics['pages_count']:,}".replace(",", ".")
+        assert drawer.catalogue.lbl_docs_value.text() == expected_docs_str
+        assert drawer.catalogue.lbl_pages_value.text() == expected_pages_str
+
+        # 3. Abertura de ferramenta e navegação entre páginas 0 e 1
+        assert drawer.stack.currentIndex() == 0
+
+        # Clica no primeiro card (OCR)
+        tool_widgets[0].clicked.emit("ocr")
+        qapp.processEvents()
+
+        assert drawer.stack.currentIndex() == 1
+        assert drawer.details.current_tool_id == "ocr"
+        assert drawer.details.btn_execute.objectName() == "BtnDrawerExecute"
+        assert drawer.details.btn_cancel.objectName() == "BtnDrawerCancel"
+        assert drawer.details.btn_back.objectName() == "BtnDrawerBack"
+
+        # Retorna via botão Voltar do topo
+        drawer.details.btn_back.click()
+        qapp.processEvents()
+        assert drawer.stack.currentIndex() == 0
+
+        # Abre outra ferramenta (local-ai) e retorna via botão Cancelar do rodapé
+        drawer.open_tool("local-ai")
+        qapp.processEvents()
+        assert drawer.stack.currentIndex() == 1
+        assert drawer.details.current_tool_id == "local-ai"
+
+        drawer.details.btn_cancel.click()
+        qapp.processEvents()
+        assert drawer.stack.currentIndex() == 0
+
+        # 4. Validação de set_executing_state
+        drawer.open_tool("tables")
+        qapp.processEvents()
+        drawer.set_executing_state(True)
+        assert not drawer.details.btn_execute.isEnabled()
+        assert not drawer.details.btn_cancel.isEnabled()
+        assert not drawer.details.btn_reset.isEnabled()
+
+        drawer.set_executing_state(False)
+        assert drawer.details.btn_execute.isEnabled()
+        assert drawer.details.btn_cancel.isEnabled()
+        assert drawer.details.btn_reset.isEnabled()
+
+    finally:
+        drawer.close()
+
+
+
 
 
 

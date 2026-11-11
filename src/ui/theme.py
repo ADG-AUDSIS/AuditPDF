@@ -104,6 +104,7 @@ DESIGN_TOKENS: Dict[str, str] = {
     "@salmao@": PALETA["salmao"],
     "@laranja@": PALETA["laranja"],
     "@azul_claro@": PALETA["azul_claro"],
+    "@azul-claro@": PALETA["azul_claro"],
     "@azul@": PALETA["azul"],
     "@grafite@": PALETA["grafite"],
 
@@ -131,6 +132,7 @@ DESIGN_TOKENS: Dict[str, str] = {
     "@azul-tint@": NEUTROS_DERIVADOS["azul_tint"],
     "@grafite_hover@": NEUTROS_DERIVADOS["grafite_hover"],
     "@radius-card@": "10px",
+    "@radius-md@": "10px",
     "@radius-sm@": "6px",
 
     "@font_body@": TYPOGRAPHY["font_body"],
