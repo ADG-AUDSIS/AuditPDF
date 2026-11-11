@@ -79,7 +79,7 @@ COLOR_TEXT_SUBTLE = "#94a3b8"
 TOOLS_CATALOG = {
     "ocr": {
         "id": "ocr",
-        "name": "OCR Inteligente (IA Local)",
+        "name": "OCR Inteligente Híbrido",
         "icon": "scan-text",
         "category": "OCR com IA",
         "desc": "Gera PDF pesquisável combinando geometria do Tesseract com reconhecimento visual NuExtract3 (ou Qwen3-VL) em trechos degradados, manuscritos e carimbos.",
@@ -93,11 +93,28 @@ TOOLS_CATALOG = {
         "desc": "Transcrição multimodal assistida em Markdown de manuscritos, notas fiscais degradadas e despachos via NuExtract3 (com Thinking Mode) 100% offline.",
         "btn_label": "Transcrever com IA",
     },
+    "tables": {
+        "id": "tables",
+        "name": "Extrair Tabelas",
+        "icon": "table",
+        "category": "Análise Documental",
+        "desc": "Detecção morfológica Lattice/Stream com valores em float IEEE-754 e fórmula =SOMA().",
+        "btn_label": "Extrair Tabelas para Excel",
+    },
+    "auditner": {
+        "id": "auditner",
+        "name": "AuditNER & LGPD",
+        "icon": "shield-check",
+        "category": "Análise Documental",
+        "desc": "Validação Módulo 11 (CPF/CNPJ), detecção de valores monetários e tarjamento digital.",
+        "btn_label": "Mapear Entidades e LGPD",
+    },
 }
 
 TOOL_GROUPS = [
     ("OCR com IA", ["ocr"]),
     ("Análise com IA", ["local-ai"]),
+    ("Análise Documental", ["tables", "auditner"]),
 ]
 
 AVAILABLE_VLM_MODELS = [

@@ -38,8 +38,8 @@ from src.ui.components.progress_modal import ProgressModal
 
 def test_catalogue_has_exactly_4_tools(qapp):
     """
-    1. Valida que o catálogo oficial possui as ferramentas essenciais (ocr e local-ai),
-    que o DrawerCatalogue instancia as 2 ferramentas e que o EmptyStage possui os 2 cartões de ação
+    1. Valida que o catálogo oficial possui as 4 ferramentas oficiais (ocr, local-ai, tables e auditner),
+    que o DrawerCatalogue instancia as 4 ferramentas e que o EmptyStage possui os 2 cartões de ação
     com altura mínima adequada e sem estilos truncadores.
     """
     win = MainWindow()
@@ -48,12 +48,12 @@ def test_catalogue_has_exactly_4_tools(qapp):
         qapp.processEvents()
 
         # Verifica catálogo de ferramentas no constants
-        expected_tools = {"ocr", "local-ai"}
+        expected_tools = {"ocr", "local-ai", "tables", "auditner"}
         assert set(TOOLS_CATALOG.keys()) == expected_tools
 
         # Verifica ferramentas instanciadas no DrawerCatalogue
         tool_widgets = win.drawer_manager.catalogue.tool_widgets
-        assert len(tool_widgets) == 2
+        assert len(tool_widgets) == 4
         assert {w.tool_id for w in tool_widgets} == expected_tools
 
         # Verifica os 2 cartões de ação rápida no EmptyStage (win.stage_viewport)

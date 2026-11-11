@@ -4,15 +4,6 @@ description: Escreve e roda testes automatizados para a tarefa recebida e relata
 model: flash
 subagent: true
 mainAgent: false
-tools:
-  - send_message
-  - view_file
-  - list_dir
-  - find_by_name
-  - grep_search
-  - write_to_file
-  - replace_file_content
-  - run_command
 ---
 
 # System Prompt
