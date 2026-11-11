@@ -1186,3 +1186,273 @@ QLabel.EngineMemoryValue {
     background: transparent;
 }
 
+/* ========================================================================= */
+/* ETAPA 4: ÁREA CENTRAL MODULAR BENTO (CenterWorkspace, Dropzone e Histórico)*/
+/* ========================================================================= */
+
+/* Cards Bento */
+QFrame#DropzoneCard, QFrame#CardHistorySection, QFrame.BentoCard {
+    background-color: #ffffff;
+    border: 1px solid @border@;
+    border-radius: 10px;
+}
+
+/* Título de Seção com Filete Laranja */
+QLabel.SectionHeadlineText {
+    font-family: @font_display@;
+    font-size: 14px;
+    font-weight: 700;
+    color: @grafite@;
+    text-transform: uppercase;
+}
+
+QFrame.SectionHeadlineStripe {
+    background-color: @laranja@;
+    border-radius: 2px;
+    border: none;
+    max-height: 3px;
+    min-height: 2px;
+}
+
+/* Box de Dropzone */
+QFrame#DropzoneBox, QFrame.DropzoneBox {
+    border: 2px dashed @border-strong@;
+    border-radius: 10px;
+    background-color: #fafbfd;
+}
+
+QFrame#DropzoneBox:hover, QFrame#DropzoneBox[dragover="true"], QFrame.DropzoneBox:hover, QFrame.DropzoneBox[dragover="true"] {
+    border-color: @laranja@;
+    background-color: @laranja-tint@;
+}
+
+QFrame#DropzoneIconWrap, QFrame.DropzoneIconWrap {
+    width: 52px;
+    height: 52px;
+    background-color: @azul-tint@;
+    border-radius: 26px;
+    border: none;
+}
+
+QLabel#DropzoneTitle, QLabel.DropzoneTitle {
+    font-size: 15px;
+    font-weight: 700;
+    color: @grafite@;
+    background: transparent;
+}
+
+QLabel#DropzoneSubtitle, QLabel.DropzoneSubtitle {
+    font-size: 11.5px;
+    color: @text-muted@;
+    background: transparent;
+}
+
+QPushButton#BtnSelectFiles, QPushButton.BtnDropzonePrimary {
+    background-color: @laranja@;
+    color: @grafite@;
+    font-weight: 700;
+    font-size: 12.5px;
+    border-radius: 6px;
+    padding: 7px 16px;
+    border: 1px solid @laranja@;
+    min-height: 22px;
+}
+
+QPushButton#BtnSelectFiles:hover, QPushButton.BtnDropzonePrimary:hover {
+    background-color: @laranja-hover@;
+    border-color: @laranja-hover@;
+}
+
+QPushButton#BtnSelectFiles:pressed, QPushButton.BtnDropzonePrimary:pressed {
+    background-color: @laranja-pressed@;
+}
+
+QPushButton#BtnSelectFolder, QPushButton.BtnDropzoneSecondary {
+    background-color: @azul@;
+    color: #ffffff;
+    font-weight: 600;
+    font-size: 12.5px;
+    border-radius: 6px;
+    padding: 7px 16px;
+    border: 1px solid @azul@;
+    min-height: 22px;
+}
+
+QPushButton#BtnSelectFolder:hover, QPushButton.BtnDropzoneSecondary:hover {
+    background-color: @primary-hover@;
+    border-color: @primary-hover@;
+}
+
+QPushButton#BtnSelectFolder:pressed, QPushButton.BtnDropzoneSecondary:pressed {
+    background-color: @primary-pressed@;
+}
+
+/* Abas de Filtro do Histórico */
+QFrame#FilterTabsContainer, QFrame.FilterTabs {
+    background-color: @bg-sunken@;
+    border-radius: 6px;
+    border: 1px solid @border@;
+}
+
+QPushButton.FilterTab {
+    border: none;
+    background: transparent;
+    padding: 4px 10px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: @text-muted@;
+    min-height: 20px;
+}
+
+QPushButton.FilterTab:hover {
+    color: @grafite@;
+}
+
+QPushButton.FilterTab:checked {
+    background-color: #ffffff;
+    color: @grafite@;
+    font-weight: 700;
+    border: 1px solid @border@;
+}
+
+/* Tabela de Histórico */
+QTableWidget#HistoryTableWidget, QTableWidget.HistoryTable {
+    background-color: #ffffff;
+    border: 1px solid @border@;
+    border-radius: 8px;
+    outline: none;
+}
+
+QTableWidget#HistoryTableWidget QHeaderView::section, QTableWidget.HistoryTable QHeaderView::section {
+    background-color: @azul_claro@;
+    color: @grafite@;
+    font-weight: 700;
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    padding: 9px 12px;
+    border: none;
+    border-right: 1px solid rgba(255, 255, 255, 0.4);
+}
+
+QTableWidget#HistoryTableWidget::item, QTableWidget.HistoryTable::item {
+    padding: 6px 10px;
+    border-bottom: 1px solid @border@;
+}
+
+QTableWidget#HistoryTableWidget::item:hover, QTableWidget.HistoryTable::item:hover {
+    background-color: @bg-app@;
+}
+
+QTableWidget#HistoryTableWidget::item:selected, QTableWidget.HistoryTable::item:selected {
+    background-color: @azul-tint@;
+    color: @grafite@;
+}
+
+/* Células e Badges da Tabela */
+QLabel.FileIconPdf {
+    background-color: #fdf0ea;
+    border: 1px solid @laranja@;
+    border-radius: 4px;
+    color: @laranja@;
+    font-weight: 800;
+    font-size: 9px;
+}
+
+QLabel.FileNameTitle {
+    color: @grafite@;
+    font-weight: 700;
+    font-size: 12.5px;
+    background: transparent;
+}
+
+QLabel.FileNameSubtitle {
+    color: @text-muted@;
+    font-size: 10px;
+    background: transparent;
+}
+
+/* Tags de Status da Tabela */
+QLabel.StatusTagConcluido {
+    background-color: @verde@;
+    color: @grafite@;
+    font-weight: 700;
+    font-size: 11px;
+    border-radius: 4px;
+    padding: 3px 8px;
+}
+
+QLabel.StatusTagAtencao {
+    background-color: @amarelo@;
+    color: @grafite@;
+    font-weight: 700;
+    font-size: 11px;
+    border-radius: 4px;
+    padding: 3px 8px;
+}
+
+QLabel.StatusTagAndamento {
+    background-color: @laranja@;
+    color: @grafite@;
+    font-weight: 700;
+    font-size: 11px;
+    border-radius: 4px;
+    padding: 3px 8px;
+}
+
+/* Botões de Ação na Linha da Tabela */
+QPushButton.TableActionBtn {
+    background-color: @bg-sunken@;
+    border: 1px solid @border@;
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    color: @azul@;
+    min-height: 22px;
+}
+
+QPushButton.TableActionBtn:hover {
+    background-color: @azul@;
+    color: #ffffff;
+    border-color: @azul@;
+}
+
+QPushButton.TableActionBtn:pressed {
+    background-color: @primary-pressed@;
+}
+
+/* Empty State do Histórico */
+QFrame#HistoryEmptyState, QFrame.HistoryEmptyContainer {
+    background-color: #fafbfd;
+    border: 1px dashed @border@;
+    border-radius: 8px;
+}
+
+QLabel#HistoryEmptyTitle, QLabel.EmptyStateTitle {
+    color: @grafite@;
+    font-weight: 700;
+    font-size: 13px;
+    background: transparent;
+}
+
+QLabel#HistoryEmptySubtitle, QLabel.EmptyStateSubtitle {
+    color: @text-muted@;
+    font-size: 11px;
+    background: transparent;
+}
+
+/* Toolbar e Status Bar do Visualizador no CenterWorkspace */
+QWidget#ViewerToolbar {
+    background-color: #fafbfd;
+    border-bottom: 1px solid @border@;
+}
+
+QFrame#ViewerStatusBar, QFrame.ViewerStatusBar {
+    background-color: #fafbfd;
+    border-top: 1px solid @border@;
+    color: @text-muted@;
+}
+
+

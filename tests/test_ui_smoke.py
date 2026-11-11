@@ -1163,6 +1163,186 @@ def test_left_sidebar_navigation_and_engine_health(qapp):
         sidebar.close()
 
 
+def test_center_workspace_and_history_table(qapp):
+    """
+    Valida a nova Área Central Modular Bento (Etapa 4):
+    1. Instanciação do CenterWorkspace, DropzoneCard, DropzoneBox e HistorySectionCard.
+    2. Sinais de seleção e drag-and-drop da DropzoneBox.
+    3. Carregamento do histórico a partir do SQLite, filtragem por abas e EmptyState.
+    4. Alternância entre EmptyStage e ViewerStage, paginação, zoom e fechar documento.
+    5. Métodos do repositório get_recent_sessions e get_session_metrics.
+    """
+    from src.db.repository import create_session, get_recent_sessions, get_session_metrics
+    from src.ui.components.center_workspace import CenterWorkspace
+    from src.ui.components.history_table import HistorySectionCard, HistoryTableWidget
+
+    initialize_database()
+
+    # 1. Teste dos métodos de leitura de sessões no repositório
+    sid = create_session(
+        file_path="SEI-050012/2026_Contrato_Merenda.pdf",
+        original_hash="sha256_mock_hash_123",
+        page_count=142,
+        file_size_bytes=19293798,  # ~18.4 MB
+    )
+    assert sid > 0
+
+    recent = get_recent_sessions(limit=10)
+    assert len(recent) >= 1
+    assert any(s["id"] == sid for s in recent)
+
+    metrics = get_session_metrics()
+    assert metrics["session_count"] >= 1
+    assert metrics["total_pages"] >= 142
+
+    # 2. Instanciação e hierarquia visual do CenterWorkspace
+    workspace = CenterWorkspace()
+    try:
+        workspace.show()
+        qapp.processEvents()
+
+        assert workspace.objectName() == "CenterWorkspace"
+        assert workspace.stack.count() == 2
+        assert workspace.stack.currentIndex() == 0  # Inicia no EmptyStage
+
+        # DropzoneCard e DropzoneBox
+        assert workspace.dropzone_card.objectName() == "DropzoneCard"
+        assert workspace.dropzone_box.objectName() == "DropzoneBox"
+        assert "Arraste autos" in workspace.dropzone_box.lbl_title.text()
+        assert "Selecionar Arquivos" in workspace.btn_select_files.text()
+        assert "Processar Pasta Inteira" in workspace.btn_select_folder.text()
+
+        # 3. Sinais da DropzoneBox
+        captured_files = []
+        captured_folders = []
+        workspace.file_selected.connect(captured_files.append)
+        workspace.folder_selected.connect(captured_folders.append)
+
+        # Emissão direta do sinal de arquivo
+        workspace.dropzone_box.file_selected.emit("teste_processo.pdf")
+        assert "teste_processo.pdf" in captured_files
+
+        # Emissão do sinal de pasta
+        workspace.dropzone_box.folder_selected.emit("C:/Processos/Lote_2026")
+        assert "C:/Processos/Lote_2026" in captured_folders
+
+        # 4. HistorySectionCard e Tabela de Histórico
+        history = workspace.history_card
+        assert isinstance(history, HistorySectionCard)
+        assert history.objectName() == "CardHistorySection"
+        assert isinstance(history.table, HistoryTableWidget)
+
+        # Atualiza histórico e verifica preenchimento
+        history.refresh_history()
+        qapp.processEvents()
+
+        assert history.stack.currentIndex() == 0  # Tabela visível
+        assert history.table.rowCount() >= 1
+
+        # Verifica dados da linha correspondente ao sid
+        row_idx = 0
+        file_path_in_row = history.table.get_row_file_path(row_idx)
+        assert "SEI-050012/2026_Contrato_Merenda.pdf" in file_path_in_row
+        assert "142 pgs" in history.table.item(row_idx, HistoryTableWidget.COL_PAGES).text()
+        assert "MB" in history.table.item(row_idx, HistoryTableWidget.COL_SIZE).text()
+
+        # Testa clique em "Visualizar" da tabela
+        viewed_docs = []
+        history.view_document_requested.connect(viewed_docs.append)
+        actions_cell = history.table.cellWidget(row_idx, HistoryTableWidget.COL_ACTIONS)
+        assert actions_cell is not None
+        btn_view = actions_cell.findChildren(QPushButton)[0]
+        btn_view.click()
+        assert len(viewed_docs) == 1
+        assert "SEI-050012/2026_Contrato_Merenda.pdf" in viewed_docs[0]
+
+        # Testa abas de filtro
+        assert "Todos" in history.tab_todos.text()
+        assert "Concluídos" in history.tab_concluidos.text()
+
+        history.tab_alertas.click()
+        qapp.processEvents()
+        # Não há alertas cadastrados, linha deve ficar oculta
+        assert history.table.isRowHidden(row_idx)
+
+        history.tab_todos.click()
+        qapp.processEvents()
+        assert not history.table.isRowHidden(row_idx)
+
+        # Testa EmptyState ao esvaziar sessões
+        history.set_sessions([])
+        qapp.processEvents()
+        assert history.stack.currentIndex() == 1  # EmptyState
+        assert "Nenhum documento processado ainda." in history.empty_state.findChild(QLabel, "HistoryEmptyTitle").text()
+
+        # 5. Alternância para ViewerStage
+        pages_emitted = []
+        workspace.page_changed.connect(pages_emitted.append)
+
+        workspace.show_document("SEI-050012/2026_Contrato_Merenda.pdf", 142, initial_page=1)
+        qapp.processEvents()
+
+        assert workspace.stack.currentIndex() == 1  # ViewerStage
+        assert workspace.current_file_path == "SEI-050012/2026_Contrato_Merenda.pdf"
+        assert workspace.total_pages == 142
+        assert workspace.current_page == 1
+        assert workspace.lbl_page_counter.text() == "1 / 142"
+
+        # Paginação
+        workspace.btn_next_page.click()
+        qapp.processEvents()
+        assert workspace.current_page == 2
+        assert workspace.lbl_page_counter.text() == "2 / 142"
+        assert 2 in pages_emitted
+
+        workspace.btn_prev_page.click()
+        qapp.processEvents()
+        assert workspace.current_page == 1
+        assert workspace.lbl_page_counter.text() == "1 / 142"
+
+        # Zoom
+        initial_zoom = workspace.lbl_zoom.text()
+        workspace.btn_zoom_in.click()
+        qapp.processEvents()
+        assert workspace.lbl_zoom.text() != initial_zoom
+        assert "Zoom:" in workspace.lbl_status_zoom.text()
+
+        workspace.btn_zoom_reset.click()
+        qapp.processEvents()
+        assert workspace.lbl_zoom.text() == "100%"
+
+        # Alternância entre Folha A4 e Grid
+        assert workspace.stage_content_stack.currentIndex() == 0  # A4
+        workspace.btn_view_mode.click()
+        qapp.processEvents()
+        assert workspace.stage_content_stack.currentIndex() == 1  # Grid
+        assert "Ver Folha A4" in workspace.btn_view_mode.text()
+
+        workspace.btn_view_mode.click()
+        qapp.processEvents()
+        assert workspace.stage_content_stack.currentIndex() == 0  # A4
+        assert "Ver Grid" in workspace.btn_view_mode.text()
+
+        # Barra de status inferior
+        assert workspace.viewer_status_bar.objectName() == "ViewerStatusBar"
+        assert "300 DPI" in workspace.lbl_status_spec.text()
+        assert "GlyphLessFont" in workspace.lbl_status_spec.text()
+
+        # Fechar documento e retornar ao EmptyStage
+        closed = []
+        workspace.close_document_requested.connect(lambda: closed.append(True))
+        workspace.btn_close_doc.click()
+        qapp.processEvents()
+
+        assert len(closed) == 1
+        assert workspace.stack.currentIndex() == 0  # Voltou ao EmptyStage
+        assert workspace.current_file_path is None
+
+    finally:
+        workspace.close()
+
+
+
 
 
 

@@ -39,6 +39,26 @@ def get_session(session_id: int) -> Optional[Dict[str, Any]]:
         row = cursor.fetchone()
         return dict(row) if row else None
 
+def get_recent_sessions(limit: int = 50) -> List[Dict[str, Any]]:
+    """Consulta as sessões mais recentes da base de dados."""
+    with get_db_cursor() as cursor:
+        cursor.execute("SELECT * FROM sessions ORDER BY id DESC LIMIT ?", (limit,))
+        return [dict(r) for r in cursor.fetchall()]
+
+def get_session_metrics() -> Dict[str, Any]:
+    """Consulta contagem de sessões e somatório de páginas."""
+    with get_db_cursor() as cursor:
+        cursor.execute("SELECT COUNT(*), COALESCE(SUM(page_count), 0) FROM sessions")
+        row = cursor.fetchone()
+        session_count = row[0] if row else 0
+        total_pages = row[1] if row else 0
+        return {
+            "session_count": session_count,
+            "total_pages": total_pages,
+            "count": session_count,
+            "pages": total_pages,
+        }
+
 def save_pages_metadata(session_id: int, pages: List[Dict[str, Any]]) -> None:
     """Persiste ou substitui metadados estruturais das páginas da sessão."""
     with get_db_cursor() as cursor:
