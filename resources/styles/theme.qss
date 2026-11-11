@@ -1074,3 +1074,115 @@ QLabel#FooterLeftLabel, QLabel#FooterRightLabel {
     font-size: 11.5px;
     background: transparent;
 }
+
+/* ========================================================================== */
+/* Sidebar Esquerda de Navegação e Motores (LeftSidebar - Layout Bento)       */
+/* ========================================================================== */
+QFrame#LeftSidebar {
+    background-color: @bg-surface@;
+    border: 1px solid @border@;
+    border-radius: @radius-card@;
+}
+
+QLabel.NavSectionTitle, QLabel[role="nav-title"] {
+    font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: @text-muted@;
+    margin: 8px 4px 4px 4px;
+    background: transparent;
+}
+
+QPushButton.NavItem {
+    text-align: left;
+    padding: 8px 12px;
+    font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
+    font-size: 13px;
+    font-weight: 500;
+    color: @text-muted@;
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    min-height: 20px;
+}
+
+QPushButton.NavItem:hover {
+    background-color: @bg-sunken@;
+    color: @navy@;
+    border: 1px solid transparent;
+}
+
+QPushButton.NavItem:checked {
+    background-color: @laranja-tint@;
+    color: @navy@;
+    font-weight: 700;
+    border-left: 3px solid @laranja@;
+}
+
+QLabel.NavBadge {
+    padding: 1px 6px;
+    border-radius: 8px;
+    background-color: @border-strong@;
+    color: @navy@;
+    font-weight: 700;
+    font-size: 10.5px;
+    min-width: 14px;
+    max-height: 16px;
+}
+
+QLabel.NavBadgeActive, QLabel.NavBadge[badgeActive="true"] {
+    background-color: @laranja@;
+    color: @navy@;
+    font-weight: 700;
+    font-size: 10.5px;
+}
+
+/* Card de Verificação dos Motores (EngineHealthCard) */
+QFrame#EngineHealthCard {
+    background-color: @bg-sunken@;
+    border: 1px solid @border@;
+    border-radius: 8px;
+    padding: 10px;
+}
+
+QLabel#EngineHealthTitle {
+    font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    color: @navy@;
+    background: transparent;
+}
+
+QLabel.EngineHealthLabel {
+    font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
+    font-size: 11.5px;
+    color: @text-muted@;
+    background: transparent;
+}
+
+QLabel.EngineStatusOk, QLabel[status="ok"] {
+    font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
+    color: #15803d;
+    font-weight: 700;
+    font-size: 11.5px;
+    background: transparent;
+}
+
+QLabel.EngineStatusWarn, QLabel[status="warn"] {
+    font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
+    color: #b45309;
+    font-weight: 700;
+    font-size: 11.5px;
+    background: transparent;
+}
+
+QLabel.EngineMemoryValue {
+    font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
+    color: @azul@;
+    font-weight: 700;
+    font-size: 11.5px;
+    background: transparent;
+}
+

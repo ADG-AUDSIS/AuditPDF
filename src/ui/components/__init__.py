@@ -4,6 +4,7 @@ Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
 from src.ui.components.footer import InstitutionalFooter
 from src.ui.components.icon_provider import BrandMark, IconProvider
+from src.ui.components.left_sidebar import LeftSidebar
 from src.ui.components.top_bar import AppTopBar
 
 __all__ = [
@@ -11,4 +12,5 @@ __all__ = [
     "BrandMark",
     "IconProvider",
     "InstitutionalFooter",
+    "LeftSidebar",
 ]

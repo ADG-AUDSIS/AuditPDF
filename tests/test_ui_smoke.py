@@ -1081,6 +1081,89 @@ def test_topbar_and_institutional_footer(qapp):
     topbar.close()
 
 
+def test_left_sidebar_navigation_and_engine_health(qapp):
+    """
+    Valida a nova Sidebar Esquerda (LeftSidebar) da Etapa 3:
+    1. Instanciação e largura fixa (220px-240px).
+    2. Alternância exclusiva de botões via QButtonGroup e emissão de view_changed.
+    3. Badges numéricos para biblioteca e fila de execução.
+    4. Card de saúde dos motores (EngineHealthCard) e método refresh_engine_status.
+    """
+    from unittest.mock import patch
+    from src.ui.components.left_sidebar import LeftSidebar
+
+    sidebar = LeftSidebar()
+    try:
+        assert sidebar.objectName() == "LeftSidebar"
+        assert 220 <= sidebar.width() <= 240
+
+        # 1. Validação dos botões e exclusividade inicial
+        assert sidebar.btn_home.isChecked()
+        assert not sidebar.btn_library.isChecked()
+        assert not sidebar.btn_queue.isChecked()
+        assert not sidebar.btn_settings.isChecked()
+        assert not sidebar.btn_guidelines.isChecked()
+
+        # 2. Emissão de sinais e alternância de visualizações
+        views_emitted = []
+        sidebar.view_changed.connect(views_emitted.append)
+
+        # Clique no botão da biblioteca
+        sidebar.btn_library.click()
+        assert sidebar.btn_library.isChecked()
+        assert not sidebar.btn_home.isChecked()
+        assert views_emitted == ["library"]
+
+        # Clique no botão da fila
+        sidebar.btn_queue.click()
+        assert sidebar.btn_queue.isChecked()
+        assert not sidebar.btn_library.isChecked()
+        assert views_emitted == ["library", "queue"]
+
+        # Alternância via set_active_view
+        sidebar.set_active_view("settings")
+        assert sidebar.btn_settings.isChecked()
+        assert not sidebar.btn_queue.isChecked()
+        assert views_emitted == ["library", "queue", "settings"]
+
+        sidebar.set_active_view("guidelines")
+        assert sidebar.btn_guidelines.isChecked()
+        assert views_emitted[-1] == "guidelines"
+
+        sidebar.set_active_view("home")
+        assert sidebar.btn_home.isChecked()
+        assert views_emitted[-1] == "home"
+
+        # 3. Badges numéricos
+        sidebar.set_library_count(142)
+        assert sidebar.lbl_lib_badge.text() == "142"
+
+        sidebar.set_queue_count(3)
+        assert sidebar.lbl_queue_badge.text() == "3"
+
+        # 4. EngineHealthCard e refresh_engine_status
+        assert sidebar.engine_card.objectName() == "EngineHealthCard"
+        assert sidebar.lbl_engine_title.text() == "Verificação dos Motores"
+
+        sidebar.refresh_engine_status()
+        assert "●" in sidebar.lbl_tess_status.text()
+        assert "●" in sidebar.lbl_vlm_status.text()
+        assert "GB RAM" in sidebar.lbl_mem_status.text()
+
+        # Validação com motores mockados para garantir branch warn/ok
+        with patch("src.ui.components.left_sidebar.resolve_tesseract_cmd", return_value=None), \
+             patch("src.ui.components.left_sidebar.VLM_MODEL_PATH", None):
+            sidebar.refresh_engine_status()
+            assert sidebar.lbl_tess_status.text() == "● Indisponível"
+            assert sidebar.lbl_tess_status.property("status") == "warn"
+            assert sidebar.lbl_vlm_status.text() == "● Indisponível"
+            assert sidebar.lbl_vlm_status.property("status") == "warn"
+
+    finally:
+        sidebar.close()
+
+
+
 
 
 
