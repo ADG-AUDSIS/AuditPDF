@@ -70,7 +70,7 @@ class DropzoneBox(QFrame):
 
         icon_lbl = QLabel(icon_wrap)
         icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon_lbl.setPixmap(IconProvider.get_pixmap("upload-cloud", color="#3d5a80", size=26))
+        icon_lbl.setPixmap(IconProvider.get_pixmap("upload-arrow", color="#3d5a80", size=26))
         icon_layout.addWidget(icon_lbl)
         layout.addWidget(icon_wrap, 0, Qt.AlignmentFlag.AlignCenter)
 
@@ -79,7 +79,6 @@ class DropzoneBox(QFrame):
         self.lbl_title.setObjectName("DropzoneTitle")
         self.lbl_title.setProperty("class", "DropzoneTitle")
         self.lbl_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_title.setFont(QFont("Barlow Semi Condensed", 13, QFont.Weight.Bold))
         layout.addWidget(self.lbl_title)
 
         # 3. Subtítulo institucional
@@ -91,7 +90,6 @@ class DropzoneBox(QFrame):
         self.lbl_subtitle.setProperty("class", "DropzoneSubtitle")
         self.lbl_subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_subtitle.setWordWrap(True)
-        self.lbl_subtitle.setFont(QFont("Barlow Semi Condensed", 10))
         layout.addWidget(self.lbl_subtitle)
 
         # 4. Botões de Ação
@@ -114,7 +112,7 @@ class DropzoneBox(QFrame):
         self.btn_select_folder = QPushButton(" Processar Pasta Inteira", actions_box)
         self.btn_select_folder.setObjectName("BtnSelectFolder")
         self.btn_select_folder.setProperty("class", "BtnDropzoneSecondary")
-        self.btn_select_folder.setIcon(IconProvider.get_icon("folder-plus", color="#ffffff", size=15))
+        self.btn_select_folder.setIcon(IconProvider.get_icon("folder-plus", color="#3d5a80", size=15))
         self.btn_select_folder.setIconSize(QSize(15, 15))
         self.btn_select_folder.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_select_folder.clicked.connect(self._browse_folder)
@@ -392,15 +390,15 @@ class CenterWorkspace(QWidget):
         self.btn_view_mode.clicked.connect(self._toggle_view_mode)
         tb_layout.addWidget(self.btn_view_mode)
 
-        # Botão Fechar Documento
-        self.btn_close_doc = QPushButton(" Fechar Documento", self.viewer_toolbar)
+        # Botão Fechar Documento (apenas ícone X vermelho, sem texto, conforme protótipo)
+        self.btn_close_doc = QPushButton("", self.viewer_toolbar)
         self.btn_close_doc.setObjectName("BtnCloseDocument")
         self.btn_close_doc.setProperty("class", "ViewerBtnDanger")
-        self.btn_close_doc.setIcon(IconProvider.get_icon("x", color="#b91c1c", size=14))
+        self.btn_close_doc.setIcon(IconProvider.get_icon("x", color="#e53e3e", size=14))
         self.btn_close_doc.setIconSize(QSize(14, 14))
-        self.btn_close_doc.setMinimumHeight(32)
+        self.btn_close_doc.setFixedSize(28, 28)
         self.btn_close_doc.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_close_doc.setToolTip("Fechar documento e retornar ao painel inicial")
+        self.btn_close_doc.setToolTip("Fechar este documento e voltar à tela inicial")
         self.btn_close_doc.clicked.connect(self._on_close_document_clicked)
         tb_layout.addWidget(self.btn_close_doc)
 

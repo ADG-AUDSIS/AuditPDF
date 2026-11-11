@@ -173,8 +173,8 @@ class LeftSidebar(QFrame):
         self.engine_card = QFrame(self)
         self.engine_card.setObjectName("EngineHealthCard")
         engine_layout = QVBoxLayout(self.engine_card)
-        engine_layout.setContentsMargins(10, 10, 10, 10)
-        engine_layout.setSpacing(6)
+        engine_layout.setContentsMargins(12, 10, 12, 10)
+        engine_layout.setSpacing(4)
 
         # Título do Card
         self.lbl_engine_title = QLabel("Verificação dos Motores", self.engine_card)

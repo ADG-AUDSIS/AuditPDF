@@ -120,6 +120,8 @@ class BaseToolOptionsWidget(QWidget):
         self.lbl_status.setWordWrap(True)
         status_layout.addWidget(self.lbl_status)
         layout.addWidget(self.status_frame)
+        self.status_frame.setVisible(False)
+        self.status_frame.hide()
 
         layout.addWidget(QLabel("<b>Modelo de IA Local (.gguf):</b>"))
         self.combo_model = QComboBox()

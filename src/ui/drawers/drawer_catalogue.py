@@ -151,15 +151,15 @@ class DrawerCatalogue(QWidget):
         self.summary_box.setAttribute(Qt.WA_StyledBackground, True)
 
         sum_layout = QVBoxLayout(self.summary_box)
-        sum_layout.setContentsMargins(14, 14, 14, 14)
-        sum_layout.setSpacing(10)
+        sum_layout.setContentsMargins(12, 10, 12, 10)
+        sum_layout.setSpacing(6)
 
         title_row = QHBoxLayout()
         title_row.setContentsMargins(0, 0, 0, 0)
-        title_row.setSpacing(6)
+        title_row.setSpacing(5)
 
         title_icon = QLabel(self.summary_box)
-        title_icon.setPixmap(IconProvider.get_pixmap("clock", color="#fc814a", size=15))
+        title_icon.setPixmap(IconProvider.get_pixmap("clock", color="#fc814a", size=13))
         title_row.addWidget(title_icon)
 
         title_lbl = QLabel("RESUMO DA SESSÃO ATUAL", self.summary_box)
@@ -171,14 +171,14 @@ class DrawerCatalogue(QWidget):
 
         grid_layout = QHBoxLayout()
         grid_layout.setContentsMargins(0, 0, 0, 0)
-        grid_layout.setSpacing(10)
+        grid_layout.setSpacing(8)
 
         # Métrica 1: Documentos Auditados
         box_docs = QFrame(self.summary_box)
         box_docs.setProperty("class", "SummaryMetricBox")
         box_docs.setAttribute(Qt.WA_StyledBackground, True)
         bd_layout = QVBoxLayout(box_docs)
-        bd_layout.setContentsMargins(10, 8, 10, 8)
+        bd_layout.setContentsMargins(8, 6, 8, 6)
         bd_layout.setSpacing(2)
 
         self.lbl_docs_value = QLabel("0", box_docs)
@@ -198,7 +198,7 @@ class DrawerCatalogue(QWidget):
         box_pages.setProperty("class", "SummaryMetricBox")
         box_pages.setAttribute(Qt.WA_StyledBackground, True)
         bp_layout = QVBoxLayout(box_pages)
-        bp_layout.setContentsMargins(10, 8, 10, 8)
+        bp_layout.setContentsMargins(8, 6, 8, 6)
         bp_layout.setSpacing(2)
 
         self.lbl_pages_value = QLabel("0", box_pages)

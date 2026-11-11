@@ -194,13 +194,11 @@ class HistoryTableWidget(QTableWidget):
 
             lbl_name = QLabel(file_name, cell_doc)
             lbl_name.setProperty("class", "FileNameTitle")
-            lbl_name.setFont(QFont("Barlow Semi Condensed", 10, QFont.Weight.Bold))
             info_layout.addWidget(lbl_name)
 
             parent_folder = p.parent.name if p.parent.name else "CGM-Rio • Auditoria Geral"
             lbl_sub = QLabel(f"{parent_folder} • Autos de Processo", cell_doc)
             lbl_sub.setProperty("class", "FileNameSubtitle")
-            lbl_sub.setFont(QFont("Barlow Semi Condensed", 9))
             info_layout.addWidget(lbl_sub)
 
             layout_doc.addLayout(info_layout, stretch=1)

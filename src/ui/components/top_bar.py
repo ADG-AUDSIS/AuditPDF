@@ -65,35 +65,43 @@ class AppTopBar(QFrame):
         main_layout.addWidget(left_container, 0, Qt.AlignmentFlag.AlignVCenter)
 
         # -------------------------------------------------------------
-        # 2. Centro: Campo de busca rápida com atalho visual "Ctrl+K"
+        # 2. Centro: Campo de busca rápida com atalho visual "Ctrl+K" embutido
         # -------------------------------------------------------------
         center_container = QWidget(self)
         center_container.setObjectName("TopBarCenter")
         center_layout = QHBoxLayout(center_container)
         center_layout.setContentsMargins(0, 0, 0, 0)
-        center_layout.setSpacing(6)
+        center_layout.setSpacing(0)
 
-        self.search_input = QLineEdit(center_container)
+        # Container unificado da busca (.search-box do protótipo)
+        self.search_box = QFrame(center_container)
+        self.search_box.setObjectName("TopBarSearchBox")
+        self.search_box.setMinimumWidth(280)
+        self.search_box.setMaximumWidth(460)
+        search_box_layout = QHBoxLayout(self.search_box)
+        search_box_layout.setContentsMargins(10, 0, 8, 0)
+        search_box_layout.setSpacing(8)
+
+        # Ícone de busca integrado à esquerda
+        self.search_icon_label = QLabel(self.search_box)
+        self.search_icon_label.setObjectName("TopBarSearchIcon")
+        self.search_icon_label.setPixmap(IconProvider.get_pixmap("search", color="#5b6678", size=14))
+        search_box_layout.addWidget(self.search_icon_label, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.search_input = QLineEdit(self.search_box)
         self.search_input.setObjectName("TopBarSearchInput")
         self.search_input.setPlaceholderText(
             "Buscar por número SEI, credor, data ou termo de despesa..."
         )
         self.search_input.setClearButtonEnabled(True)
+        search_box_layout.addWidget(self.search_input, 1, Qt.AlignmentFlag.AlignVCenter)
 
-        # Ícone de busca embutido na posição inicial
-        search_icon = IconProvider.get_icon("search", color="#5b6678", size=15)
-        if not search_icon.isNull():
-            self.search_input.addAction(search_icon, QLineEdit.ActionPosition.LeadingPosition)
-
-        self.search_input.setMinimumWidth(280)
-        self.search_input.setMaximumWidth(460)
-
-        # Tag visual com o atalho Ctrl+K
-        self.shortcut_tag = QLabel("Ctrl+K", center_container)
+        # Tag visual com o atalho Ctrl+K embutido à direita
+        self.shortcut_tag = QLabel("Ctrl+K", self.search_box)
         self.shortcut_tag.setObjectName("TopBarSearchShortcut")
+        search_box_layout.addWidget(self.shortcut_tag, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        center_layout.addWidget(self.search_input, 1)
-        center_layout.addWidget(self.shortcut_tag, 0, Qt.AlignmentFlag.AlignVCenter)
+        center_layout.addWidget(self.search_box, 0, Qt.AlignmentFlag.AlignVCenter)
 
         # Conexão de sinais de busca
         self.search_input.textChanged.connect(self.search_changed.emit)
