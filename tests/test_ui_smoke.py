@@ -10,7 +10,7 @@ import pytest
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
-    QScrollArea, QPushButton, QComboBox, QLabel, QLineEdit, QFileDialog, QMessageBox
+    QScrollArea, QPushButton, QComboBox, QLabel, QLineEdit, QFileDialog, QMessageBox, QFrame
 )
 
 from main import load_cgm_fonts, load_stylesheet
@@ -959,6 +959,66 @@ def test_nuextract3_ui_controls_settings_migration_and_e2e_wiring(tmp_path, qapp
         settings.vlm_model_variant = orig_variant
         JobController.shutdown(wait_ms=1000)
         win.close()
+
+
+def test_stage_viewport_top_bar_and_dropzone_layout(qapp):
+    """
+    12. Valida o palco central (StageViewport):
+    - TopSearchBar possui restrições de altura e input de busca global configurado;
+    - EmptyStage possui DropzoneFrame responsivo com altura mínima >= 195px e botões de ação;
+    - QuickActionCards configurados para atalhos rápidos;
+    - EmptyStageScroll com scroll elástico e widget resizable.
+    """
+    initialize_database()
+    seed_database()
+    load_cgm_fonts()
+    qapp.setStyleSheet(load_stylesheet())
+
+    win = MainWindow()
+    try:
+        win.show()
+        qapp.processEvents()
+
+        stage = win.stage_viewport
+        assert stage is not None
+
+        # 1. TopSearchBar
+        top_bar = stage.top_bar
+        assert top_bar.objectName() == "TopSearchBar"
+        assert top_bar.minimumHeight() >= 50
+        assert top_bar.maximumHeight() <= 54
+
+        search_input = stage.search_input
+        assert search_input.objectName() == "GlobalSearchInput"
+        assert search_input.isClearButtonEnabled()
+
+        # 2. EmptyStage Scroll Area
+        scroll_area = stage.findChild(QScrollArea, "EmptyStageScroll")
+        assert scroll_area is not None
+        assert scroll_area.widgetResizable()
+
+        # 3. Dropzone
+        dropzone = stage.findChild(QFrame, "DropzoneFrame")
+        assert dropzone is not None
+        assert dropzone.minimumHeight() >= 195
+
+        btn_primary = dropzone.findChild(QPushButton, "BtnDropzonePrimary")
+        btn_secondary = dropzone.findChild(QPushButton, "BtnDropzoneSecondary")
+        assert btn_primary is not None
+        assert btn_secondary is not None
+        assert "Selecionar Arquivo" in btn_primary.text()
+        assert "Processar uma Pasta" in btn_secondary.text()
+
+        # 4. Quick Action Cards
+        action_cards = [
+            btn for btn in stage.findChildren(QPushButton)
+            if btn.property("class") == "QuickActionCard"
+        ]
+        assert len(action_cards) >= 2
+    finally:
+        JobController.shutdown(wait_ms=1000)
+        win.close()
+
 
 
 

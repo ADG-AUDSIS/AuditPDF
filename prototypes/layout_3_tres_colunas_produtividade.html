@@ -1,0 +1,1221 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AuditPDF — Protótipo 3: Estúdio Tri-Painel de Alta Produtividade</title>
+  <!-- Google Fonts: Barlow Semi Condensed e Hepta Slab conforme DESIGN.md -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400&family=Hepta+Slab:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  
+  <style>
+    :root {
+      /* Paleta Oficial CGM — DESIGN.md seção 3.1 */
+      --amarelo: #d6c841;
+      --verde: #7dcd85;
+      --salmao: #ffac81;
+      --laranja: #fc814a;
+      --azul-claro: #aab9cf;
+      --azul: #3d5a80;
+      --grafite: #293241;
+
+      /* Neutros e tons derivados — DESIGN.md seção 3.2 */
+      --white: #ffffff;
+      --bg-app: #f4f6f9;
+      --bg-sunken: #eaeef4;
+      --border: #d9e0ea;
+      --border-strong: #aab9cf;
+      --text-muted: #5b6678;
+      --text-disabled: #8a94a6;
+      --laranja-hover: #ed7038;
+      --laranja-pressed: #d9602b;
+      --laranja-tint: #ffe9de;
+      --amarelo-tint: #f6f1c4;
+      --verde-tint: #e3f5e5;
+      --azul-tint: #e4eaf2;
+      --grafite-hover: #364156;
+
+      /* Papéis Semânticos e Geometria */
+      --surface: #ffffff;
+      --text: #293241;
+      --accent: #fc814a;
+      --on-accent: #293241; /* Regra WCAG: texto grafite sobre laranja */
+      --action: #3d5a80;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-card: 16px; /* BORDAS ARREDONDADAS MARCANTES CONFORME REF 3 */
+      --radius-pill: 20px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Barlow Semi Condensed', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      background-color: #e8ecf2;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+      color: var(--text);
+    }
+
+    /* SWITCHER DE PROTÓTIPOS */
+    .prototype-switcher {
+      background-color: var(--grafite);
+      color: var(--white);
+      padding: 8px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 2px solid var(--laranja);
+      font-size: 13px;
+      z-index: 1000;
+    }
+
+    .prototype-switcher .brand-badge {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      color: #ffffff;
+    }
+
+    .prototype-switcher .brand-badge span {
+      color: var(--laranja);
+    }
+
+    .switcher-nav {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .switcher-nav a {
+      color: var(--azul-claro);
+      text-decoration: none;
+      padding: 4px 12px;
+      border-radius: 4px;
+      font-weight: 500;
+      font-size: 12px;
+      transition: all 0.15s ease;
+    }
+
+    .switcher-nav a:hover {
+      background-color: var(--grafite-hover);
+      color: var(--white);
+    }
+
+    .switcher-nav a.active {
+      background-color: var(--laranja);
+      color: var(--grafite);
+      font-weight: 700;
+    }
+
+    /* CONTAINER DO APLICATIVO */
+    .app-viewport {
+      flex: 1;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      max-width: 1720px;
+      margin: 0 auto;
+      width: 100%;
+    }
+
+    /* BARRA SUPERIOR INTEGRADA (Referência 1) */
+    .app-topbar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-shield-icon {
+      width: 32px;
+      height: 32px;
+      background: var(--grafite);
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--laranja);
+      font-weight: 900;
+      font-size: 17px;
+      border: 1.5px solid var(--laranja);
+    }
+
+    .brand-title {
+      font-size: 19px;
+      font-weight: 800;
+      color: var(--grafite);
+      line-height: 1;
+    }
+
+    .brand-subtitle {
+      font-size: 10.5px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+    }
+
+    .top-search-container {
+      flex: 1;
+      max-width: 500px;
+      margin: 0 24px;
+    }
+
+    .search-input-pill {
+      display: flex;
+      align-items: center;
+      background: var(--bg-app);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 7px 12px;
+      gap: 8px;
+    }
+
+    .search-input-pill input {
+      border: none;
+      background: transparent;
+      outline: none;
+      font-size: 13px;
+      width: 100%;
+      color: var(--grafite);
+    }
+
+    .search-input-pill .kbd {
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    /* TELEMETRIA DISCRETA DE HARDWARE (Sem login/perfil) */
+    .offline-telemetry-badge {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg-sunken);
+      padding: 6px 12px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      color: var(--grafite);
+      border: 1px solid var(--border);
+    }
+
+    .pulse-dot-green {
+      width: 8px;
+      height: 8px;
+      background-color: var(--verde);
+      border-radius: 50%;
+      box-shadow: 0 0 0 2px rgba(125, 205, 133, 0.4);
+    }
+
+    .btn-new-process {
+      background: var(--laranja);
+      color: var(--grafite);
+      font-weight: 600;
+      font-size: 13.5px;
+      border: none;
+      border-radius: var(--radius-sm);
+      padding: 8px 16px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    .btn-new-process:hover {
+      background: var(--laranja-hover);
+    }
+
+    /* ARQUITETURA TRI-PAINEL (3 COLUNAS COM TELAS SEPARADAS E BORDAS ARREDONDADAS) */
+    .tri-panel-canvas {
+      display: grid;
+      grid-template-columns: 260px 1fr 340px;
+      gap: 14px;
+      flex: 1;
+      align-items: stretch;
+    }
+
+    /* COLUNA 1: NAVEGADOR DE PASTAS E AUTOS (Referência 1) */
+    .panel-folder-navigator {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 18px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+    }
+
+    .col-header-title {
+      font-family: 'Hepta Slab', serif;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--grafite);
+      text-transform: uppercase;
+      margin-bottom: 12px;
+      padding-bottom: 6px;
+      border-bottom: 2px solid var(--laranja);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .folder-tree-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .folder-tree-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: all 0.12s ease;
+    }
+
+    .folder-tree-item:hover {
+      background: var(--bg-sunken);
+      color: var(--grafite);
+    }
+
+    .folder-tree-item.active {
+      background: var(--laranja-tint);
+      color: var(--grafite);
+      font-weight: 600;
+      border-left: 3px solid var(--laranja);
+    }
+
+    .folder-item-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .folder-tree-item svg {
+      width: 16px;
+      height: 16px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 2;
+    }
+
+    .folder-counter {
+      background: var(--bg-sunken);
+      color: var(--grafite);
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 10px;
+    }
+
+    .filter-tags-group {
+      margin-top: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .filter-tag-pill {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 10px;
+      background: var(--bg-app);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--grafite);
+      cursor: pointer;
+    }
+
+    .filter-tag-pill:hover {
+      border-color: var(--azul);
+    }
+
+    .audit-health-box {
+      background: var(--bg-sunken);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 12px;
+      margin-top: 14px;
+      font-size: 11.5px;
+    }
+
+    .health-title {
+      font-weight: 700;
+      color: var(--grafite);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+
+    /* COLUNA 2: ESTÚDIO CENTRAL DE UPLOAD E HISTÓRICO (Referência 2) */
+    .panel-center-studio {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* DROPZONE CARD */
+    .dropzone-studio-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 22px 24px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+    }
+
+    .studio-drop-target {
+      border: 2px dashed var(--border-strong);
+      background: #fafbfd;
+      border-radius: 12px;
+      padding: 28px 20px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .studio-drop-target:hover {
+      border-color: var(--laranja);
+      background: var(--laranja-tint);
+    }
+
+    .drop-hero-icon {
+      width: 52px;
+      height: 52px;
+      background: var(--azul-tint);
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 10px;
+    }
+
+    .drop-hero-icon svg {
+      width: 26px;
+      height: 26px;
+      stroke: var(--azul);
+      fill: none;
+      stroke-width: 2;
+    }
+
+    .drop-main-text {
+      font-family: 'Hepta Slab', serif;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--grafite);
+      margin-bottom: 4px;
+    }
+
+    .drop-hint-text {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 16px;
+    }
+
+    .drop-button-set {
+      display: flex;
+      gap: 10px;
+    }
+
+    .btn-drop-primary {
+      background: var(--laranja);
+      color: var(--grafite);
+      font-weight: 600;
+      font-size: 13px;
+      border: none;
+      border-radius: var(--radius-sm);
+      padding: 8px 16px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+
+    .btn-drop-secondary {
+      background: transparent;
+      color: var(--azul);
+      border: 1px solid var(--azul);
+      font-weight: 600;
+      font-size: 13px;
+      border-radius: var(--radius-sm);
+      padding: 8px 16px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+
+    /* HISTÓRICO COMPLETO CARD */
+    .history-studio-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 18px 20px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+    }
+
+    .history-bar-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .history-tabs-pills {
+      display: flex;
+      gap: 4px;
+      background: var(--bg-sunken);
+      padding: 3px;
+      border-radius: 6px;
+    }
+
+    .tab-pill {
+      border: none;
+      background: transparent;
+      padding: 5px 12px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      cursor: pointer;
+    }
+
+    .tab-pill.active {
+      background: var(--white);
+      color: var(--grafite);
+      box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+    }
+
+    /* TABELA CONFORME DESIGN.MD */
+    .table-scroll-wrap {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      flex: 1;
+    }
+
+    .studio-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      text-align: left;
+    }
+
+    .studio-table thead tr {
+      background: var(--azul-claro);
+      color: var(--grafite);
+      font-weight: 600;
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+
+    .studio-table th {
+      padding: 10px 12px;
+      border-right: 1px solid rgba(255,255,255,0.4);
+    }
+
+    .studio-table th:last-child {
+      border-right: none;
+    }
+
+    .studio-table tbody tr {
+      border-bottom: 1px solid var(--border);
+      transition: background 0.1s ease;
+    }
+
+    .studio-table tbody tr:hover {
+      background: var(--bg-app);
+    }
+
+    .studio-table td {
+      padding: 10px 12px;
+      vertical-align: middle;
+    }
+
+    .doc-cell {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      color: var(--grafite);
+    }
+
+    .pdf-badge-icon {
+      width: 24px;
+      height: 24px;
+      background: #ffebe3;
+      border: 1px solid var(--laranja);
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 9px;
+      font-weight: 800;
+      color: var(--laranja);
+    }
+
+    /* TAGS DE STATUS — DESIGN.MD SEÇÃO 7.5 */
+    .badge-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--grafite);
+    }
+
+    .badge-status.concluido { background: var(--verde); }
+    .badge-status.atencao { background: var(--amarelo); }
+    .badge-status.fila { background: var(--azul-claro); }
+
+    .action-btn-pill {
+      background: var(--bg-sunken);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 3px 8px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--azul);
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+    }
+
+    .action-btn-pill:hover {
+      background: var(--azul);
+      color: var(--white);
+    }
+
+    /* COLUNA 3: GAVETA DE INTELIGÊNCIA & FERRAMENTAS (Referência 3) */
+    .panel-intelligence-tools {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+    }
+
+    /* CHIPS DE CATEGORIAS ESTILO REF 3 */
+    .category-chips-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .chip-filter {
+      padding: 4px 10px;
+      border-radius: 12px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--bg-app);
+      color: var(--text-muted);
+      cursor: pointer;
+    }
+
+    .chip-filter.active {
+      background: var(--grafite);
+      color: var(--white);
+      border-color: var(--grafite);
+    }
+
+    /* CARDS DAS FERRAMENTAS */
+    .tool-detailed-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      background: var(--bg-app);
+      transition: all 0.15s ease;
+      cursor: pointer;
+    }
+
+    .tool-detailed-card:hover {
+      background: var(--white);
+      border-color: var(--azul);
+      transform: translateY(-1px);
+      box-shadow: 0 2px 6px rgba(0,0,0,0.03);
+    }
+
+    .tool-detailed-card.highlight {
+      border: 2px solid var(--laranja);
+      background: var(--laranja-tint);
+    }
+
+    .tool-headline {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 4px;
+    }
+
+    .tool-headline strong {
+      font-size: 13.5px;
+      color: var(--grafite);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .tool-body-text {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      line-height: 1.35;
+    }
+
+    .tool-param-tag {
+      display: inline-block;
+      margin-top: 6px;
+      background: var(--white);
+      border: 1px solid var(--border);
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--azul);
+    }
+
+    /* RESUMO INSTITUCIONAL DA SESSÃO */
+    .session-metrics-card {
+      background: var(--grafite);
+      color: var(--white);
+      border-radius: 10px;
+      padding: 14px;
+      margin-top: auto;
+    }
+
+    .session-metrics-card h3 {
+      font-family: 'Hepta Slab', serif;
+      font-size: 12.5px;
+      color: var(--laranja);
+      margin-bottom: 8px;
+      text-transform: uppercase;
+    }
+
+    .stats-2col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .stat-pill-item {
+      background: rgba(255,255,255,0.06);
+      padding: 6px 8px;
+      border-radius: 6px;
+    }
+
+    .stat-val {
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--white);
+    }
+
+    .stat-lbl {
+      font-size: 10px;
+      color: var(--azul-claro);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- BARRA SUPERIOR DE ALTERNÂNCIA DE PROTÓTIPOS -->
+  <header class="prototype-switcher">
+    <div class="brand-badge">
+      <span>CGM-RIO</span> / AuditPDF UI Prototype
+      <div style="background: rgba(170,185,207,0.2); border: 1px solid var(--azul-claro); padding: 2px 8px; border-radius: 4px; font-size: 11px; color: var(--azul-claro);">
+        Variação 3: Estúdio Tri-Painel de Alta Produtividade
+      </div>
+    </div>
+    <nav class="switcher-nav">
+      <span style="color: #aab9cf; font-size: 11px; margin-right: 4px;">Alternar Layout:</span>
+      <a href="layout_1_modular_bento.html">Layout 1: Bento Modular</a>
+      <a href="layout_2_sidebar_executiva.html">Layout 2: Sidebar Executiva</a>
+      <a href="layout_3_tres_colunas_produtividade.html" class="active">Layout 3: Tri-Painel Estúdio</a>
+    </nav>
+  </header>
+
+  <!-- MOLDURA DA APLICAÇÃO -->
+  <main class="app-viewport">
+
+    <!-- BARRA SUPERIOR INTEGRADA (Referência 1: Breadcrumb + Busca Central + Ação Primária) -->
+    <header class="app-topbar">
+      <div class="topbar-left">
+        <div class="brand-group">
+          <div class="brand-shield-icon">A</div>
+          <div>
+            <div class="brand-title">AuditPDF</div>
+            <div class="brand-subtitle">Controladoria Geral do Município</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="top-search-container">
+        <div class="search-input-pill">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="text" placeholder="Filtrar por nome de arquivo, número SEI, CPF ou termo de despesa...">
+          <span class="kbd">Ctrl+K</span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <!-- Telemetria 100% Offline (Sem avatar ou login) -->
+        <div class="offline-telemetry-badge">
+          <div class="pulse-dot-green"></div>
+          <strong>100% Offline</strong>
+          <span style="color: var(--border-strong);">|</span>
+          <span style="font-size: 11px; color: var(--text-muted);">RAM: 295 MB / 2.048 MB</span>
+        </div>
+
+        <button class="btn-new-process" onclick="alert('Iniciando triagem de novo lote...')">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          + Iniciar Lote
+        </button>
+      </div>
+    </header>
+
+    <!-- ARQUITETURA TRI-PAINEL (3 TELAS SEPARADAS COM BORDAS ARREDONDADAS - Referência 3) -->
+    <section class="tri-panel-canvas">
+
+      <!-- COLUNA 1: NAVEGADOR DE PASTAS E AUTOS DE PROCESSO (Referência 1) -->
+      <aside class="panel-folder-navigator">
+        <div>
+          <div class="col-header-title">
+            <span>Autos & Processos</span>
+            <span style="font-size: 11px; color: var(--azul);">Atualizado</span>
+          </div>
+
+          <ul class="folder-tree-list">
+            <li>
+              <div class="folder-tree-item active">
+                <div class="folder-item-left">
+                  <svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+                  <span>Todos os Processos</span>
+                </div>
+                <span class="folder-counter">142</span>
+              </div>
+            </li>
+            <li>
+              <div class="folder-tree-item">
+                <div class="folder-item-left">
+                  <svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+                  <span>SME - Educação</span>
+                </div>
+                <span class="folder-counter">28</span>
+              </div>
+            </li>
+            <li>
+              <div class="folder-tree-item">
+                <div class="folder-item-left">
+                  <svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+                  <span>SMS - Saúde Hospitalar</span>
+                </div>
+                <span class="folder-counter">45</span>
+              </div>
+            </li>
+            <li>
+              <div class="folder-tree-item">
+                <div class="folder-item-left">
+                  <svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+                  <span>SMTR - Transportes</span>
+                </div>
+                <span class="folder-counter">19</span>
+              </div>
+            </li>
+            <li>
+              <div class="folder-tree-item">
+                <div class="folder-item-left">
+                  <svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+                  <span>SEVI - Infraestrutura</span>
+                </div>
+                <span class="folder-counter">12</span>
+              </div>
+            </li>
+          </ul>
+
+          <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text-muted); margin: 16px 4px 8px 4px;">
+            Filtros Rápidos
+          </div>
+          <div class="filter-tags-group">
+            <div class="filter-tag-pill">
+              <span>Pendências de OCR</span>
+              <strong style="color: var(--laranja);">3</strong>
+            </div>
+            <div class="filter-tag-pill">
+              <span>Planilhas Extraídas</span>
+              <strong style="color: var(--verde);">18</strong>
+            </div>
+            <div class="filter-tag-pill">
+              <span>Tarjamentos LGPD</span>
+              <strong style="color: var(--azul);">12</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="audit-health-box">
+          <div class="health-title">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            Garantia de Soberania
+          </div>
+          <div style="color: var(--text-muted); line-height: 1.35;">
+            Zero conexões externas &bull; Processamento estritamente local em CPU/RAM deste computador.
+          </div>
+        </div>
+      </aside>
+
+      <!-- COLUNA 2: ESTÚDIO CENTRAL (UPLOAD E HISTÓRICO - Referência 2) -->
+      <section class="panel-center-studio">
+
+        <!-- DROPZONE STUDIO CARD -->
+        <div class="dropzone-studio-card">
+          <div class="studio-drop-target" onclick="alert('Área de Dropzone ativa!')">
+            <div class="drop-hero-icon">
+              <svg viewBox="0 0 24 24">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+            </div>
+            <div class="drop-main-text">Solte seus arquivos ou pastas de processo aqui</div>
+            <div class="drop-hint-text">
+              PDF, TIFF, PNG ou JPEG &bull; O pipeline fatia automaticamente em lotes de 50 páginas sem esgotar a RAM
+            </div>
+
+            <div class="drop-button-set" onclick="event.stopPropagation()">
+              <button class="btn-drop-primary" onclick="alert('Selecionando arquivos...')">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                </svg>
+                Selecionar Documentos
+              </button>
+              <button class="btn-drop-secondary" onclick="alert('Selecionando pasta...')">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                </svg>
+                Processar Pasta Inteira
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- HISTÓRICO DE DOCUMENTOS COMPLETO (Referência 2) -->
+        <div class="history-studio-card">
+          <div class="history-bar-row">
+            <div>
+              <h2 style="font-family: 'Hepta Slab', serif; font-size: 16px; font-weight: 700; text-transform: uppercase;">
+                Documentos Processados Recentemente
+              </h2>
+            </div>
+
+            <div class="history-tabs-pills">
+              <button class="tab-pill active">Todos (28)</button>
+              <button class="tab-pill">Concluídos (24)</button>
+              <button class="tab-pill">Alertas (3)</button>
+              <button class="tab-pill">Em Fila (1)</button>
+            </div>
+          </div>
+
+          <div class="table-scroll-wrap">
+            <table class="studio-table">
+              <thead>
+                <tr>
+                  <th style="width: 50px;">ID</th>
+                  <th>Autos do Processo</th>
+                  <th style="width: 75px;">Páginas</th>
+                  <th style="width: 85px;">Tamanho</th>
+                  <th style="width: 130px;">Data de Auditoria</th>
+                  <th style="width: 120px;">Status</th>
+                  <th style="width: 150px; text-align: center;">Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-muted);">#048</td>
+                  <td>
+                    <div class="doc-cell">
+                      <div class="pdf-badge-icon">PDF</div>
+                      <div>
+                        <div>SEI-050012/2026_Contrato_Alimentacao.pdf</div>
+                        <span style="font-size: 11px; color: var(--text-muted); font-weight: 400;">Secretaria Municipal de Educação &bull; SME</span>
+                      </div>
+                    </div>
+                  </td>
+                  <td>142 pgs</td>
+                  <td>18.4 MB</td>
+                  <td style="font-size: 11.5px; color: var(--text-muted);">11/11/2026 09:42</td>
+                  <td>
+                    <span class="badge-status concluido">
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                      Concluído
+                    </span>
+                  </td>
+                  <td style="text-align: center;">
+                    <a href="#" class="action-btn-pill">Visualizar</a>
+                    <a href="#" class="action-btn-pill">Excel</a>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-muted);">#047</td>
+                  <td>
+                    <div class="doc-cell">
+                      <div class="pdf-badge-icon">PDF</div>
+                      <div>
+                        <div>Prestacao_Contas_SMS_2026_Lote01.pdf</div>
+                        <span style="font-size: 11px; color: var(--text-muted); font-weight: 400;">Relatório de Despesas Hospitalares &bull; SMS</span>
+                      </div>
+                    </div>
+                  </td>
+                  <td>380 pgs</td>
+                  <td>45.1 MB</td>
+                  <td style="font-size: 11.5px; color: var(--text-muted);">11/11/2026 08:15</td>
+                  <td>
+                    <span class="badge-status atencao">
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"></polygon><line x1="12" y1="8" x2="12" y2="12"></line></svg>
+                      3 Alertas
+                    </span>
+                  </td>
+                  <td style="text-align: center;">
+                    <a href="#" class="action-btn-pill">Revisar</a>
+                    <a href="#" class="action-btn-pill">Relatório</a>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-muted);">#046</td>
+                  <td>
+                    <div class="doc-cell">
+                      <div class="pdf-badge-icon">PDF</div>
+                      <div>
+                        <div>Folha_Pagamento_ADM_Lote04.pdf</div>
+                        <span style="font-size: 11px; color: var(--text-muted); font-weight: 400;">Tarjamento LGPD Concluído &bull; 88 Registros</span>
+                      </div>
+                    </div>
+                  </td>
+                  <td>94 pgs</td>
+                  <td>12.8 MB</td>
+                  <td style="font-size: 11.5px; color: var(--text-muted);">10/11/2026 17:30</td>
+                  <td>
+                    <span class="badge-status concluido">
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                      Tarjado OK
+                    </span>
+                  </td>
+                  <td style="text-align: center;">
+                    <a href="#" class="action-btn-pill">Exportar PDF</a>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-muted);">#045</td>
+                  <td>
+                    <div class="doc-cell">
+                      <div class="pdf-badge-icon">PDF</div>
+                      <div>
+                        <div>Nota_Empenho_Obras_Transolimpica.pdf</div>
+                        <span style="font-size: 11px; color: var(--text-muted); font-weight: 400;">Demonstrativo Orçamentário e Financeiro</span>
+                      </div>
+                    </div>
+                  </td>
+                  <td>12 pgs</td>
+                  <td>3.2 MB</td>
+                  <td style="font-size: 11.5px; color: var(--text-muted);">10/11/2026 15:10</td>
+                  <td>
+                    <span class="badge-status fila">
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                      Na Fila
+                    </span>
+                  </td>
+                  <td style="text-align: center;">
+                    <a href="#" class="action-btn-pill">Priorizar</a>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </section>
+
+      <!-- COLUNA 3: GAVETA DE INTELIGÊNCIA & FERRAMENTAS (Referência 3) -->
+      <aside class="panel-intelligence-tools">
+        <div>
+          <div class="col-header-title">
+            <span>Ferramentas de Auditoria</span>
+            <span style="font-size: 11px; color: var(--laranja); font-weight: 700;">4 Motores</span>
+          </div>
+
+          <!-- CHIPS DE FILTRO DE CATEGORIAS (Inspirado na Referência 3) -->
+          <div class="category-chips-row" style="margin-bottom: 12px;">
+            <div class="chip-filter active">Todos</div>
+            <div class="chip-filter">OCR Híbrido</div>
+            <div class="chip-filter">IA Local</div>
+            <div class="chip-filter">Tabelas</div>
+            <div class="chip-filter">LGPD</div>
+          </div>
+
+          <div style="display: flex; flex-direction: column; gap: 10px;">
+            <div class="tool-detailed-card highlight" onclick="alert('OCR Híbrido selecionado.')">
+              <div class="tool-headline">
+                <strong>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--laranja)" stroke-width="2.5"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M7 8h10M7 12h10M7 16h6"></path></svg>
+                  OCR Inteligente Híbrido
+                </strong>
+                <span style="background: var(--laranja); color: var(--grafite); font-size: 9.5px; font-weight: 700; padding: 1px 6px; border-radius: 3px;">PADRÃO</span>
+              </div>
+              <div class="tool-body-text">
+                Tesseract 5 + Qwen3-VL com injeção de camada de texto invisível lossless (PDF/A).
+              </div>
+              <span class="tool-param-tag">Auto-Deskew &bull; Resolução Lossless</span>
+            </div>
+
+            <div class="tool-detailed-card" onclick="alert('Transcrição com IA selecionada.')">
+              <div class="tool-headline">
+                <strong>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--azul)" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path></svg>
+                  Transcrição com IA
+                </strong>
+              </div>
+              <div class="tool-body-text">
+                Transcrição multimodal para manuscritos e carimbos sob as 8 regras institucionais da CGM.
+              </div>
+              <span class="tool-param-tag">Qwen3-VL 4B mmap</span>
+            </div>
+
+            <div class="tool-detailed-card" onclick="alert('Extrair Tabelas selecionado.')">
+              <div class="tool-headline">
+                <strong>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--verde)" stroke-width="2.5"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="3" x2="9" y2="21"></line></svg>
+                  Extrair Tabelas
+                </strong>
+              </div>
+              <div class="tool-body-text">
+                Detecção morfológica Lattice/Stream com exportação nativa em float IEEE-754 e fórmula =SOMA().
+              </div>
+              <span class="tool-param-tag">Tratamento BRL &bull; Excel .xlsx</span>
+            </div>
+
+            <div class="tool-detailed-card" onclick="alert('AuditNER & LGPD selecionado.')">
+              <div class="tool-headline">
+                <strong>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--amarelo)" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                  AuditNER & LGPD
+                </strong>
+              </div>
+              <div class="tool-body-text">
+                Localização de CPF/CNPJ com algoritmo Módulo 11 da Receita Federal e tarjamento irreversível.
+              </div>
+              <span class="tool-param-tag">Validação Matemática Módulo 11</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- QUADRO DE RESUMO DA SESSÃO (Inspirado no visual escuro da Referência 3) -->
+        <div class="session-metrics-card">
+          <h3>Métricas da Sessão de Auditoria</h3>
+          <div class="stats-2col">
+            <div class="stat-pill-item">
+              <div class="stat-val">72</div>
+              <div class="stat-lbl">Autos Auditados</div>
+            </div>
+            <div class="stat-pill-item">
+              <div class="stat-val">1.450</div>
+              <div class="stat-lbl">Páginas Processadas</div>
+            </div>
+            <div class="stat-pill-item">
+              <div class="stat-val">0</div>
+              <div class="stat-lbl">Vazamento Externo</div>
+            </div>
+            <div class="stat-pill-item">
+              <div class="stat-val">100%</div>
+              <div class="stat-lbl">Conformidade CGM</div>
+            </div>
+          </div>
+        </div>
+
+      </aside>
+
+    </section>
+
+    <!-- RODAPÉ INSTITUCIONAL -->
+    <footer style="display: flex; justify-content: space-between; font-size: 11.5px; color: var(--text-muted); padding: 0 4px;">
+      <div>
+        <strong>Controladoria Geral do Município (CGM-Rio)</strong> &bull; Subcontroladoria de Auditoria e Conformidade (SUBAC)
+      </div>
+      <div>
+        AuditPDF &bull; Processamento 100% Offline &bull; Teto Rigoroso de Memória &lt; 2,0 GB
+      </div>
+    </footer>
+
+  </main>
+
+</body>
+</html>

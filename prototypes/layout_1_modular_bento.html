@@ -1,0 +1,2998 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AuditPDF — Protótipo 1: Bento Workspace Modular</title>
+  <!-- Google Fonts: Barlow Semi Condensed e Hepta Slab conforme DESIGN.md -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400&family=Hepta+Slab:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  
+  <style>
+    :root {
+      /* Paleta Oficial CGM — DESIGN.md seção 3.1 */
+      --amarelo: #d6c841;
+      --verde: #7dcd85;
+      --salmao: #ffac81;
+      --laranja: #fc814a;
+      --azul-claro: #aab9cf;
+      --azul: #3d5a80;
+      --grafite: #293241;
+
+      /* Neutros e tons derivados — DESIGN.md seção 3.2 */
+      --white: #ffffff;
+      --bg-app: #f4f6f9;
+      --bg-sunken: #eaeef4;
+      --border: #d9e0ea;
+      --border-strong: #aab9cf;
+      --text-muted: #5b6678;
+      --text-disabled: #8a94a6;
+      --laranja-hover: #ed7038;
+      --laranja-pressed: #d9602b;
+      --laranja-tint: #ffe9de;
+      --amarelo-tint: #f6f1c4;
+      --verde-tint: #e3f5e5;
+      --azul-tint: #e4eaf2;
+      --grafite-hover: #364156;
+
+      /* Papéis Semânticos e Geometria */
+      --surface: #ffffff;
+      --text: #293241;
+      --accent: #fc814a;
+      --on-accent: #293241; /* Regra WCAG: texto grafite sobre laranja */
+      --action: #3d5a80;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-card: 14px;
+      --radius-pill: 20px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Barlow Semi Condensed', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      color: var(--text);
+    }
+
+    body {
+      background-color: #ebedf2;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+    }
+
+    /* 0. BARRA SUPERIOR DE CONTROLE E NAVEGAÇÃO ENTRE PROTÓTIPOS */
+    .prototype-switcher {
+      background-color: var(--grafite);
+      color: var(--white);
+      padding: 8px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 2px solid var(--laranja);
+      font-size: 13px;
+      z-index: 1000;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .prototype-switcher .brand-badge {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      color: #ffffff;
+    }
+
+    .prototype-switcher .brand-badge span {
+      color: var(--laranja);
+    }
+
+    .tag-cgm {
+      background: rgba(170, 185, 207, 0.2);
+      border: 1px solid var(--azul-claro);
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      color: var(--azul-claro);
+    }
+
+    /* BARRA DE TESTES VISUAIS RÁPIDOS */
+    .state-tester-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(0,0,0,0.3);
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(255,255,255,0.1);
+    }
+
+    .state-tester-label {
+      font-size: 11px;
+      color: var(--azul-claro);
+      font-weight: 600;
+      margin-right: 2px;
+    }
+
+    .btn-state-toggle {
+      border: 1px solid rgba(255,255,255,0.15);
+      background: transparent;
+      color: var(--white);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .btn-state-toggle:hover {
+      background: var(--grafite-hover);
+      border-color: var(--azul-claro);
+    }
+
+    .btn-state-toggle.active-state {
+      background: var(--laranja);
+      color: var(--grafite);
+      border-color: var(--laranja);
+      font-weight: 700;
+    }
+
+    .switcher-nav {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .switcher-nav a {
+      color: var(--azul-claro);
+      text-decoration: none;
+      padding: 4px 10px;
+      border-radius: 4px;
+      font-weight: 500;
+      font-size: 12px;
+      transition: all 0.15s ease;
+    }
+
+    .switcher-nav a:hover {
+      background-color: var(--grafite-hover);
+      color: var(--white);
+    }
+
+    .switcher-nav a.active {
+      background-color: var(--laranja);
+      color: var(--grafite);
+      font-weight: 700;
+    }
+
+    /* MOLDURA DO APLICATIVO DESKTOP */
+    .app-viewport {
+      flex: 1;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      max-width: 1720px;
+      margin: 0 auto;
+      width: 100%;
+    }
+
+    /* BARRA NO TOPO DO APLICATIVO (Referência 1) */
+    .app-topbar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .app-logo {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 19px;
+      font-weight: 800;
+      color: var(--grafite);
+      letter-spacing: -0.3px;
+    }
+
+    .app-logo-icon {
+      width: 32px;
+      height: 32px;
+      background: var(--grafite);
+      border-radius: 7px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--laranja);
+      font-weight: 900;
+      font-size: 17px;
+      border: 1.5px solid var(--laranja);
+    }
+
+    .topbar-center {
+      flex: 1;
+      max-width: 460px;
+      margin: 0 24px;
+    }
+
+    .search-box {
+      display: flex;
+      align-items: center;
+      background: var(--bg-app);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 6px 12px;
+      gap: 8px;
+      transition: all 0.2s ease;
+    }
+
+    .search-box:focus-within {
+      border-color: var(--azul);
+      background: var(--white);
+      box-shadow: 0 0 0 2px var(--azul-tint);
+    }
+
+    .search-box input {
+      border: none;
+      background: transparent;
+      outline: none;
+      font-size: 13px;
+      width: 100%;
+      color: var(--grafite);
+    }
+
+    .search-box .kbd-shortcut {
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    /* TELEMETRIA DISCRETA DE HARDWARE (Sem login/perfil) */
+    .telemetry-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg-sunken);
+      padding: 6px 12px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      color: var(--grafite);
+      border: 1px solid var(--border);
+    }
+
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      background-color: var(--verde);
+      border-radius: 50%;
+      box-shadow: 0 0 0 2px rgba(125, 205, 133, 0.4);
+    }
+
+    .ram-indicator {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--text-muted);
+      border-left: 1px solid var(--border);
+      padding-left: 8px;
+    }
+
+    .ram-bar {
+      width: 48px;
+      height: 5px;
+      background: #ced5e0;
+      border-radius: 3px;
+      overflow: hidden;
+    }
+
+    .ram-fill {
+      width: 17%;
+      height: 100%;
+      background: var(--azul);
+    }
+
+    /* BOTÕES INSTITUCIONAIS */
+    .btn-primary {
+      background: var(--laranja);
+      color: var(--grafite);
+      font-weight: 600;
+      font-size: 13px;
+      border: none;
+      border-radius: var(--radius-sm);
+      padding: 8px 16px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    .btn-primary:hover { background: var(--laranja-hover); }
+    .btn-primary:active { background: var(--laranja-pressed); }
+
+    .btn-secondary {
+      background: transparent;
+      color: var(--azul);
+      border: 1px solid var(--azul);
+      font-weight: 600;
+      font-size: 13px;
+      border-radius: var(--radius-sm);
+      padding: 7px 14px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .btn-secondary:hover { background: var(--azul-tint); }
+
+    /* GRID DAS 3 COLUNAS COM TELAS SEPARADAS E BORDAS ARREDONDADAS (Ref 3) */
+    .app-workspace-grid {
+      display: grid;
+      grid-template-columns: 240px 1fr 380px;
+      gap: 14px;
+      flex: 1;
+      align-items: stretch;
+    }
+
+    /* 1. SIDEBAR À ESQUERDA (SEM FERRAMENTAS - APENAS NAVEGAÇÃO PRINCIPAL E SISTEMA) */
+    .panel-left-sidebar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 16px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+    }
+
+    .nav-section-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--text-muted);
+      margin: 14px 8px 6px 8px;
+    }
+
+    .nav-section-title:first-child { margin-top: 0; }
+
+    .nav-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .nav-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 12px;
+      border-radius: var(--radius-sm);
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text-muted);
+      transition: all 0.12s ease;
+      cursor: pointer;
+    }
+
+    .nav-item-content {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .nav-item svg {
+      width: 17px;
+      height: 17px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 2;
+    }
+
+    .nav-item:hover {
+      background: var(--bg-sunken);
+      color: var(--grafite);
+    }
+
+    .nav-item.active {
+      background: var(--laranja-tint);
+      color: var(--grafite);
+      font-weight: 600;
+      border-left: 3px solid var(--laranja);
+    }
+
+    .nav-item.active svg { stroke: var(--laranja); }
+
+    .nav-badge {
+      background: var(--azul-claro);
+      color: var(--grafite);
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 10px;
+    }
+
+    .nav-badge.active-badge {
+      background: var(--laranja);
+      color: var(--grafite);
+    }
+
+    /* CARD DE VERIFICAÇÃO DOS MOTORES NA SIDEBAR ESQUERDA */
+    .engine-health-card {
+      background: var(--bg-sunken);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 12px;
+      margin-top: 14px;
+    }
+
+    .engine-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--grafite);
+      margin-bottom: 6px;
+    }
+
+    .engine-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    .status-ok { color: #2b8235; font-weight: 600; }
+
+    /* 2. COLUNA CENTRAL COM DUAS VISÕES ALTERNÁVEIS */
+    .panel-center-workspace {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* ======================================================== */
+    /* VISÃO 1: EMPTY STAGE (DROPZONE + HISTÓRICO)              */
+    /* Mostrado quando nenhum documento está carregado          */
+    /* ======================================================== */
+    #centerEmptyStage {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      flex: 1;
+    }
+
+    /* DROPZONE LIMPA NO CENTRO */
+    .card-dropzone-section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 24px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+      position: relative;
+    }
+
+    .card-header-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .section-headline {
+      font-family: 'Hepta Slab', serif;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--grafite);
+      text-transform: uppercase;
+      letter-spacing: 0.2px;
+      position: relative;
+    }
+
+    .section-headline::after {
+      content: '';
+      display: block;
+      width: 44px;
+      height: 2.5px;
+      background: var(--laranja);
+      margin-top: 4px;
+      border-radius: 2px;
+    }
+
+    .dropzone-box {
+      border: 2px dashed var(--border-strong);
+      background: #fafbfd;
+      border-radius: var(--radius-md);
+      padding: 32px 20px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .dropzone-box:hover, .dropzone-box.dragover {
+      border-color: var(--laranja);
+      background: var(--laranja-tint);
+    }
+
+    .dropzone-icon-wrap {
+      width: 52px;
+      height: 52px;
+      background: var(--azul-tint);
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 12px;
+    }
+
+    .dropzone-icon-wrap svg {
+      width: 26px;
+      height: 26px;
+      stroke: var(--azul);
+      fill: none;
+      stroke-width: 2;
+    }
+
+    .dropzone-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--grafite);
+      margin-bottom: 4px;
+    }
+
+    .dropzone-subtitle {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 18px;
+    }
+
+    .dropzone-actions {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+    }
+
+    /* CARD DE HISTÓRICO DE DOCUMENTOS (Ref 2) */
+    .card-history-section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 18px 22px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+    }
+
+    .history-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .filter-tabs {
+      display: flex;
+      gap: 4px;
+      background: var(--bg-sunken);
+      padding: 3px;
+      border-radius: 6px;
+    }
+
+    .filter-tab {
+      border: none;
+      background: transparent;
+      padding: 5px 12px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .filter-tab.active {
+      background: var(--white);
+      color: var(--grafite);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+    }
+
+    .table-container {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      flex: 1;
+    }
+
+    .history-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      text-align: left;
+    }
+
+    .history-table thead tr {
+      background: var(--azul-claro);
+      color: var(--grafite);
+      font-weight: 600;
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+    }
+
+    .history-table th {
+      padding: 9px 12px;
+      border-right: 1px solid rgba(255,255,255,0.4);
+    }
+
+    .history-table th:last-child { border-right: none; }
+
+    .history-table tbody tr {
+      border-bottom: 1px solid var(--border);
+      transition: background 0.1s ease;
+      cursor: pointer;
+    }
+
+    .history-table tbody tr:hover { background: var(--bg-app); }
+
+    .history-table td {
+      padding: 9px 12px;
+      vertical-align: middle;
+    }
+
+    .file-name-cell {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 600;
+      color: var(--grafite);
+    }
+
+    .file-icon-pdf {
+      width: 24px;
+      height: 24px;
+      background: #fdf0ea;
+      border: 1px solid var(--laranja);
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 9px;
+      font-weight: 800;
+      color: var(--laranja);
+    }
+
+    .status-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--grafite);
+    }
+
+    .status-tag.concluido { background: var(--verde); }
+    .status-tag.em-andamento { background: var(--laranja); }
+    .status-tag.atencao { background: var(--amarelo); }
+
+    .btn-table-action {
+      background: var(--bg-sunken);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 4px 8px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--azul);
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .btn-table-action:hover {
+      background: var(--azul);
+      color: var(--white);
+    }
+
+    /* ======================================================== */
+    /* VISÃO 2: VIEWER STAGE (DOCUMENTO ABERTO OCUPANDO O MEIO) */
+    /* Substitui tanto a dropzone quanto o histórico            */
+    /* ======================================================== */
+    #centerViewerStage {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      flex: 1;
+      flex-direction: column;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+      overflow: hidden;
+    }
+
+    /* TOOLBAR SUPERIOR DO VISUALIZADOR (AGENT.md seção 3.2) */
+    .viewer-toolbar {
+      padding: 8px 16px;
+      background: #fafbfd;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .viewer-file-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* AÇÕES DA TOOLBAR LADO A LADO */
+    .viewer-toolbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .viewer-center-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+
+    .viewer-btn-icon {
+      width: 28px;
+      height: 28px;
+      border: 1px solid var(--border);
+      background: var(--bg-sunken);
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-weight: bold;
+      color: var(--grafite);
+      transition: all 0.15s ease;
+    }
+
+    .viewer-btn-icon:hover {
+      background: var(--azul);
+      color: var(--white);
+      border-color: var(--azul);
+    }
+
+    .viewer-divider {
+      width: 1px;
+      height: 18px;
+      background: var(--border);
+      margin: 0 4px;
+    }
+
+    .viewer-grid-btn {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--grafite);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .viewer-grid-btn:hover {
+      background: var(--bg-sunken);
+      border-color: var(--border-strong);
+      color: var(--azul);
+    }
+
+    .viewer-grid-btn.active {
+      background: var(--azul-tint);
+      border-color: var(--azul);
+      color: var(--azul);
+      font-weight: 700;
+    }
+
+    .viewer-close-btn {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--grafite);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .viewer-close-btn:hover {
+      background: #fed7d7;
+      border-color: #feb2b2;
+      color: #9b2c2c;
+    }
+
+    /* PALCO DE GRADE DE PÁGINAS DO DOCUMENTO (GRID VIEW) */
+    .viewer-grid-canvas {
+      display: none;
+      flex: 1;
+      background: #e3e7ee;
+      padding: 20px;
+      overflow-y: auto;
+      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+      gap: 16px;
+      align-content: flex-start;
+    }
+
+    .page-grid-card {
+      background: var(--white);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: all 0.15s ease;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+      position: relative;
+    }
+
+    .page-grid-card:hover {
+      border-color: var(--azul);
+      transform: translateY(-2px);
+      box-shadow: 0 4px 12px rgba(61, 90, 128, 0.15);
+    }
+
+    .page-grid-card.active-page {
+      border-color: var(--laranja);
+      box-shadow: 0 0 0 2px var(--laranja-tint), 0 4px 12px rgba(252, 129, 74, 0.2);
+    }
+
+    .page-thumb-preview {
+      background: #fafbfd;
+      border: 1px solid #cbd5e1;
+      border-radius: 3px;
+      aspect-ratio: 1 / 1.414;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .thumb-skeleton-header {
+      height: 6px;
+      background: var(--grafite);
+      width: 60%;
+      margin: 0 auto 3px auto;
+      border-radius: 2px;
+      opacity: 0.8;
+    }
+
+    .thumb-skeleton-line {
+      height: 4px;
+      background: #cbd5e1;
+      border-radius: 2px;
+      width: 100%;
+    }
+
+    .thumb-skeleton-line.short { width: 70%; }
+    .thumb-skeleton-line.accent { background: var(--salmao); opacity: 0.6; }
+
+    .thumb-skeleton-table {
+      border: 1px solid #cbd5e1;
+      border-radius: 2px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2px;
+      padding: 3px;
+      background: var(--white);
+      margin: 2px 0;
+    }
+
+    .thumb-skeleton-cell {
+      height: 4px;
+      background: #e2e8f0;
+      border-radius: 1px;
+    }
+
+    .page-card-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+    }
+
+    .page-number-label {
+      font-weight: 700;
+      color: var(--grafite);
+    }
+
+    .page-type-tag {
+      font-size: 9.5px;
+      padding: 1px 5px;
+      border-radius: 3px;
+      font-weight: 600;
+      background: var(--bg-sunken);
+      color: var(--text-muted);
+    }
+
+    .page-type-tag.tag-active {
+      background: var(--laranja-tint);
+      color: var(--laranja-pressed);
+    }
+
+    /* PALCO CENTRAL A4 (a4-document-stage) */
+    .viewer-canvas-scroll {
+      flex: 1;
+      background: #e3e7ee;
+      padding: 24px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      position: relative;
+    }
+
+    .a4-paper-sheet {
+      width: 100%;
+      max-width: 680px;
+      background: var(--white);
+      border: 1px solid #cbd5e1;
+      border-radius: 4px;
+      box-shadow: 0 4px 18px rgba(0,0,0,0.08);
+      padding: 40px 48px;
+      min-height: 840px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      position: relative;
+      user-select: text;
+    }
+
+    .sheet-official-header {
+      text-align: center;
+      border-bottom: 2px solid var(--grafite);
+      padding-bottom: 14px;
+      margin-bottom: 20px;
+    }
+
+    .sheet-republic-text {
+      font-family: 'Hepta Slab', serif;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--grafite);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    .sheet-cgm-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .sheet-body-content {
+      font-size: 13.5px;
+      line-height: 1.6;
+      color: #1e293b;
+    }
+
+    .ocr-layer-highlight {
+      background: rgba(214, 200, 65, 0.2);
+      border-bottom: 1.5px dashed var(--amarelo);
+      padding: 0 2px;
+      border-radius: 2px;
+    }
+
+    .sheet-table-sample {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 16px 0;
+      font-size: 12px;
+    }
+
+    .sheet-table-sample th, .sheet-table-sample td {
+      border: 1px solid #cbd5e1;
+      padding: 6px 10px;
+    }
+
+    .sheet-table-sample th {
+      background: var(--azul-claro);
+      color: var(--grafite);
+      font-weight: 700;
+    }
+
+    .sheet-stamp-box {
+      border: 2px solid var(--azul);
+      color: var(--azul);
+      border-radius: 6px;
+      padding: 8px 14px;
+      width: 220px;
+      margin-top: 24px;
+      font-size: 10.5px;
+      transform: rotate(-1.5deg);
+      background: rgba(61, 90, 128, 0.04);
+    }
+
+    .viewer-bottom-bar {
+      padding: 8px 16px;
+      background: var(--bg-app);
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    /* 3. SIDEBAR DIREITA: CATÁLOGO vs PAINEL CONTEXTUAL (TROCA IN-PLACE) */
+    .panel-right-sidebar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* ======================================================== */
+    /* ESTADO 1: CATÁLOGO DE AÇÕES (COMO ESTAVA ANTES)          */
+    /* Mostra as 4 ferramentas oficiais em cards clicáveis      */
+    /* ======================================================== */
+    #rightCatalogueState {
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      flex: 1;
+    }
+
+    .catalogue-headline {
+      font-family: 'Hepta Slab', serif;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--grafite);
+      text-transform: uppercase;
+      position: relative;
+      padding-bottom: 6px;
+      border-bottom: 2px solid var(--laranja);
+    }
+
+    .tools-vertical-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .tool-action-card {
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      background: var(--bg-app);
+      position: relative;
+    }
+
+    .tool-action-card:hover {
+      border-color: var(--azul);
+      background: var(--white);
+      box-shadow: 0 2px 6px rgba(0,0,0,0.04);
+      transform: translateY(-1px);
+    }
+
+    .tool-action-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 4px;
+    }
+
+    .tool-action-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--grafite);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .badge-tag-rec {
+      background: var(--salmao);
+      color: var(--grafite);
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 4px;
+      text-transform: uppercase;
+    }
+
+    .tool-action-desc {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      line-height: 1.35;
+      margin-top: 3px;
+    }
+
+    /* RESUMO DA SESSÃO ATUAL (2 MÉTRICAS LIMPAS) */
+    .audit-summary-box {
+      background: var(--grafite);
+      border-radius: var(--radius-md);
+      padding: 16px;
+      color: var(--white);
+      margin-top: auto;
+    }
+
+    .audit-summary-title {
+      font-family: 'Hepta Slab', serif;
+      font-size: 12.5px;
+      color: var(--laranja);
+      font-weight: 700;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      text-transform: uppercase;
+    }
+
+    .summary-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .summary-metric {
+      background: rgba(255,255,255,0.06);
+      padding: 10px 12px;
+      border-radius: 6px;
+      border: 1px solid rgba(255,255,255,0.1);
+    }
+
+    .metric-value {
+      font-size: 20px;
+      font-weight: 800;
+      color: #ffffff;
+      line-height: 1.1;
+    }
+
+    .metric-label {
+      font-size: 11px;
+      color: var(--azul-claro);
+      margin-top: 2px;
+    }
+
+    /* ======================================================== */
+    /* ESTADO 2: PAINEL CONTEXTUAL DE CONFIGURAÇÃO (SUBSTITUIÇÃO)*/
+    /* Ativado in-place ao clicar em uma das ações              */
+    /* ======================================================== */
+    #rightConfigState {
+      display: none;
+      flex-direction: column;
+      flex: 1;
+    }
+
+    .config-panel-top {
+      padding: 14px 16px;
+      background: #fafbfd;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+    }
+
+    .btn-back-catalogue {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--azul);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 5px 12px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.15s ease;
+    }
+
+    .btn-back-catalogue:hover {
+      background: var(--azul-tint);
+    }
+
+    .config-body-scroll {
+      flex: 1;
+      padding: 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* ESTILOS DE FORMULÁRIO (Baseados em referencia_painel.jpg / referencia_painel2.jpg) */
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .form-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--grafite);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .form-label .hint {
+      font-size: 11px;
+      font-weight: 400;
+      color: var(--text-muted);
+    }
+
+    .form-select, .form-input {
+      width: 100%;
+      height: 36px;
+      padding: 0 10px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      color: var(--grafite);
+      outline: none;
+      transition: all 0.15s ease;
+    }
+
+    .form-select:focus, .form-input:focus {
+      border-color: var(--azul);
+      box-shadow: 0 0 0 2px var(--azul-tint);
+    }
+
+    /* ESTILO SEGMENTED CONTROL (Inspirado em referencia_painel2.jpg: config | logic) */
+    .segmented-control {
+      display: flex;
+      background: #f1f5f9;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 3px;
+      gap: 3px;
+    }
+
+    .segment-btn {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      padding: 7px 4px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      text-align: center;
+      white-space: nowrap;
+    }
+
+    .segment-btn:hover {
+      color: var(--grafite);
+    }
+
+    .segment-btn.active {
+      background: #ffffff;
+      color: var(--grafite);
+      font-weight: 700;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+
+    /* BOTÃO COM ÍCONE DE PASTA PARA LOCAL DE SALVAMENTO */
+    .btn-icon-folder {
+      width: 36px;
+      height: 36px;
+      background: var(--bg-app);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--azul);
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: all 0.15s ease;
+    }
+
+    .btn-icon-folder:hover {
+      background: var(--azul-tint);
+      border-color: var(--azul);
+    }
+
+    .checkbox-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--grafite);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .checkbox-item input {
+      margin-top: 2px;
+      accent-color: var(--laranja);
+      cursor: pointer;
+    }
+
+    /* RODAPÉ FIXO DO PAINEL DE CONFIGURAÇÃO (Cancelar / Aplicar) */
+    .config-panel-footer {
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+      background: #fafbfd;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+
+    .btn-cancel-config {
+      background: transparent;
+      border: 1px solid var(--border);
+      padding: 8px 16px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-muted);
+      cursor: pointer;
+    }
+
+    .btn-cancel-config:hover {
+      background: var(--bg-sunken);
+      color: var(--grafite);
+    }
+
+    .btn-apply-config {
+      background: var(--laranja);
+      color: var(--grafite);
+      border: none;
+      padding: 8px 18px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      line-height: 1;
+      transition: background 0.15s ease;
+    }
+
+    .btn-apply-config:hover { background: var(--laranja-hover); }
+    .btn-apply-config svg { display: inline-block; flex-shrink: 0; }
+
+    /* ======================================================== */
+    /* ESTADO 3: PROCESSANDO (STEPPROGRESS & TELEMETRIA)        */
+    /* ======================================================== */
+    #rightProcessingState {
+      display: none;
+      flex-direction: column;
+      flex: 1;
+      padding: 18px;
+      gap: 14px;
+    }
+
+    .step-progress-row {
+      display: flex;
+      gap: 4px;
+      margin: 8px 0;
+    }
+
+    .step-seg {
+      flex: 1;
+      height: 6px;
+      border-radius: 3px;
+      background: var(--bg-sunken);
+    }
+
+    .step-seg.done { background: var(--verde); }
+    .step-seg.current { background: var(--laranja); animation: pulseSeg 1.2s infinite; }
+
+    @keyframes pulseSeg {
+      0% { opacity: 0.6; }
+      50% { opacity: 1; }
+      100% { opacity: 0.6; }
+    }
+
+    .step-labels {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    /* ======================================================== */
+    /* ESTADO 4: ALERTA / ERRO DE AUDITORIA                     */
+    /* ======================================================== */
+    #rightErrorState {
+      display: none;
+      flex-direction: column;
+      flex: 1;
+      padding: 18px;
+      gap: 14px;
+    }
+
+    .error-alert-card {
+      background: var(--amarelo-tint);
+      border: 1.5px solid var(--amarelo);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      color: var(--grafite);
+    }
+
+    /* TOAST DE FEEDBACK VISUAL REAL (SEM ALERT) */
+    .toast-notification {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: var(--grafite);
+      color: var(--white);
+      padding: 12px 18px;
+      border-radius: 8px;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.18);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      z-index: 2000;
+      transform: translateY(100px);
+      opacity: 0;
+      transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+      border-left: 4px solid var(--verde);
+    }
+
+    .toast-notification.show {
+      transform: translateY(0);
+      opacity: 1;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 0. BARRA SUPERIOR DE CONTROLE E NAVEGAÇÃO -->
+  <header class="prototype-switcher">
+    <div class="brand-badge">
+      <span>CGM-RIO</span> / AuditPDF UI Prototype &bull; Layout 1 Base
+      <div class="tag-cgm">Ações na Direita &bull; Visualizador Central Integral</div>
+    </div>
+
+    <!-- TESTADOR RÁPIDO DE ESTADOS VISUAIS -->
+    <div class="state-tester-bar">
+      <span class="state-tester-label">Simular Estado:</span>
+      <button class="btn-state-toggle active-state" onclick="setViewMode('empty-stage')">1. Início (Dropzone)</button>
+      <button class="btn-state-toggle" onclick="setViewMode('viewer-stage')">2. Documento Aberto</button>
+      <button class="btn-state-toggle" onclick="openToolConfig('ocr')">3. Configuração OCR</button>
+      <button class="btn-state-toggle" onclick="setRightState('processing')">4. Processando</button>
+      <button class="btn-state-toggle" onclick="setRightState('error')">5. Alerta/Erro</button>
+    </div>
+
+    <nav class="switcher-nav">
+      <a href="layout_1_modular_bento.html" class="active">Layout 1 (Bento)</a>
+      <a href="layout_2_sidebar_executiva.html">Layout 2 (Executiva)</a>
+      <a href="layout_3_tres_colunas_produtividade.html">Layout 3 (Tri-Painel)</a>
+    </nav>
+  </header>
+
+  <!-- MOLDURA DA APLICAÇÃO DESKTOP -->
+  <main class="app-viewport">
+    
+    <!-- BARRA NO TOPO DO APLICATIVO (Referência 1 - Sem breadcrumbs redundantes) -->
+    <header class="app-topbar">
+      <div class="topbar-left">
+        <div class="app-logo">
+          <div class="app-logo-icon">A</div>
+          <span>AuditPDF</span>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <div class="search-box">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="text" placeholder="Buscar por número SEI, credor, data ou termo de despesa...">
+          <span class="kbd-shortcut">Ctrl+K</span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <!-- Telemetria 100% Offline (Sem ícone de perfil/login) -->
+        <div class="telemetry-pill">
+          <div class="pulse-dot"></div>
+          <strong>100% Offline</strong>
+          <div class="ram-indicator">
+            <span>RAM: 295 MB</span>
+            <div class="ram-bar">
+              <div class="ram-fill"></div>
+            </div>
+            <span>/ 2 GB</span>
+          </div>
+        </div>
+
+        <button class="btn-primary" onclick="simulateFileUpload()">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          Abrir Processo
+        </button>
+      </div>
+    </header>
+
+    <!-- ÁREA DE TRABALHO EM TELAS SEPARADAS COM BORDAS ARREDONDADAS (Ref 3) -->
+    <section class="app-workspace-grid">
+      
+      <!-- 1. SIDEBAR À ESQUERDA (APENAS NAVEGAÇÃO PRINCIPAL E VERIFICAÇÃO DOS MOTORES) -->
+      <aside class="panel-left-sidebar">
+        <div>
+          <div class="nav-section-title">Navegação Principal</div>
+          <ul class="nav-list">
+            <li>
+              <div class="nav-item active" onclick="setViewMode('empty-stage')">
+                <div class="nav-item-content">
+                  <svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+                  <span>Início</span>
+                </div>
+              </div>
+            </li>
+            <li>
+              <div class="nav-item" onclick="showToast('Acessando biblioteca de processos...')">
+                <div class="nav-item-content">
+                  <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+                  <span>Biblioteca de Processos</span>
+                </div>
+                <span class="nav-badge">142</span>
+              </div>
+            </li>
+            <li>
+              <div class="nav-item" onclick="setRightState('processing'); showToast('Visualizando fila de execução.');">
+                <div class="nav-item-content">
+                  <svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+                  <span>Fila de Execução</span>
+                </div>
+                <span class="nav-badge active-badge">1</span>
+              </div>
+            </li>
+          </ul>
+
+          <div class="nav-section-title">Administração & Diretrizes</div>
+          <ul class="nav-list">
+            <li>
+              <div class="nav-item" onclick="showToast('Configurações locais e hardware.')">
+                <div class="nav-item-content">
+                  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+                  <span>Configurações Locais</span>
+                </div>
+              </div>
+            </li>
+            <li>
+              <div class="nav-item" onclick="showToast('Manual de Diretrizes CGM-Rio e Regras SAD v1.0.')">
+                <div class="nav-item-content">
+                  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                  <span>Diretrizes CGM-Rio</span>
+                </div>
+              </div>
+            </li>
+          </ul>
+        </div>
+
+        <!-- CAIXA DE VERIFICAÇÃO DOS MOTORES NA SIDEBAR ESQUERDA -->
+        <div class="engine-health-card">
+          <div class="engine-header">
+            <span>Verificação dos Motores</span>
+          </div>
+          <div class="engine-item">
+            <span>Tesseract 5 OCR:</span>
+            <span class="status-ok">● Ativo</span>
+          </div>
+          <div class="engine-item">
+            <span>VLM Local (Nuextract3):</span>
+            <span class="status-ok">● Ativo</span>
+          </div>
+          <div class="engine-item">
+            <span>Memória Livre:</span>
+            <span style="font-weight: 600; color: var(--azul);">5,2 GB RAM</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- 2. CENTRO DO APLICATIVO: DOIS ESTADOS ALTERNÁVEIS -->
+      <section class="panel-center-workspace">
+        
+        <!-- ======================================================== -->
+        <!-- ESTADO CENTRAL 1: EMPTY STAGE (DROPZONE + HISTÓRICO)     -->
+        <!-- Mostrado quando nenhum documento está carregado          -->
+        <!-- ======================================================== -->
+        <div id="centerEmptyStage">
+          
+          <!-- DROPZONE LIMPA (SEM SELETOR DE FERRAMENTAS ACIMA E SEM TEXTO SOBERANIA) -->
+          <div class="card-dropzone-section">
+            <div class="card-header-bar">
+              <div>
+                <h1 class="section-headline">Upload de Processos e Documentos</h1>
+              </div>
+            </div>
+
+            <div class="dropzone-box" id="dropzoneBox" onclick="simulateFileUpload()">
+              <div class="dropzone-icon-wrap">
+                <svg viewBox="0 0 24 24">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+              </div>
+              <div class="dropzone-title">Arraste autos de processo, PDFs ou imagens aqui</div>
+              <div class="dropzone-subtitle">
+                Suporte a PDF (digital ou escaneado), TIFF, PNG e JPEG &bull; Lotes de até 5.000 páginas &bull; Streaming a cada 50 pgs
+              </div>
+              <div class="dropzone-actions" onclick="event.stopPropagation()">
+                <button class="btn-primary" onclick="simulateFileUpload()">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                    <polyline points="14 2 14 8 20 8"></polyline>
+                  </svg>
+                  Selecionar Arquivos
+                </button>
+                <button class="btn-secondary" onclick="simulateFolderUpload()">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                  </svg>
+                  Processar Pasta Inteira
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- HISTÓRICO DE DOCUMENTOS (Inspirado na Referência 2) -->
+          <div class="card-history-section">
+            <div class="history-controls">
+              <div>
+                <h2 class="section-headline">Histórico Recente de Documentos</h2>
+              </div>
+
+              <div class="filter-tabs">
+                <button class="filter-tab active" onclick="filterHistory('todos', this)">Todos (28)</button>
+                <button class="filter-tab" onclick="filterHistory('concluido', this)">Concluídos (24)</button>
+                <button class="filter-tab" onclick="filterHistory('atencao', this)">Com Alertas (3)</button>
+                <button class="filter-tab" onclick="filterHistory('em-andamento', this)">Em Fila (1)</button>
+              </div>
+            </div>
+
+            <div class="table-container">
+              <table class="history-table" id="historyTable">
+                <thead>
+                  <tr>
+                    <th style="width: 50px;">ID</th>
+                    <th>Processo / Documento</th>
+                    <th style="width: 80px;">Páginas</th>
+                    <th style="width: 90px;">Tamanho</th>
+                    <th style="width: 130px;">Data</th>
+                    <th style="width: 125px;">Status</th>
+                    <th style="width: 140px; text-align: center;">Ações</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr data-status="concluido" onclick="openDocumentInViewer('SEI-050012/2026_Contrato_Merenda.pdf', 142)">
+                    <td style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-muted);">#048</td>
+                    <td>
+                      <div class="file-name-cell">
+                        <div class="file-icon-pdf">PDF</div>
+                        <div>
+                          <div>SEI-050012/2026_Contrato_Merenda.pdf</div>
+                          <span style="font-size: 11px; color: var(--text-muted); font-weight: 400;">SME &bull; Alimentação Escolar</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td>142 pgs</td>
+                    <td>18.4 MB</td>
+                    <td style="font-size: 11.5px; color: var(--text-muted);">Hoje 09:42</td>
+                    <td>
+                      <span class="status-tag concluido">
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                        Concluído
+                      </span>
+                    </td>
+                    <td style="text-align: center;" onclick="event.stopPropagation()">
+                      <button class="btn-table-action" onclick="openDocumentInViewer('SEI-050012/2026_Contrato_Merenda.pdf', 142)">Visualizar</button>
+                      <button class="btn-table-action" onclick="showToast('Exportando planilha compatível com =SOMA()...')">Excel</button>
+                    </td>
+                  </tr>
+
+                  <tr data-status="atencao" onclick="openDocumentInViewer('Prestacao_Contas_SMS_2026_Lote01.pdf', 380)">
+                    <td style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-muted);">#047</td>
+                    <td>
+                      <div class="file-name-cell">
+                        <div class="file-icon-pdf">PDF</div>
+                        <div>
+                          <div>Prestacao_Contas_SMS_2026_Lote01.pdf</div>
+                          <span style="font-size: 11px; color: var(--text-muted); font-weight: 400;">SMS &bull; Despesas Hospitalares</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td>380 pgs</td>
+                    <td>45.1 MB</td>
+                    <td style="font-size: 11.5px; color: var(--text-muted);">Hoje 08:15</td>
+                    <td>
+                      <span class="status-tag atencao">
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"></polygon><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                        3 Alertas OCR
+                      </span>
+                    </td>
+                    <td style="text-align: center;" onclick="event.stopPropagation()">
+                      <button class="btn-table-action" onclick="setRightState('error'); showToast('Carregando 3 alertas do lote no painel direito.');">Revisar</button>
+                      <button class="btn-table-action" onclick="openDocumentInViewer('Prestacao_Contas_SMS_2026_Lote01.pdf', 380)">Visualizar</button>
+                    </td>
+                  </tr>
+
+                  <tr data-status="concluido" onclick="openDocumentInViewer('Folha_Pagamento_ADM_Lote04.pdf', 94)">
+                    <td style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-muted);">#046</td>
+                    <td>
+                      <div class="file-name-cell">
+                        <div class="file-icon-pdf">PDF</div>
+                        <div>
+                          <div>Folha_Pagamento_ADM_Lote04.pdf</div>
+                          <span style="font-size: 11px; color: var(--text-muted); font-weight: 400;">AuditNER &bull; LGPD Sanitizado</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td>94 pgs</td>
+                    <td>12.8 MB</td>
+                    <td style="font-size: 11.5px; color: var(--text-muted);">Ontem 17:30</td>
+                    <td>
+                      <span class="status-tag concluido">
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                        Tarjado OK
+                      </span>
+                    </td>
+                    <td style="text-align: center;" onclick="event.stopPropagation()">
+                      <button class="btn-table-action" onclick="openDocumentInViewer('Folha_Pagamento_ADM_Lote04.pdf', 94)">Visualizar</button>
+                      <button class="btn-table-action" onclick="showToast('Baixando PDF pesquisável com tarjas irreversíveis.')">Baixar PDF</button>
+                    </td>
+                  </tr>
+
+                  <tr data-status="em-andamento" onclick="setRightState('processing')">
+                    <td style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-muted);">#045</td>
+                    <td>
+                      <div class="file-name-cell">
+                        <div class="file-icon-pdf">PDF</div>
+                        <div>
+                          <div>Nota_Empenho_Obras_Transolimpica.pdf</div>
+                          <span style="font-size: 11px; color: var(--text-muted); font-weight: 400;">Demonstrativo Orçamentário e Financeiro</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td>12 pgs</td>
+                    <td>3.2 MB</td>
+                    <td style="font-size: 11.5px; color: var(--text-muted);">Ontem 15:10</td>
+                    <td>
+                      <span class="status-tag em-andamento">
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                        Chunk 1/1
+                      </span>
+                    </td>
+                    <td style="text-align: center;" onclick="event.stopPropagation()">
+                      <button class="btn-table-action" onclick="setRightState('processing')">Ver Fila</button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- ======================================================== -->
+        <!-- ESTADO CENTRAL 2: VIEWER STAGE (DOCUMENTO ABERTO)        -->
+        <!-- Substitui o dropzone e o histórico na tela inteira       -->
+        <!-- ======================================================== -->
+        <div id="centerViewerStage">
+          
+          <!-- TOOLBAR SUPERIOR DO VISUALIZADOR (AGENT.md seção 3.2) -->
+          <div class="viewer-toolbar">
+            <div class="viewer-file-meta">
+              <div class="file-icon-pdf">PDF</div>
+              <div>
+                <strong id="viewerFileName" style="font-size: 13.5px; color: var(--grafite);">SEI-050012/2026_Contrato_Merenda.pdf</strong>
+                <div style="font-size: 11px; color: var(--text-muted);">
+                  <span id="viewerFilePages">142 páginas</span> &bull; 18.4 MB &bull; SHA-256 Verificado
+                </div>
+              </div>
+            </div>
+
+            <!-- AÇÕES DO CABEÇALHO LADO A LADO À DIREITA -->
+            <div class="viewer-toolbar-actions">
+              <!-- GRUPO DE PAGINAÇÃO -->
+              <div class="viewer-center-controls">
+                <button class="viewer-btn-icon" title="Página Anterior" onclick="prevPage()">‹</button>
+                <span style="font-size: 12px; font-weight: 600; padding: 0 4px;" id="viewerPageCounter">Pág. 1 / 142</span>
+                <button class="viewer-btn-icon" title="Próxima Página" onclick="nextPage()">›</button>
+              </div>
+
+              <!-- GRUPO DE ZOOM -->
+              <div class="viewer-center-controls">
+                <button class="viewer-btn-icon" title="Diminuir Zoom" onclick="zoomOut()">−</button>
+                <span style="font-size: 12px; font-weight: 600; padding: 0 4px;" id="viewerZoomLabel">100%</span>
+                <button class="viewer-btn-icon" title="Aumentar Zoom" onclick="zoomIn()">+</button>
+                <button class="viewer-btn-icon" title="Ajustar à Prancha" onclick="resetZoom()">⤢</button>
+              </div>
+
+              <!-- BOTÃO DE VER GRID -->
+              <button class="viewer-grid-btn" id="btnToggleGrid" onclick="toggleGridView()" title="Alternar entre visualização de prancha e grade de miniaturas">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="3" width="7" height="7"></rect>
+                  <rect x="14" y="3" width="7" height="7"></rect>
+                  <rect x="14" y="14" width="7" height="7"></rect>
+                  <rect x="3" y="14" width="7" height="7"></rect>
+                </svg>
+                <span id="btnToggleGridLabel">Ver Grid</span>
+              </button>
+
+              <!-- BOTÃO DE FECHAR DOCUMENTO -->
+              <button class="viewer-close-btn" onclick="closeDocumentViewer()" title="Fechar este documento e voltar à tela inicial">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                Fechar Documento
+              </button>
+            </div>
+          </div>
+
+          <!-- PALCO CENTRAL DE DOCUMENTOS A4 (a4-document-stage) -->
+          <div class="viewer-canvas-scroll" id="viewerCanvas">
+            
+            <div class="a4-paper-sheet" id="a4PaperSheet">
+              <div>
+                <!-- CABEÇALHO OFICIAL DO PROCESSO MUNICIPAL -->
+                <div class="sheet-official-header">
+                  <div class="sheet-republic-text">Prefeitura da Cidade do Rio de Janeiro</div>
+                  <div class="sheet-cgm-sub">Secretaria Municipal de Educação &bull; SME &bull; Controladoria Geral do Município (CGM-Rio)</div>
+                  <div style="font-size: 11px; font-weight: 700; margin-top: 6px; color: var(--laranja);">PROCESSO ADMINISTRATIVO SEI Nº 05/001.248/2026</div>
+                </div>
+
+                <!-- CORPO DO DOCUMENTO COM TRECHOS OCR RECONHECIDOS -->
+                <div class="sheet-body-content">
+                  <p style="margin-bottom: 12px;">
+                    <strong>TERMO DE CONTRATO ADMINISTRATIVO Nº 042/2026</strong> celebrado entre o Município do Rio de Janeiro, por intermédio da SME, e a sociedade empresária contratada para fornecimento de gêneros alimentícios e merenda escolar.
+                  </p>
+
+                  <p style="margin-bottom: 12px;">
+                    <strong>CLÁUSULA PRIMEIRA (DO OBJETO):</strong> O presente instrumento tem por objeto a prestação de serviços continuados de nutrição escolar, atendendo a 248 unidades da rede municipal de ensino durante o ano letivo de 2026.
+                  </p>
+
+                  <!-- TABELA DEMONSTRATIVA DENTRO DO DOCUMENTO -->
+                  <table class="sheet-table-sample">
+                    <thead>
+                      <tr>
+                        <th>Item</th>
+                        <th>Especificação do Lote</th>
+                        <th>Qtd.</th>
+                        <th>Valor Unitário (R$)</th>
+                        <th>Valor Total (R$)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td>01</td>
+                        <td>Gêneros não perecíveis (Arroz Tipo 1, Feijão Preto)</td>
+                        <td>12.500 kg</td>
+                        <td>R$ 6,80</td>
+                        <td>R$ 85.000,00</td>
+                      </tr>
+                      <tr>
+                        <td>02</td>
+                        <td>Hortifrúti e Proteínas congeladas</td>
+                        <td>8.400 kg</td>
+                        <td>R$ 14,50</td>
+                        <td>R$ 121.800,00</td>
+                      </tr>
+                      <tr style="font-weight: 700; background: var(--bg-sunken);">
+                        <td colspan="4">TOTAL DO LOTE EXTRATIFICADO (=SOMA)</td>
+                        <td style="color: #2b8235;">R$ 206.800,00</td>
+                      </tr>
+                    </tbody>
+                  </table>
+
+                  <p style="margin-bottom: 8px;">
+                    <span class="ocr-layer-highlight" title="Camada de texto invisível OCR (GlyphLessFont) ativa sobre a folha original">
+                      Atesto para os devidos fins que o processo de empenho e liquidação orçamentária atende a todos os critérios da Lei Municipal nº 9.430.
+                    </span>
+                  </p>
+                </div>
+              </div>
+
+              <!-- CARIMBO DE CONFORMIDADE E ASSINATURA -->
+              <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 30px;">
+                <div class="sheet-stamp-box">
+                  <strong>CGM-RIO &bull; AUDITORIA GERAL</strong><br>
+                  CONFERÊNCIA DOCUMENTAL LOCAL<br>
+                  Integridade SHA-256 Confirmada<br>
+                  Matrícula: 48.912-4
+                </div>
+
+                <div style="text-align: center; border-top: 1px solid #94a3b8; width: 220px; padding-top: 6px; font-size: 11px;">
+                  Gestor de Contratos &bull; SME-Rio<br>
+                  Assinatura Eletrônica SEI
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+          <!-- PALCO DE GRADE DE PÁGINAS DO DOCUMENTO (GRID VIEW) -->
+          <div class="viewer-grid-canvas" id="viewerGridCanvas">
+            <!-- Pág 1 -->
+            <div class="page-grid-card active-page" onclick="selectPageFromGrid(1)" id="gridPageCard-1" title="Clique para abrir a folha 1 na prancha A4">
+              <div class="page-thumb-preview">
+                <div class="thumb-skeleton-header"></div>
+                <div class="thumb-skeleton-line"></div>
+                <div class="thumb-skeleton-line short"></div>
+                <div class="thumb-skeleton-table">
+                  <div class="thumb-skeleton-cell"></div>
+                  <div class="thumb-skeleton-cell"></div>
+                  <div class="thumb-skeleton-cell"></div>
+                  <div class="thumb-skeleton-cell"></div>
+                </div>
+                <div class="thumb-skeleton-line accent"></div>
+                <div class="thumb-skeleton-line short"></div>
+              </div>
+              <div class="page-card-footer">
+                <span class="page-number-label">Pág. 1</span>
+                <span class="page-type-tag tag-active">Atual &bull; Contrato</span>
+              </div>
+            </div>
+
+            <!-- Pág 2 -->
+            <div class="page-grid-card" onclick="selectPageFromGrid(2)" id="gridPageCard-2" title="Clique para abrir a folha 2 na prancha A4">
+              <div class="page-thumb-preview">
+                <div class="thumb-skeleton-header"></div>
+                <div class="thumb-skeleton-line"></div>
+                <div class="thumb-skeleton-line"></div>
+                <div class="thumb-skeleton-line short"></div>
+                <div class="thumb-skeleton-line"></div>
+                <div class="thumb-skeleton-line short"></div>
+              </div>
+              <div class="page-card-footer">
+                <span class="page-number-label">Pág. 2</span>
+                <span class="page-type-tag">Dotação</span>
+              </div>
+            </div>
+
+            <!-- Pág 3 -->
+            <div class="page-grid-card" onclick="selectPageFromGrid(3)" id="gridPageCard-3" title="Clique para abrir a folha 3 na prancha A4">
+              <div class="page-thumb-preview">
+                <div class="thumb-skeleton-header"></div>
+                <div class="thumb-skeleton-table">
+                  <div class="thumb-skeleton-cell"></div>
+                  <div class="thumb-skeleton-cell"></div>
+                  <div class="thumb-skeleton-cell"></div>
+                  <div class="thumb-skeleton-cell"></div>
+                  <div class="thumb-skeleton-cell"></div>
+                  <div class="thumb-skeleton-cell"></div>
+                </div>
+                <div class="thumb-skeleton-line short"></div>
+              </div>
+              <div class="page-card-footer">
+                <span class="page-number-label">Pág. 3</span>
+                <span class="page-type-tag">Tabela / Preços</span>
+              </div>
+            </div>
+
+            <!-- Pág 4 -->
+            <div class="page-grid-card" onclick="selectPageFromGrid(4)" id="gridPageCard-4" title="Clique para abrir a folha 4 na prancha A4">
+              <div class="page-thumb-preview">
+                <div class="thumb-skeleton-header"></div>
+                <div class="thumb-skeleton-table">
+                  <div class="thumb-skeleton-cell"></div>
+                  <div class="thumb-skeleton-cell"></div>
+                  <div class="thumb-skeleton-cell"></div>
+                  <div class="thumb-skeleton-cell"></div>
+                </div>
+                <div class="thumb-skeleton-line"></div>
+              </div>
+              <div class="page-card-footer">
+                <span class="page-number-label">Pág. 4</span>
+                <span class="page-type-tag">Despesas</span>
+              </div>
+            </div>
+
+            <!-- Pág 5 -->
+            <div class="page-grid-card" onclick="selectPageFromGrid(5)" id="gridPageCard-5" title="Clique para abrir a folha 5 na prancha A4">
+              <div class="page-thumb-preview">
+                <div class="thumb-skeleton-header"></div>
+                <div class="thumb-skeleton-line"></div>
+                <div class="thumb-skeleton-line"></div>
+                <div class="thumb-skeleton-line accent"></div>
+                <div class="thumb-skeleton-line short"></div>
+              </div>
+              <div class="page-card-footer">
+                <span class="page-number-label">Pág. 5</span>
+                <span class="page-type-tag">Despacho SEI</span>
+              </div>
+            </div>
+
+            <!-- Pág 6 -->
+            <div class="page-grid-card" onclick="selectPageFromGrid(6)" id="gridPageCard-6" title="Clique para abrir a folha 6 na prancha A4">
+              <div class="page-thumb-preview">
+                <div class="thumb-skeleton-header"></div>
+                <div class="thumb-skeleton-line"></div>
+                <div class="thumb-skeleton-line"></div>
+                <div class="thumb-skeleton-line short"></div>
+                <div class="thumb-skeleton-line"></div>
+              </div>
+              <div class="page-card-footer">
+                <span class="page-number-label">Pág. 6</span>
+                <span class="page-type-tag">Termo Ref.</span>
+              </div>
+            </div>
+
+            <!-- Pág 7 -->
+            <div class="page-grid-card" onclick="selectPageFromGrid(7)" id="gridPageCard-7" title="Clique para abrir a folha 7 na prancha A4">
+              <div class="page-thumb-preview">
+                <div class="thumb-skeleton-header"></div>
+                <div class="thumb-skeleton-line short"></div>
+                <div class="thumb-skeleton-line"></div>
+                <div class="thumb-skeleton-line short"></div>
+                <div class="thumb-skeleton-line accent"></div>
+              </div>
+              <div class="page-card-footer">
+                <span class="page-number-label">Pág. 7</span>
+                <span class="page-type-tag">Atestado</span>
+              </div>
+            </div>
+
+            <!-- Pág 8 -->
+            <div class="page-grid-card" onclick="selectPageFromGrid(8)" id="gridPageCard-8" title="Clique para abrir a folha 8 na prancha A4">
+              <div class="page-thumb-preview">
+                <div class="thumb-skeleton-header"></div>
+                <div class="thumb-skeleton-line"></div>
+                <div class="thumb-skeleton-line short"></div>
+                <div class="thumb-skeleton-line"></div>
+              </div>
+              <div class="page-card-footer">
+                <span class="page-number-label">Pág. 8</span>
+                <span class="page-type-tag">Certidões</span>
+              </div>
+            </div>
+
+            <!-- Pág 9 -->
+            <div class="page-grid-card" onclick="selectPageFromGrid(9)" id="gridPageCard-9" title="Clique para abrir a folha 9 na prancha A4">
+              <div class="page-thumb-preview">
+                <div class="thumb-skeleton-header"></div>
+                <div class="thumb-skeleton-table">
+                  <div class="thumb-skeleton-cell"></div>
+                  <div class="thumb-skeleton-cell"></div>
+                  <div class="thumb-skeleton-cell"></div>
+                  <div class="thumb-skeleton-cell"></div>
+                </div>
+                <div class="thumb-skeleton-line accent"></div>
+              </div>
+              <div class="page-card-footer">
+                <span class="page-number-label">Pág. 9</span>
+                <span class="page-type-tag">Nota Empenho</span>
+              </div>
+            </div>
+
+            <!-- Pág 10 -->
+            <div class="page-grid-card" onclick="selectPageFromGrid(10)" id="gridPageCard-10" title="Clique para abrir a folha 10 na prancha A4">
+              <div class="page-thumb-preview">
+                <div class="thumb-skeleton-header"></div>
+                <div class="thumb-skeleton-line"></div>
+                <div class="thumb-skeleton-line"></div>
+                <div class="thumb-skeleton-line short"></div>
+                <div class="thumb-skeleton-line"></div>
+              </div>
+              <div class="page-card-footer">
+                <span class="page-number-label">Pág. 10</span>
+                <span class="page-type-tag">Parecer SUBAC</span>
+              </div>
+            </div>
+
+            <!-- Pág 11 -->
+            <div class="page-grid-card" onclick="selectPageFromGrid(11)" id="gridPageCard-11" title="Clique para abrir a folha 11 na prancha A4">
+              <div class="page-thumb-preview">
+                <div class="thumb-skeleton-header"></div>
+                <div class="thumb-skeleton-line"></div>
+                <div class="thumb-skeleton-line short"></div>
+                <div class="thumb-skeleton-line"></div>
+              </div>
+              <div class="page-card-footer">
+                <span class="page-number-label">Pág. 11</span>
+                <span class="page-type-tag">Notificação</span>
+              </div>
+            </div>
+
+            <!-- Pág 12 -->
+            <div class="page-grid-card" onclick="selectPageFromGrid(12)" id="gridPageCard-12" title="Clique para abrir a folha 12 na prancha A4">
+              <div class="page-thumb-preview">
+                <div class="thumb-skeleton-header"></div>
+                <div class="thumb-skeleton-line short"></div>
+                <div class="thumb-skeleton-line accent"></div>
+                <div class="thumb-skeleton-line short"></div>
+                <div class="thumb-skeleton-table">
+                  <div class="thumb-skeleton-cell"></div>
+                  <div class="thumb-skeleton-cell"></div>
+                </div>
+              </div>
+              <div class="page-card-footer">
+                <span class="page-number-label">Pág. 12</span>
+                <span class="page-type-tag">Carimbos</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- BARRA DE STATUS INFERIOR DO VISUALIZADOR -->
+          <div class="viewer-bottom-bar">
+            <div>
+              <span>Resolução Nativa: 300 DPI</span> &bull; 
+              <span>Dimensões: 210 x 297 mm (A4 ISO 216)</span> &bull; 
+              <span>Camada Invisível: <strong>GlyphLessFont render_mode=3</strong></span>
+            </div>
+            <div>
+              <span>Zoom Atual: <strong id="bottomZoomIndicator">100%</strong></span>
+            </div>
+          </div>
+
+        </div>
+
+      </section>
+
+      <!-- 3. SIDEBAR DIREITA: CATÁLOGO vs PAINEL CONTEXTUAL (TROCA IN-PLACE) -->
+      <aside class="panel-right-sidebar">
+
+        <!-- ======================================================== -->
+        <!-- ESTADO 1: CATÁLOGO DE AÇÕES (COMO ESTAVA ANTES)          -->
+        <!-- Todas as caixas em cor neutra sem ser laranja            -->
+        <!-- ======================================================== -->
+        <div id="rightCatalogueState">
+          <div>
+            <h2 class="catalogue-headline">Ações Especializadas</h2>
+            <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 6px; margin-bottom: 12px;">
+              Clique em uma ferramenta para abrir suas configurações:
+            </div>
+
+            <div class="tools-vertical-list">
+              <!-- CARD 1: OCR HÍBRIDO (COR NEUTRA, SEM LARANJA) -->
+              <div class="tool-action-card" onclick="openToolConfig('ocr')">
+                <div class="tool-action-top">
+                  <div class="tool-action-title">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--laranja)" stroke-width="2.5"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M7 8h10M7 12h10M7 16h6"></path></svg>
+                    OCR Inteligente Híbrido
+                  </div>
+                  <span class="badge-tag-rec">Recomendado</span>
+                </div>
+                <div class="tool-action-desc">
+                  Tesseract 5 + NuExtract3 / Qwen3-VL com camada invisível lossless (PDF/A).
+                </div>
+              </div>
+
+              <!-- CARD 2: TRANSCRIÇÃO IA -->
+              <div class="tool-action-card" onclick="openToolConfig('local-ai')">
+                <div class="tool-action-top">
+                  <div class="tool-action-title">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--azul)" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path></svg>
+                    Transcrição com IA
+                  </div>
+                </div>
+                <div class="tool-action-desc">
+                  Reconhecimento de manuscritos, carimbos e rubricas sob as 8 regras institucionais CGM.
+                </div>
+              </div>
+
+              <!-- CARD 3: EXTRAIR TABELAS -->
+              <div class="tool-action-card" onclick="openToolConfig('tables')">
+                <div class="tool-action-top">
+                  <div class="tool-action-title">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--verde)" stroke-width="2.5"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="3" x2="9" y2="21"></line></svg>
+                    Extrair Tabelas
+                  </div>
+                </div>
+                <div class="tool-action-desc">
+                  Detecção morfológica Lattice/Stream com valores em float IEEE-754 e fórmula =SOMA().
+                </div>
+              </div>
+
+              <!-- CARD 4: AUDITNER & LGPD -->
+              <div class="tool-action-card" onclick="openToolConfig('auditner')">
+                <div class="tool-action-top">
+                  <div class="tool-action-title">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--amarelo)" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                    AuditNER & LGPD
+                  </div>
+                </div>
+                <div class="tool-action-desc">
+                  Validação Módulo 11 (CPF/CNPJ), detecção de valores monetários e tarjamento digital.
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- RESUMO DA SESSÃO ATUAL (APENAS DOCUMENTOS AUDITADOS E PÁGINAS PROCESSADAS) -->
+          <div class="audit-summary-box">
+            <div class="audit-summary-title">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+              Resumo da Sessão Atual
+            </div>
+            <div class="summary-grid">
+              <div class="summary-metric">
+                <div class="metric-value">72</div>
+                <div class="metric-label">Documentos Auditados</div>
+              </div>
+              <div class="summary-metric">
+                <div class="metric-value">1.450</div>
+                <div class="metric-label">Páginas Processadas</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ======================================================== -->
+        <!-- ESTADO 2: PAINEL CONTEXTUAL DE CONFIGURAÇÃO (SUBSTITUIÇÃO)-->
+        <!-- Ativado in-place ao clicar em uma das ações              -->
+        <!-- ======================================================== -->
+        <div id="rightConfigState">
+          
+          <!-- TOPO DO PAINEL (APENAS BOTÃO VOLTAR, SEM TEXTO À DIREITA) -->
+          <div class="config-panel-top">
+            <button class="btn-back-catalogue" onclick="closeToolConfig()" title="Voltar ao catálogo de ações">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+              Todas as Ferramentas
+            </button>
+          </div>
+
+          <!-- CORPO ROLÁVEL COM OS FORMULÁRIOS CONFORME O APP -->
+          <div class="config-body-scroll">
+            
+            <!-- TÍTULO DA FERRAMENTA SELECIONADA -->
+            <div>
+              <h3 style="font-family: 'Hepta Slab', serif; font-size: 16px; color: var(--grafite); text-transform: uppercase;" id="configToolTitle">
+                OCR Inteligente Híbrido
+              </h3>
+              <p style="font-size: 11.5px; color: var(--text-muted); margin-top: 2px;" id="configToolSubtitle">
+                Pipeline unificado de OCR e geração de PDF/A pesquisável
+              </p>
+            </div>
+
+            <!-- SELETOR DE MODELOS DE IA LOCAL: APENAS VLMS (Nuextract3 e Qwen3-vl) SEM ASPAS -->
+            <div class="form-group">
+              <label class="form-label">
+                <span>Modelo de IA Local:</span>
+              </label>
+              <select class="form-select" id="comboAiModel" onchange="onModelSelectionChanged()">
+                <option value="nuextract3" selected>Nuextract3</option>
+                <option value="qwen3_4b">Qwen3-vl</option>
+              </select>
+            </div>
+
+            <!-- CHECKBOX DE THINKING MODE -->
+            <label class="checkbox-item" id="chkThinkingWrapper">
+              <input type="checkbox" id="chkThinkingMode" checked>
+              <span><strong>Modo de Raciocínio Profundo</strong> (Thinking Mode — temp=0.6)</span>
+            </label>
+
+            <!-- SELETOR DE PÁGINAS A PROCESSAR (CAMPO DE INTERVALO SÓ APARECE QUANDO SELECIONADO) -->
+            <div class="form-group" style="margin-top: 4px;">
+              <label class="form-label">Páginas a Processar:</label>
+              <select class="form-select" id="pageScopeSelect" onchange="onPageScopeChanged()">
+                <option value="all" selected>Todas as páginas do documento</option>
+                <option value="current">Apenas a folha atual</option>
+                <option value="custom">Páginas / Intervalo específico</option>
+              </select>
+              <input type="text" class="form-input" id="pageRangeInput" placeholder="Ex: 1-5, 8, 12-15" style="display: none; margin-top: 6px;">
+            </div>
+
+            <!-- FORMULÁRIO ESPECÍFICO DE CADA FERRAMENTA -->
+            <div id="toolSpecificOptions">
+              
+              <!-- 1. OPÇÕES DE OCR -->
+              <div id="opts-ocr">
+                <!-- MOTOR DE RECONHECIMENTO ESTILO SEGMENTED CONTROL DE referencia_painel2.jpg -->
+                <div class="form-group" style="margin-top: 6px;">
+                  <label class="form-label">Motor de Reconhecimento:</label>
+                  <div class="segmented-control" id="motorSegmentedControl">
+                    <button type="button" class="segment-btn active" onclick="setMotorSegment(this, 'hybrid')">Híbrido (Tesseract + IA)</button>
+                    <button type="button" class="segment-btn" onclick="setMotorSegment(this, 'fast')">Rápido</button>
+                    <button type="button" class="segment-btn" onclick="setMotorSegment(this, 'accurate')">Precisão</button>
+                  </div>
+                </div>
+
+                <div class="form-group" style="margin-top: 8px;">
+                  <label class="form-label">Idioma do Documento:</label>
+                  <select class="form-select">
+                    <option selected>Português (Brasil)</option>
+                    <option>Inglês</option>
+                  </select>
+                </div>
+
+                <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 10px;">
+                  <label class="checkbox-item">
+                    <input type="checkbox" checked>
+                    <span>Detectar manuscritos, carimbos e assinaturas</span>
+                  </label>
+                  <label class="checkbox-item">
+                    <input type="checkbox" checked>
+                    <span>Corrigir inclinação e rotação (Auto-deskew)</span>
+                  </label>
+                  <label class="checkbox-item">
+                    <input type="checkbox" checked>
+                    <span>Compatibilidade estrita PDF/A-2b (Lossless)</span>
+                  </label>
+                </div>
+              </div>
+
+              <!-- 2. OPÇÕES DE TRANSCRIÇÃO IA -->
+              <div id="opts-local-ai" style="display: none;">
+                <div class="form-group" style="margin-top: 6px;">
+                  <label class="form-label">Diretrizes Institucionais CGM-Rio (8 Regras):</label>
+                  <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 4px;">
+                    <label class="checkbox-item">
+                      <input type="checkbox" checked>
+                      <span>Transcrever rubricas e assinaturas com carimbo temporal</span>
+                    </label>
+                    <label class="checkbox-item">
+                      <input type="checkbox" checked>
+                      <span>Extrair despachos SEI e números de processo</span>
+                    </label>
+                    <label class="checkbox-item">
+                      <input type="checkbox" checked>
+                      <span>Identificar matrículas e cargos funcionais</span>
+                    </label>
+                    <label class="checkbox-item">
+                      <input type="checkbox">
+                      <span>Gerar extrato executivo de conformidade</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="form-group" style="margin-top: 8px;">
+                  <label class="form-label">Formato Estruturado:</label>
+                  <select class="form-select">
+                    <option selected>Markdown (.md) Estruturado com Tabelas</option>
+                    <option>JSON Schema Estruturado</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- 3. OPÇÕES DE TABELAS -->
+              <div id="opts-tables" style="display: none;">
+                <div class="form-group" style="margin-top: 6px;">
+                  <label class="form-label">Método de Detecção:</label>
+                  <div class="segmented-control">
+                    <button type="button" class="segment-btn active" onclick="setSegment(this)">Grade (Lattice)</button>
+                    <button type="button" class="segment-btn" onclick="setSegment(this)">Aberta (Stream)</button>
+                  </div>
+                </div>
+
+                <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 8px;">
+                  <label class="checkbox-item">
+                    <input type="checkbox" checked disabled>
+                    <span>Converter moeda BRL em float IEEE-754 (=SOMA())</span>
+                  </label>
+                  <label class="checkbox-item">
+                    <input type="checkbox" checked>
+                    <span>Inserir linha de Total Geral ao final</span>
+                  </label>
+                  <label class="checkbox-item">
+                    <input type="checkbox" checked>
+                    <span>Mesclar células idênticas e spans detectados</span>
+                  </label>
+                </div>
+              </div>
+
+              <!-- 4. OPÇÕES DE AUDITNER & LGPD -->
+              <div id="opts-auditner" style="display: none;">
+                <div class="form-group" style="margin-top: 6px;">
+                  <label class="form-label">Entidades Processuais a Mapear:</label>
+                  <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 4px;">
+                    <label class="checkbox-item">
+                      <input type="checkbox" checked>
+                      <span>CPFs com Validação Módulo 11 da Receita Federal</span>
+                    </label>
+                    <label class="checkbox-item">
+                      <input type="checkbox" checked>
+                      <span>CNPJs Institucionais e Fornecedores</span>
+                    </label>
+                    <label class="checkbox-item">
+                      <input type="checkbox" checked>
+                      <span>Valores Monetários em Reais (R$)</span>
+                    </label>
+                    <label class="checkbox-item">
+                      <input type="checkbox" checked>
+                      <span>Datas e Períodos de Competência</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="form-group" style="margin-top: 8px;">
+                  <label class="form-label">Ação de Tratamento LGPD:</label>
+                  <div class="segmented-control">
+                    <button type="button" class="segment-btn active" onclick="setSegment(this)">Tarjamento Irreversível</button>
+                    <button type="button" class="segment-btn" onclick="setSegment(this)">Realce Visual</button>
+                  </div>
+                </div>
+              </div>
+
+            </div>
+
+            <!-- SELETOR DE LOCAL DE SALVAMENTO COM ÍCONE DE PASTA -->
+            <div class="form-group" style="margin-top: 8px;">
+              <label class="form-label">Local de Salvamento (Saída):</label>
+              <div style="display: flex; gap: 6px; align-items: center;">
+                <input type="text" class="form-input" placeholder="Mesma pasta do arquivo original (padrão)" style="font-size: 11.5px; flex: 1;">
+                <button type="button" class="btn-icon-folder" title="Escolher pasta de destino" onclick="showToast('Abrindo seletor de pasta local...')">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+          </div>
+
+          <!-- RODAPÉ FIXO DO PAINEL (Cancelar e Executar) -->
+          <div class="config-panel-footer">
+            <button class="btn-cancel-config" onclick="closeToolConfig()">
+              Cancelar
+            </button>
+            <button class="btn-apply-config" id="btnRunTask" onclick="startExecution()">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+              <span>Executar Tarefa</span>
+            </button>
+          </div>
+
+        </div>
+
+        <!-- ======================================================== -->
+        <!-- ESTADO 3: PROCESSANDO (STEPPROGRESS & TELEMETRIA)        -->
+        <!-- ======================================================== -->
+        <div id="rightProcessingState">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <h3 style="font-family: 'Hepta Slab', serif; font-size: 14px; text-transform: uppercase;">
+              Processamento em Lote
+            </h3>
+            <span style="font-size: 13px; font-weight: 700; color: var(--laranja);">68%</span>
+          </div>
+          
+          <div style="font-size: 11.5px; color: var(--text-muted);">
+            Arquivo: <code>SEI-050012/2026_Contrato_Merenda.pdf</code>
+          </div>
+
+          <div class="step-progress-row">
+            <div class="step-seg done" title="1. Preparando"></div>
+            <div class="step-seg done" title="2. OCR Tesseract"></div>
+            <div class="step-seg current" title="3. IA Multimodal"></div>
+            <div class="step-seg" title="4. Gerando PDF/A"></div>
+          </div>
+
+          <div class="step-labels">
+            <span style="color: var(--verde);">1. Prep</span>
+            <span style="color: var(--verde);">2. OCR</span>
+            <span style="color: var(--laranja);">3. IA Local</span>
+            <span>4. PDF/A</span>
+          </div>
+
+          <div style="background: var(--bg-sunken); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px; margin-top: 6px; font-size: 11.5px; display: flex; flex-direction: column; gap: 5px;">
+            <div style="display: flex; justify-content: space-between;">
+              <span>ChunkStreamer:</span>
+              <strong>Lote 1 de 3 (Pág 34 / 50)</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+              <span>Consumo RAM:</span>
+              <strong>342 MB / 2.048 MB</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+              <span>Modelo em Memória:</span>
+              <span>Nuextract3 (mmap)</span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+              <span>Tempo Restante:</span>
+              <strong style="color: var(--azul);">~18 seg</strong>
+            </div>
+          </div>
+
+          <div style="margin-top: auto; display: flex; gap: 8px;">
+            <button class="btn-secondary" style="flex: 1;" onclick="showToast('Processamento pausado.')">Pausar</button>
+            <button class="btn-cancel-config" style="flex: 1;" onclick="cancelExecution()">Cancelar</button>
+          </div>
+        </div>
+
+        <!-- ======================================================== -->
+        <!-- ESTADO 4: ALERTA / ERRO DE AUDITORIA                     -->
+        <!-- ======================================================== -->
+        <div id="rightErrorState">
+          <div class="error-alert-card">
+            <div style="display: flex; align-items: center; gap: 6px; font-weight: 700; margin-bottom: 6px;">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"></polygon><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+              <span>3 Alertas de Confiança</span>
+            </div>
+            <div style="font-size: 11.5px; line-height: 1.4;">
+              O Tesseract identificou trechos manuscritos com índice de confiança &lt; 75% nas folhas 12, 14 e 47.
+            </div>
+          </div>
+
+          <div style="border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px; background: var(--surface); font-size: 12px; display: flex; flex-direction: column; gap: 8px;">
+            <strong>Resolução Recomendada:</strong>
+            <label class="checkbox-item">
+              <input type="radio" name="res" checked>
+              <span>Reanalisar páginas com Nuextract3 (Thinking Mode)</span>
+            </label>
+            <label class="checkbox-item">
+              <input type="radio" name="res">
+              <span>Manter marcação amarela e exportar</span>
+            </label>
+          </div>
+
+          <div style="margin-top: auto; display: flex; gap: 8px;">
+            <button class="btn-secondary" style="flex: 1;" onclick="setRightState('catalogue')">Ignorar</button>
+            <button class="btn-primary" style="flex: 1;" onclick="setRightState('processing'); showToast('Reanalisando páginas com IA...');">Executar</button>
+          </div>
+        </div>
+
+      </aside>
+
+    </section>
+
+    <!-- RODAPÉ INSTITUCIONAL -->
+    <footer style="display: flex; justify-content: space-between; font-size: 11.5px; color: var(--text-muted); padding: 0 4px;">
+      <div>
+        <strong>Controladoria Geral do Município (CGM-Rio)</strong> &bull; Subcontroladoria de Auditoria e Conformidade (SUBAC)
+      </div>
+      <div>
+        AuditPDF &bull; Processamento 100% Offline &bull; Teto Rigoroso de Memória &lt; 2,0 GB
+      </div>
+    </footer>
+
+  </main>
+
+  <!-- TOAST DE FEEDBACK VISUAL REAL (SEM ALERT) -->
+  <div class="toast-notification" id="toastNotification">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--verde)" stroke-width="2.5">
+      <polyline points="20 6 9 17 4 12"></polyline>
+    </svg>
+    <span id="toastMessage">Operação realizada com sucesso.</span>
+  </div>
+
+  <!-- SCRIPT DE INTERATIVIDADE COMPLETO -->
+  <script>
+    // METADADOS DAS FERRAMENTAS
+    const toolsConfig = {
+      'ocr': {
+        title: 'OCR Inteligente Híbrido',
+        subtitle: 'Pipeline unificado de OCR e geração de PDF/A pesquisável'
+      },
+      'local-ai': {
+        title: 'Transcrição com IA',
+        subtitle: 'Modelo multimodal local sob demanda com as 8 diretrizes CGM-Rio'
+      },
+      'tables': {
+        title: 'Extração de Tabelas',
+        subtitle: 'Extração de balancetes para Excel (.xlsx) com tipo float e =SOMA()'
+      },
+      'auditner': {
+        title: 'AuditNER & LGPD',
+        subtitle: 'Validação matemática Módulo 11 (CPF/CNPJ) e tarjamento digital'
+      }
+    };
+
+    let activeTool = 'ocr';
+    let currentZoom = 100;
+    let currentPage = 1;
+    const totalPages = 142;
+    let isGridView = false;
+
+    // 1. ALTERNAR VISÃO CENTRAL (Empty Stage vs Viewer Stage)
+    function setViewMode(mode) {
+      const emptyStage = document.getElementById('centerEmptyStage');
+      const viewerStage = document.getElementById('centerViewerStage');
+
+      if (mode === 'viewer-stage') {
+        emptyStage.style.display = 'none';
+        viewerStage.style.display = 'flex';
+      } else {
+        emptyStage.style.display = 'flex';
+        viewerStage.style.display = 'none';
+      }
+
+      updateSwitcherButtons(mode);
+    }
+
+    // 2. ABERTURA DE DOCUMENTO NO MEIO DA TELA (SUBSTITUI DROPZONE E HISTÓRICO)
+    function openDocumentInViewer(docName, pages) {
+      document.getElementById('viewerFileName').textContent = docName;
+      document.getElementById('viewerFilePages').textContent = `${pages} páginas`;
+      currentPage = 1;
+      updatePageCounter();
+      if (isGridView) {
+        isGridView = false;
+        document.getElementById('viewerCanvas').style.display = 'flex';
+        document.getElementById('viewerGridCanvas').style.display = 'none';
+        const btnGrid = document.getElementById('btnToggleGrid');
+        if (btnGrid) btnGrid.classList.remove('active');
+        const btnGridLabel = document.getElementById('btnToggleGridLabel');
+        if (btnGridLabel) btnGridLabel.textContent = 'Ver Grid';
+      }
+      updateGridActiveCard();
+      setViewMode('viewer-stage');
+      showToast(`Documento ${docName} carregado na prancha de visualização.`);
+    }
+
+    function closeDocumentViewer() {
+      if (isGridView) {
+        isGridView = false;
+        document.getElementById('viewerCanvas').style.display = 'flex';
+        document.getElementById('viewerGridCanvas').style.display = 'none';
+        const btnGrid = document.getElementById('btnToggleGrid');
+        if (btnGrid) btnGrid.classList.remove('active');
+        const btnGridLabel = document.getElementById('btnToggleGridLabel');
+        if (btnGridLabel) btnGridLabel.textContent = 'Ver Grid';
+      }
+      setViewMode('empty-stage');
+      showToast('Documento fechado. Retornado à tela de dropzone e histórico.');
+    }
+
+    // 3. ALTERNAR ESTADOS DA SIDEBAR DIREITA
+    function setRightState(state) {
+      document.getElementById('rightCatalogueState').style.display = 'none';
+      document.getElementById('rightConfigState').style.display = 'none';
+      document.getElementById('rightProcessingState').style.display = 'none';
+      document.getElementById('rightErrorState').style.display = 'none';
+
+      if (state === 'catalogue') {
+        document.getElementById('rightCatalogueState').style.display = 'flex';
+      } else if (state === 'config') {
+        document.getElementById('rightConfigState').style.display = 'flex';
+      } else if (state === 'processing') {
+        document.getElementById('rightProcessingState').style.display = 'flex';
+      } else if (state === 'error') {
+        document.getElementById('rightErrorState').style.display = 'flex';
+      }
+
+      updateSwitcherButtons(state);
+    }
+
+    // 4. ABRIR CONFIGURAÇÃO DA FERRAMENTA (TROCA IN-PLACE NA SIDEBAR DIREITA)
+    function openToolConfig(toolKey) {
+      activeTool = toolKey;
+      const cfg = toolsConfig[toolKey];
+      if (!cfg) return;
+
+      document.getElementById('configToolTitle').textContent = cfg.title;
+      document.getElementById('configToolSubtitle').textContent = cfg.subtitle;
+
+      // Oculta todos os blocos específicos e mostra o selecionado
+      ['ocr', 'local-ai', 'tables', 'auditner'].forEach(k => {
+        const el = document.getElementById(`opts-${k}`);
+        if (el) el.style.display = (k === toolKey) ? 'block' : 'none';
+      });
+
+      setRightState('config');
+      showToast(`Configurando: ${cfg.title}`);
+    }
+
+    function closeToolConfig() {
+      setRightState('catalogue');
+      showToast('Retornado ao catálogo de ferramentas.');
+    }
+
+    // 5. ATUALIZAR STATUS AO SELECIONAR MODELO DE IA NO DROPDOWN
+    function onModelSelectionChanged() {
+      const combo = document.getElementById('comboAiModel');
+      const val = combo.value;
+      const thinkingWrap = document.getElementById('chkThinkingWrapper');
+      const chkThinking = document.getElementById('chkThinkingMode');
+
+      if (val === 'nuextract3') {
+        thinkingWrap.style.opacity = '1';
+        chkThinking.disabled = false;
+        showToast('Modelo Nuextract3 selecionado (Thinking Mode suportado).');
+      } else if (val === 'qwen3_4b') {
+        thinkingWrap.style.opacity = '0.5';
+        chkThinking.disabled = true;
+        chkThinking.checked = false;
+        showToast('Modelo Qwen3-vl selecionado.');
+      }
+    }
+
+    // CONTROLE CONDICIONAL DA CAIXA DE INTERVALO DE PÁGINAS
+    function onPageScopeChanged() {
+      const select = document.getElementById('pageScopeSelect');
+      const input = document.getElementById('pageRangeInput');
+      if (select.value === 'custom') {
+        input.style.display = 'block';
+        input.focus();
+      } else {
+        input.style.display = 'none';
+        input.value = '';
+      }
+    }
+
+    // CONTROLE DOS BOTÕES SEGMENTADOS (Estilo referencia_painel2.jpg)
+    function setMotorSegment(btn, mode) {
+      const parent = btn.parentElement;
+      parent.querySelectorAll('.segment-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      showToast(`Motor definido para: ${btn.textContent}`);
+    }
+
+    function setSegment(btn) {
+      const parent = btn.parentElement;
+      parent.querySelectorAll('.segment-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    }
+
+    // 6. EXECUÇÃO DA TAREFA
+    function startExecution() {
+      setRightState('processing');
+      showToast('Execução iniciada pelo pipeline de streaming...');
+
+      setTimeout(() => {
+        showToast('Processamento concluído com 100% de integridade!');
+        setRightState('catalogue');
+      }, 5000);
+    }
+
+    function cancelExecution() {
+      setRightState('catalogue');
+      showToast('Processamento interrompido. Dados preservados.');
+    }
+
+    // 7. CONTROLES DO VISUALIZADOR DE DOCUMENTO
+    function nextPage() {
+      if (currentPage < totalPages) {
+        currentPage++;
+        updatePageCounter();
+        updateGridActiveCard();
+      }
+    }
+
+    function prevPage() {
+      if (currentPage > 1) {
+        currentPage--;
+        updatePageCounter();
+        updateGridActiveCard();
+      }
+    }
+
+    function updatePageCounter() {
+      document.getElementById('viewerPageCounter').textContent = `Pág. ${currentPage} / ${totalPages}`;
+    }
+
+    function toggleGridView() {
+      const viewerCanvas = document.getElementById('viewerCanvas');
+      const gridCanvas = document.getElementById('viewerGridCanvas');
+      const btnGrid = document.getElementById('btnToggleGrid');
+      const btnGridLabel = document.getElementById('btnToggleGridLabel');
+
+      isGridView = !isGridView;
+
+      if (isGridView) {
+        viewerCanvas.style.display = 'none';
+        gridCanvas.style.display = 'grid';
+        btnGrid.classList.add('active');
+        btnGridLabel.textContent = 'Ver Prancha A4';
+        updateGridActiveCard();
+        showToast('Modo grade ativado: exibindo miniaturas de páginas.');
+      } else {
+        viewerCanvas.style.display = 'flex';
+        gridCanvas.style.display = 'none';
+        btnGrid.classList.remove('active');
+        btnGridLabel.textContent = 'Ver Grid';
+        showToast('Visualização em prancha A4 ativada.');
+      }
+    }
+
+    function selectPageFromGrid(pageNum) {
+      currentPage = pageNum;
+      updatePageCounter();
+
+      // Atualiza o documento simulado conforme a página
+      const sheet = document.getElementById('a4PaperSheet');
+      if (sheet) {
+        const titleEl = sheet.querySelector('.sheet-official-header div:last-child');
+        if (titleEl) {
+          titleEl.textContent = `PROCESSO ADMINISTRATIVO SEI Nº 05/001.248/2026 — FOLHA ${pageNum}`;
+        }
+      }
+
+      // Alterna de volta para a prancha A4
+      isGridView = false;
+      document.getElementById('viewerCanvas').style.display = 'flex';
+      document.getElementById('viewerGridCanvas').style.display = 'none';
+      const btnGrid = document.getElementById('btnToggleGrid');
+      if (btnGrid) btnGrid.classList.remove('active');
+      const btnGridLabel = document.getElementById('btnToggleGridLabel');
+      if (btnGridLabel) btnGridLabel.textContent = 'Ver Grid';
+
+      updateGridActiveCard();
+      showToast(`Página ${pageNum} selecionada na prancha A4.`);
+    }
+
+    function updateGridActiveCard() {
+      document.querySelectorAll('.page-grid-card').forEach(card => {
+        card.classList.remove('active-page');
+        const tag = card.querySelector('.page-type-tag');
+        if (tag && tag.classList.contains('tag-active')) {
+          tag.classList.remove('tag-active');
+          tag.textContent = tag.textContent.replace('Atual • ', '').replace('Atual', 'Contrato');
+        }
+      });
+      const activeCard = document.getElementById(`gridPageCard-${currentPage}`);
+      if (activeCard) {
+        activeCard.classList.add('active-page');
+        const tag = activeCard.querySelector('.page-type-tag');
+        if (tag) {
+          tag.classList.add('tag-active');
+          if (!tag.textContent.includes('Atual')) {
+            tag.textContent = `Atual • ${tag.textContent}`;
+          }
+        }
+      }
+    }
+
+    function zoomIn() {
+      if (currentZoom < 180) {
+        currentZoom += 15;
+        applyZoom();
+      }
+    }
+
+    function zoomOut() {
+      if (currentZoom > 60) {
+        currentZoom -= 15;
+        applyZoom();
+      }
+    }
+
+    function resetZoom() {
+      currentZoom = 100;
+      applyZoom();
+    }
+
+    function applyZoom() {
+      const paper = document.getElementById('a4PaperSheet');
+      paper.style.transform = `scale(${currentZoom / 100})`;
+      paper.style.transformOrigin = 'top center';
+      document.getElementById('viewerZoomLabel').textContent = `${currentZoom}%`;
+      document.getElementById('bottomZoomIndicator').textContent = `${currentZoom}%`;
+    }
+
+    // 8. SIMULAÇÃO DE UPLOAD
+    function simulateFileUpload() {
+      openDocumentInViewer('SEI-050012/2026_Contrato_Merenda.pdf', 142);
+      openToolConfig('ocr');
+    }
+
+    function simulateFolderUpload() {
+      openDocumentInViewer('SEI-050012/2026_Contrato_Merenda.pdf (Lote de 18 arquivos)', 380);
+      openToolConfig('ocr');
+      showToast('Pasta de autos carregada. Abrindo prancha do primeiro processo.');
+    }
+
+    // 9. FILTRO DO HISTÓRICO
+    function filterHistory(status, btn) {
+      document.querySelectorAll('.filter-tab').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+
+      document.querySelectorAll('#historyTable tbody tr').forEach(row => {
+        if (status === 'todos') {
+          row.style.display = '';
+        } else {
+          row.style.display = (row.getAttribute('data-status') === status) ? '' : 'none';
+        }
+      });
+    }
+
+    // 10. TOAST NOTIFICATION
+    let toastTimer;
+    function showToast(msg) {
+      const toast = document.getElementById('toastNotification');
+      document.getElementById('toastMessage').textContent = msg;
+      toast.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.remove('show');
+      }, 3500);
+    }
+
+    // 11. SINCRONIZAÇÃO DOS BOTÕES DO SWITCHER NO TOPO
+    function updateSwitcherButtons(stateKey) {
+      document.querySelectorAll('.btn-state-toggle').forEach(btn => btn.classList.remove('active-state'));
+      const buttons = Array.from(document.querySelectorAll('.btn-state-toggle'));
+      
+      if (stateKey === 'empty-stage') buttons[0]?.classList.add('active-state');
+      if (stateKey === 'viewer-stage') buttons[1]?.classList.add('active-state');
+      if (stateKey === 'ocr' || stateKey === 'config') buttons[2]?.classList.add('active-state');
+      if (stateKey === 'processing') buttons[3]?.classList.add('active-state');
+      if (stateKey === 'error') buttons[4]?.classList.add('active-state');
+    }
+
+    // DRAG AND DROP
+    const dropzone = document.getElementById('dropzoneBox');
+    if (dropzone) {
+      ['dragenter', 'dragover'].forEach(name => {
+        dropzone.addEventListener(name, (e) => {
+          e.preventDefault();
+          dropzone.classList.add('dragover');
+        });
+      });
+      ['dragleave', 'drop'].forEach(name => {
+        dropzone.addEventListener(name, (e) => {
+          e.preventDefault();
+          dropzone.classList.remove('dragover');
+        });
+      });
+      dropzone.addEventListener('drop', (e) => {
+        simulateFileUpload();
+      });
+    }
+  </script>
+
+</body>
+</html>

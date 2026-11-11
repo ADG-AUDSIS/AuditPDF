@@ -402,11 +402,11 @@ class A4DocumentViewer(QScrollArea):
                 rect = QRect(rx, ry, rw, rh)
 
                 if idx == self._active_search_index:
-                    pen = QPen(QColor("#ea580c"), 2)
-                    brush = QBrush(QColor(251, 146, 60, 135))
+                    pen = QPen(QColor("#fc814a"), 2)
+                    brush = QBrush(QColor(252, 129, 74, 130))
                 else:
-                    pen = QPen(QColor("#ca8a04"), 1)
-                    brush = QBrush(QColor(250, 204, 21, 110))
+                    pen = QPen(QColor("#d6c841"), 1)
+                    brush = QBrush(QColor(214, 200, 65, 110))
 
                 painter.setPen(pen)
                 painter.setBrush(brush)
@@ -414,7 +414,7 @@ class A4DocumentViewer(QScrollArea):
 
             # 3. Palavras Selecionadas (self._selected_word_indices)
             pen_sel = QPen(Qt.NoPen)
-            brush_sel = QBrush(QColor(59, 130, 246, 90))
+            brush_sel = QBrush(QColor(61, 90, 128, 85))
             painter.setPen(pen_sel)
             painter.setBrush(brush_sel)
             for i in self._selected_word_indices:
@@ -440,8 +440,8 @@ class A4DocumentViewer(QScrollArea):
                 ry = int(sel_y0 * scale_y)
                 rw = int((sel_x1 - sel_x0) * scale_x)
                 rh = int((sel_y1 - sel_y0) * scale_y)
-                pen_drag = QPen(QColor("#3b82f6"), 1, Qt.DashLine)
-                brush_drag = QBrush(QColor(59, 130, 246, 25))
+                pen_drag = QPen(QColor("#3d5a80"), 1, Qt.DashLine)
+                brush_drag = QBrush(QColor(61, 90, 128, 45))
                 painter.setPen(pen_drag)
                 painter.setBrush(brush_drag)
                 painter.drawRect(QRect(rx, ry, rw, rh))

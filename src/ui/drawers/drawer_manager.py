@@ -65,15 +65,23 @@ class DrawerManager(QWidget):
 
     def show_catalogue(self) -> None:
         """Retorna ao catálogo de ferramentas."""
+        self.setVisible(True)
         self.catalogue.refresh_ram()
         self.stack.setCurrentIndex(0)
         self._animate_panel(self.catalogue)
 
     def open_tool(self, tool_id: str) -> None:
         """Abre os detalhes e parâmetros da ferramenta selecionada."""
+        self.setVisible(True)
         self.details.load_tool(tool_id)
         self.stack.setCurrentIndex(1)
         self._animate_panel(self.details)
+
+    def toggle_visibility(self) -> None:
+        """Alterna a visibilidade da gaveta lateral."""
+        self.setVisible(not self.isVisible())
+        if self.isVisible() and self.stack.currentIndex() == 0:
+            self.catalogue.refresh_ram()
 
     def set_executing_state(self, is_running: bool) -> None:
         """Atualiza o estado de bloqueio do botão de execução."""

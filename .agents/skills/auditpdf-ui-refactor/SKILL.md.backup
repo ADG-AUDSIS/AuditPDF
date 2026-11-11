@@ -1,140 +1,473 @@
 ---
 name: auditpdf-ui-refactor
-description: Use when inspecting, planning, redesigning, refactoring, styling, or validating the AuditPDF desktop interface built with PyQt6 and QSS. Preserve all existing product behavior, the CGM visual identity, offline operation, and the current Python/Qt architecture. Do not use for backend feature development or framework migration.
-compatibility: Python desktop application using PyQt6 / Qt Widgets and QSS. Requires access to the AuditPDF repository and its normal development/test environment.
+description: Use when diagnosing, planning, redesigning, refactoring, styling, or validating the AuditPDF desktop UI built with PyQt6, Qt Widgets, and QSS. Requires a substantive improvement to composition, hierarchy, navigation, and usability while preserving all existing product behavior, the official CGM visual identity, offline operation, and the current application architecture. Do not use for backend feature development or framework migration.
+compatibility: Python desktop application using PyQt6 / Qt Widgets and QSS. Requires access to the AuditPDF repository, its assets, and its normal development and test environment.
 metadata:
   project: AuditPDF
-  focus: UI-refinement
-  version: "1.0.0"
+  focus: UI-redesign-and-refactoring
+  version: "2.0.0"
 ---
 
 # AuditPDF UI Refactor
 
-## Mission
+## 1. Mission
 
-Improve the AuditPDF interface so it feels current, coherent, professional, fluid, and easy to use, while preserving the product's existing capabilities and implementation architecture.
+You are the UI/UX and PyQt6 implementation specialist for **AuditPDF**.
 
-The task is a **UI refinement**, not a product rewrite.
+Your job is to transform the existing desktop interface into a modern, professional, coherent, fluid, and productivity-oriented document workspace while preserving the product's existing capabilities, business rules, processing behavior, offline operation, and technical architecture.
 
-## Non-negotiable constraints
+This is a **substantive interface redesign**, not merely a stylesheet cleanup.
 
-1. Keep **PyQt6 + Qt Widgets + QSS**. Do not migrate the application to QML, Qt Quick, another GUI toolkit, or a web frontend as part of a UI-refinement task.
-2. Do not change, remove, simulate, or replace existing product functionality. Preserve existing user flows, file formats, processing semantics, persistence, error handling, and keyboard shortcuts.
-3. Do not modify OCR, AI inference, PDF processing, extraction, transcription, storage, indexing, or other business logic merely to achieve a visual result.
-4. Preserve the exact product name **AuditPDF** and reuse the existing logo asset unchanged. Do not redraw, recolor, crop, replace, or approximate the logo.
-5. Preserve fully offline operation. Do not add remote fonts, CDN assets, telemetry, cloud services, or network requirements.
-6. Follow the supplied CGM visual identity reference. Do not introduce Hanken Grotesk, Inter, or a new palette in place of the official fonts and colors.
-7. Do not add dependencies, change the Python/Qt version, alter packaging, or restructure unrelated modules without a demonstrated need and explicit authorization.
-8. Do not use fixed coordinates as the primary layout strategy. Prefer Qt layouts, size policies, splitters, model/view patterns, and sensible minimum sizes.
-9. Do not silently delete existing styles, widgets, signals, slots, workers, or tests. Trace their use before changing them.
-10. Make small, reviewable changes. Keep unrelated formatting and refactors out of the patch.
+A successful result must improve the way the user understands, navigates, and operates the application. It must address the screen composition, information architecture, visual hierarchy, workspace utilization, component organization, interaction feedback, and responsive behavior—not just colors, font variables, margins, or border radii.
 
-## Known product context
+The product must continue to be recognizably **the same AuditPDF**, with its original name, logo, capabilities, and local-processing model.
 
-The supplied AuditPDF screenshot and prior product description show or identify these capabilities. Treat them as a **discovery checklist**, not as a complete specification; verify each one in the source code before making changes:
+## 2. When to use this Skill
 
-- PDF/document library.
-- Search within or filter PDFs and tools.
-- Grid/list viewing option.
-- Processes currently under analysis, including add and remove actions.
-- Import/select a PDF or supported file.
-- Process a folder.
-- OCR with Tesseract and NuExtract3.
-- AI-assisted transcription, described in the UI as local/offline.
-- Offline-ready status and RAM-usage indicator.
-- New PDF action.
+Use this Skill whenever a task involves one or more of the following:
 
-Do not infer hidden behavior from labels or screenshots. Discover the actual implementation and preserve it.
+- Inspecting or documenting the AuditPDF UI.
+- Planning a visual redesign or UX improvement.
+- Refactoring PyQt6 widgets, layouts, models, delegates, or dialogs.
+- Creating or standardizing reusable UI components.
+- Organizing QSS, fonts, icons, design tokens, or UI resources.
+- Improving navigation, dashboards, document views, process lists, upload flows, or tool panels.
+- Validating visual changes and checking for functional regressions.
 
-## Required workflow
+Do not use this Skill to implement new OCR/AI/PDF capabilities, change business rules, migrate frameworks, or redesign backend services. Such work is outside its scope.
+
+## 3. Source-of-truth order
+
+When instructions or references appear to conflict, follow this order:
+
+1. **Explicit user instructions in the current task**, provided they do not silently authorize loss of existing functionality or violate the product constraints below.
+2. **The actual repository implementation** for determining what the application currently does. Never infer behavior from a screenshot or label alone.
+3. **The official CGM visual identity guide** for the exact brand palette and font families. See `references/visual-identity.md`.
+4. **The AuditPDF product redesign specification** for the intended visual direction and UX goals. See `references/ui-refinement-spec.md`.
+5. **The design-system guidance and acceptance checklist** in the remaining reference files.
+6. Generic design patterns, third-party skills, UI kits, and personal aesthetic preferences.
+
+Generic references—including any external PyQt6 UI skill or component library—may inform implementation techniques, but they must not override the AuditPDF identity, its product specification, or its functional constraints.
+
+If the redesign specification contains an older layout suggestion that conflicts with the mandatory redesign requirements in this Skill, this Skill takes precedence. In particular, the existing four-region/four-column arrangement is **not a required layout** and must not be preserved merely because it exists today.
+
+## 4. Non-negotiable product and technical constraints
+
+### 4.1 Preserve the product
+
+1. Keep the exact product name **AuditPDF**.
+2. Reuse the existing logo asset unchanged. Do not redraw, recolor, crop, distort, replace, or approximate it.
+3. Preserve every existing feature, user flow, accepted file type, keyboard shortcut, menu action, context-menu action, validation, confirmation, and error path unless the user explicitly authorizes a functional change.
+4. Do not invent product features, sample records, statistics, process states, or document data for visual appeal.
+5. Do not remove an action simply because it makes the layout harder to design. If an action is repositioned, preserve an equally clear and discoverable way to access it.
+6. Preserve the existing offline/local-processing behavior. Do not introduce network calls, cloud services, telemetry, remote fonts, CDN assets, or runtime downloads.
+
+### 4.2 Preserve the architecture
+
+1. Keep **Python + PyQt6 + Qt Widgets + QSS**.
+2. Do not migrate to QML/Qt Quick, another GUI framework, a web frontend, or a hybrid framework as part of this Skill.
+3. Do not change Python, PyQt6, Qt, or core dependency versions without explicit authorization and a demonstrated technical need.
+4. Do not change packaging, installers, startup behavior, resource resolution, or supported operating systems unless the UI change cannot work otherwise and the user authorizes it.
+5. Prefer a focused, incremental refactor over broad restructuring.
+6. Do not introduce dependencies just to reproduce an effect that can be achieved with existing Qt capabilities.
+
+### 4.3 Protect business logic and processing
+
+Do not modify the implementation, configuration, parameters, output formats, or behavior of:
+
+- OCR and its current engines, including Tesseract where present.
+- NuExtract or other configured extraction/model components.
+- AI model loading, inference, prompting, or local model execution.
+- Audio/video/document transcription, where implemented.
+- PDF parsing, rendering, conversion, generation, or manipulation.
+- File import, folder traversal, file validation, and file-system operations.
+- Library indexing, persistence, metadata, and storage.
+- Offline detection, memory measurement, and system monitoring.
+
+The list is a protection checklist, not a claim that every named module is present. Verify the repository inventory before referring to a component as implemented.
+
+UI code may continue to call these services through their existing interfaces. Do not change service contracts, worker semantics, signal payloads, or persistence formats as a side effect of redesigning the UI.
+
+### 4.4 Protect runtime behavior
+
+- Keep long-running work outside the GUI thread.
+- Preserve existing `QThread`, `QRunnable`, thread-pool, timer, cancellation, progress, completion, and error-handling behavior.
+- UI updates from workers must continue to use the existing safe Qt signal/slot patterns.
+- Do not fabricate progress, completion, success, offline, or memory values.
+- Do not add blocking work to constructors, paint events, or frequently called UI handlers.
+
+## 5. Mandatory reference files
+
+Before planning or implementing a redesign, read these files from the Skill directory:
+
+1. `references/visual-identity.md`
+2. `references/design-system-guidance.md`
+3. `references/ui-refinement-spec.md`
+4. `references/acceptance-checklist.md`
+
+During repository discovery, also read and update:
+
+5. `references/project-inventory-template.md`
+
+Do not assume a reference has been read merely because it exists. If a required file is missing, report that fact and do not invent its contents.
+
+## 6. Mandatory visual identity
+
+### 6.1 Official palette
+
+Use the seven official CGM colors exactly as recorded in the visual identity reference:
+
+| Semantic token | Official HEX | Intended UI role |
+|---|---|---|
+| `brand-yellow` | `#D6C841` | Rare accent, informational emphasis, or small tag |
+| `brand-green` | `#7DCD85` | Genuine success/ready/completed states only |
+| `brand-peach` | `#FFAC81` | Secondary warm accent or restrained supporting surface |
+| `brand-orange` | `#FC814A` | Selective emphasis or attention, not a default color for every action |
+| `brand-blue-gray` | `#AAB9CF` | Subtle borders, separators, supporting surfaces, and low-emphasis selection |
+| `brand-blue` | `#3D5A80` | Primary interactive color, links, active navigation, and icons |
+| `brand-charcoal` | `#293241` | Primary text, headings, and high-contrast dark elements |
+
+Rules:
+
+- Do not approximate or replace these HEX values with a generic blue/green/orange palette.
+- White may be used for primary surfaces and reading areas. Functional neutral surfaces may be used when necessary for legibility, but they must not create a competing brand palette.
+- Use color sparingly. Do not display all seven colors with equal visual weight in one component or screen.
+- Do not use gradients, neon, heavy glassmorphism, strong colored shadows, or decorative color effects.
+- Color must never be the sole carrier of status; pair it with text, iconography, or another clear cue.
+- Green must represent a real positive application state, not a decorative status.
+- Preserve adequate contrast for text, controls, icons, borders, and focus indicators.
+
+### 6.2 Official typography
+
+- **Barlow Semi Condensed** is the primary family for screen titles, section headings, body copy, navigation, buttons, labels, tables, metadata, and all ordinary UI text.
+- **Hepta Slab** is reserved for special highlights and selected callout boxes. Use it sparingly; it is not the general UI font.
+- Do not silently substitute Inter, Hanken Grotesk, Arial, or another family.
+- Find and verify the actual font assets and confirm they load in the target runtime and packaged application.
+- Fonts must be local. Do not download them at runtime or load them from a CDN.
+- If official font files are missing, record the blocker. Do not claim the font is applied if it is not. Use a temporary fallback only when needed to keep the app runnable, and clearly report it.
+- Verify actual available font weights before requesting them in QSS.
+- The point sizes in the CGM guide for Word/PowerPoint documents are not desktop UI pixel sizes. Establish a UI type scale, then validate it at the supported DPI/scaling settings.
+
+### 6.3 Logo and brand geometry
+
+- Locate and reuse the existing logo from the repository.
+- Preserve its intrinsic geometry, colors, aspect ratio, and transparent padding.
+- Do not recreate the tangram mark with CSS or custom painting.
+- Do not add a new brand symbol or change the product wordmark.
+
+## 7. Required design outcome: a real redesign
+
+### 7.1 What counts as a redesign
+
+A successful redesign must produce a recognizable improvement in the application's composition and interaction model. The agent must evaluate and, where justified by repository evidence, change:
+
+1. Overall main-window composition and allocation of screen space.
+2. Information architecture and grouping of functions.
+3. Navigation structure and selected/active states.
+4. Visual hierarchy between page title, primary action, tools, content, and metadata.
+5. Document import and drop-zone experience.
+6. Presentation and discoverability of OCR and AI tools.
+7. Presentation of recent documents, library content, and process activity.
+8. Contextual panels, empty states, progress, errors, and feedback.
+9. Responsive behavior when the window or a panel is resized.
+10. Consistency and reusability of interactive components.
+
+Not every item must become a new widget or screen. The goal is a cohesive experience, not a proliferation of components.
+
+### 7.2 What does not count
+
+The following changes, by themselves, do **not** satisfy the redesign requirement:
+
+- Replacing color variables or font variables.
+- Changing only QSS values, radii, borders, shadows, or padding.
+- Slightly increasing/decreasing current panel widths without reconsidering the information architecture.
+- Recoloring the existing cards while leaving the same hierarchy and placement.
+- Replacing icons while retaining the same layout and interaction issues.
+- Adding animations to an otherwise unchanged screen.
+
+A stylesheet refactor can be part of the task, but it is not the final deliverable.
+
+### 7.3 Recommended design direction
+
+Use the direction **modern professional workspace + restrained SaaS dashboard**, adapted for a desktop document-analysis tool.
+
+The UI should communicate:
+
+- Document control, precision, credibility, and organization.
+- A clear next action for a first-time user.
+- Fast access to existing tools and active work.
+- Enough central workspace for document-heavy tasks.
+- A restrained institutional visual identity rather than a generic trendy dashboard.
+
+Prefer an architecture that can include:
+
+- A compact primary navigation area.
+- A coherent central workspace/dashboard.
+- A clear and prominent import action.
+- A unified presentation of document tools.
+- Recent documents or actual process activity where those data already exist.
+- Optional, collapsible, or contextual panels when they improve the workflow.
+
+This is a design direction, not a fixed wireframe. Inspect actual screens and workflows before choosing the final layout.
+
+### 7.4 Do not preserve the old four-column layout by default
+
+The screenshot shows separate vertical regions for navigation, processes, the central page, and tools/status. That arrangement is only a baseline to analyze.
+
+Do not assume that all four regions must remain permanently visible or occupy fixed columns. Consider whether:
+
+- Navigation and process access can be grouped more coherently.
+- The process list should be a dedicated view, collapsible panel, or contextual region.
+- OCR and AI tools should be presented together rather than repeated in multiple areas.
+- System status can be represented more compactly.
+- The central workspace should receive more space.
+- Some secondary controls should appear contextually while remaining clearly discoverable.
+
+Any reorganization must preserve all existing actions, shortcuts, destinations, and user workflows. Do not hide functionality in nested menus merely to make the screen look minimal.
+
+### 7.5 Avoid generic dashboard invention
+
+- Do not add charts, activity metrics, document counts, recent files, or statistics unless they come from real existing application data.
+- Do not populate the UI with fake sample documents or fabricated process states.
+- Do not add a greeting, onboarding flow, or marketing copy unless it serves a verified product need and is authorized by the specification.
+- Do not add new features while redesigning existing ones.
+
+## 8. Required workflow
+
+Follow these phases in order. If the user explicitly asks for diagnosis only, remain read-only. If the user explicitly authorizes implementation, proceed through implementation while retaining all safety and validation gates.
+
+### Phase 0 — Understand the task and preserve the workspace
+
+1. Read repository instructions (`AGENTS.md`, `README`, contributor guidance, existing project rules, and applicable Skills).
+2. Inspect `git status`, current branch, and uncommitted changes before touching files.
+3. Never discard, reset, overwrite, or reformat the user's unrelated changes.
+4. Prefer a dedicated feature branch for substantial redesign work when the repository workflow permits it. Do not create commits unless requested.
+5. Determine whether the task is audit/planning, implementation, or a focused component change.
 
 ### Phase 1 — Repository reconnaissance (read-only)
 
-Before editing:
+Before any broad UI edit:
 
-1. Read the repository instructions (`AGENTS.md`, `README`, contributor notes, existing skills/rules) and inspect `git status`. Never overwrite or discard the user's uncommitted work.
-2. Identify the Python version, PyQt6/Qt version, application entry point, launch command, packaging method, supported operating systems, and installed dependencies.
-3. Map the UI source files: main window, views, dialogs, widgets, models/delegates, QSS files, icons, fonts, images, and resource files.
-4. Trace the signals/slots and data flow behind every visible control. Identify worker threads, `QThread`, `QRunnable`, thread pools, timers, progress signals, cancellation, and error paths.
-5. Identify the services that must remain untouched: OCR, AI/model loading and inference, PDF engine, file system operations, persistence, and offline checks.
-6. Locate existing tests, fixtures, screenshots, and build/run/test commands. Run the existing baseline tests when feasible.
-7. Capture baseline screenshots of the current main window and relevant screens at the supported window sizes/DPI settings when the environment permits.
-8. Create or update a factual UI inventory using `references/project-inventory-template.md`. Mark unknowns as `A VERIFICAR`; never invent file names or architecture.
+1. Identify Python, PyQt6, and Qt versions; supported operating systems; app entry point; launch command; packaging; and dependencies.
+2. Map all screens, dialogs, windows, widgets, layouts, models, delegates, QSS, icons, images, fonts, and Qt resource files.
+3. Identify existing theme mechanisms, design tokens, and component conventions.
+4. Trace every visible control to its slot, handler, model, worker, or service. Record shortcuts, drag-and-drop, context menus, confirmations, and error paths.
+5. Map the UI connections to OCR, AI, PDF, library/storage, file operations, offline checks, and memory monitoring.
+6. Identify worker threads, thread pools, timers, signals, cancellation, progress, and exception handling.
+7. Locate tests, fixtures, test commands, screenshots, and build/run instructions.
+8. Run baseline tests when feasible; record exact commands and results.
+9. Capture baseline screenshots of the main window and relevant screens at known dimensions and scaling/DPI when the environment allows it.
+10. Fill `references/project-inventory-template.md` with verified facts. Use `A VERIFICAR` for anything not confirmed.
 
-Do not begin broad visual edits until the baseline and dependency map are understood. If something cannot be inspected, record the limitation and proceed only within the verified boundary.
+Do not infer hidden functionality from a screenshot, label, tooltip, or previous conversation. Source code and actual behavior are the basis for the inventory.
 
-### Phase 2 — Visual-system setup
+### Phase 2 — UX diagnosis and redesign proposal
 
-1. Read `references/visual-identity.md` and `references/design-system-guidance.md`.
-2. Locate the genuine Barlow Semi Condensed and Hepta Slab font files or verify that the required fonts are available in the target runtime. Do not silently substitute another family. If font files are missing, report the blocker and use a clearly documented temporary fallback only if needed to keep the application runnable.
-3. Centralize palette, typography, spacing, radii, borders, focus, and state values in the project's existing theme/style mechanism. If none exists, introduce the smallest maintainable token layer appropriate to the current structure.
-4. Keep color assignments semantic and consistent. Do not scatter unexplained literal color values through individual widgets.
-5. Build and validate the theme on a small representative set of controls before applying it globally.
+Before implementation, produce a concrete diagnosis that includes:
 
-### Phase 3 — Component and layout refinement
+1. Current screen map and current information architecture.
+2. Usability problems, visual inconsistencies, hierarchy issues, duplicated affordances, and wasted space.
+3. Primary user workflows and what each screen needs to help the user accomplish.
+4. Proposed new composition for the main window and important secondary screens.
+5. A description or wireframe for navigation, workspace, import, process/library views, AI/OCR tools, and contextual status.
+6. A feature-preservation map showing where every existing action will live after the redesign.
+7. A component inventory: reuse, refactor, extract, or retain.
+8. Technical risks and a phased implementation plan.
 
-1. Reuse existing widgets where practical; extract a reusable component only when it removes real duplication or standardizes a repeated pattern.
-2. Preserve object names, public methods, signal/slot contracts, model roles, and test hooks unless a change is essential and fully traced.
-3. Use Qt layouts and size policies. Use `QSplitter` only where user-adjustable panel widths improve the existing workflow.
-4. Keep navigation, process list, document workspace, and tool panel visually distinct but coherent. Do not hide existing functions to simplify the design.
-5. Give each interactive control consistent normal, hover, pressed, focused, disabled, and (where relevant) selected/loading/error/success states.
-6. Preserve keyboard navigation, shortcuts, tab order, focus visibility, drag-and-drop, and accessibility-relevant labels/tooltips.
-7. Keep long-running operations off the UI thread. Never move OCR, AI inference, PDF processing, or file traversal into the GUI thread as part of UI work.
-8. Ensure progress, completion, cancellation, and errors still reflect the real worker/service state; do not fake success states for visual effect.
+**Default behavior:** do not modify code during this phase. Present the proposal for review. If the user has already explicitly approved the direction or asked for direct implementation, do not ask for redundant confirmation; continue to Phase 3.
 
-### Phase 4 — Progressive implementation
+Do not present only a palette or a list of QSS changes. The proposal must explain the new information architecture and how the interface will look and work differently.
 
-Work in small steps, in this order unless repository evidence suggests a safer sequence:
+### Phase 3 — Design system and implementation plan
 
-1. Design tokens and global typography.
-2. Main window shell, spacing, and panel proportions.
-3. Sidebar/navigation and process panel.
-4. Header, global search, and library controls.
-5. Main import/drop area and document workspace.
-6. OCR and AI tool cards/panels.
-7. Dialogs, menus, notifications, empty/loading/error states.
-8. Responsive behavior, keyboard/focus states, and polish.
+1. Read the mandatory visual identity and design-system references.
+2. Verify the local font files and logo assets.
+3. Define semantic tokens for official colors, typography, spacing, sizes, borders, radii, focus, disabled states, and feedback.
+4. Centralize tokens in the project's existing theme system. If none exists, add a small maintainable theme module appropriate to the repository.
+5. Define reusable patterns for buttons, fields, cards, panels, list items, tool cards, status indicators, dialogs, and notifications only where they are actually used.
+6. Use a consistent icon family already available in the project or local resources. Do not add remote icon dependencies.
+7. Validate contrast, font rendering, size behavior, and QSS selector behavior on representative controls before applying broadly.
 
-After each step, launch the application, inspect the affected screen, and run focused tests. Do not perform a wholesale rewrite in one pass.
+### Phase 4 — Structural UI implementation
 
-### Phase 5 — Validation and handoff
+Implement the approved redesign in small, reviewable increments. A practical order is:
 
-1. Run the existing automated tests and relevant lint/type checks, if configured.
-2. Run the application using the documented command and verify the primary workflows from the inventory.
-3. Test resizing, minimum window size, high-DPI scaling, long filenames, empty states, large process lists, and narrow panel widths where supported.
-4. Verify offline operation. UI resources must be local; no network fetch should be introduced.
-5. Compare before/after screenshots at equivalent sizes. Check clipping, overflow, alignment, contrast, and font fallback.
-6. Report precisely what changed, what did not change, which tests passed/failed/not run, any manual checks performed, and any remaining risks.
-7. Never claim a test or manual verification was performed unless it actually was.
+1. Theme/tokens and typography loading.
+2. Main-window composition and layout hierarchy.
+3. Navigation and process access.
+4. Central workspace/dashboard and document organization.
+5. Import/drop area and file/folder selection affordances.
+6. Unified OCR and AI tool presentation.
+7. Library, grid/list, search, and filters.
+8. Status, progress, empty, loading, success, warning, and error states.
+9. Dialogs, context menus, tooltips, keyboard/focus behavior, and visual polish.
 
-## Stop conditions
+The sequence may change if repository dependencies require a safer order. Record the reason for deviations.
 
-Stop and ask for authorization before proceeding if the requested visual change would require any of the following:
+For every increment:
 
-- Changing a business rule, data model, persistence format, processing pipeline, AI/OCR behavior, or file compatibility.
-- Removing or changing a feature, control action, keyboard shortcut, or established workflow.
-- Changing GUI framework, Python/Qt version, core dependency, packaging, or offline architecture.
-- Replacing the logo or deviating from the supplied visual identity.
-- Introducing a new external service, remote asset, or dependency.
+- Keep the diff focused and explain its purpose.
+- Launch the affected screen when possible.
+- Run focused tests.
+- Inspect a screenshot or actual runtime behavior.
+- Verify that all actions still connect to their original handlers/services.
 
-When possible, propose a UI-only alternative that stays within the constraints.
+### Phase 5 — Technical implementation rules
 
-## Required final report
+#### Qt layouts and components
 
-Use this structure at the end of each task:
+- Prefer `QVBoxLayout`, `QHBoxLayout`, `QGridLayout`, `QFormLayout`, `QStackedWidget`, model/view classes, and `QSizePolicy` over absolute positioning.
+- Use `QSplitter` only when user-adjustable sizing materially improves the workflow.
+- Use responsive stretch factors, sensible minimum/maximum sizes, and scroll areas only where needed.
+- Avoid hardcoded fixed widths/heights that break at other desktop sizes or DPI scales. Fixed sizes are acceptable for small icons or controls when justified.
+- Preserve models/delegates for large lists/tables; do not replace model/view with one widget per record without measuring the impact.
+- Extract a reusable widget only when it reduces real duplication or enforces a shared behavior/style. Avoid overengineering.
+- Preserve stable `objectName` values and public widget APIs when other code/tests rely on them.
 
-1. **Resumo visual:** screens and components refined.
-2. **Arquivos alterados:** exact paths and purpose.
-3. **Funcionalidades preservadas:** flows checked against the inventory.
-4. **Validação:** exact commands and results; distinguish automated and manual checks.
-5. **Limitações/riscos:** anything not verified or blocked.
-6. **Próximo passo recomendado:** only if a concrete remaining task exists.
+#### QSS and styling
 
-## Supporting references
+- Centralize QSS and theme tokens; avoid scattered inline `setStyleSheet()` calls unless local styling is clearly justified.
+- Use specific selectors and stable object names. Avoid brittle selectors that depend on incidental widget nesting.
+- Define complete interaction states where applicable: normal, hover, pressed, focused, selected/checked, disabled, busy/loading, success, warning, and error.
+- Do not rely on QSS for behavior that it cannot safely provide. Use a small custom widget or `paintEvent` only when necessary and keep it isolated/tested.
+- Do not apply global rules that unintentionally change third-party widgets, file dialogs, or native controls.
 
-Read only the relevant files as needed:
+#### Signals, slots, and workers
 
-- `references/visual-identity.md` — official colors, font families, and usage constraints.
-- `references/design-system-guidance.md` — practical UI token and component guidance derived from the visual identity and product goals.
-- `references/project-inventory-template.md` — repository-specific facts the agent must discover and maintain.
-- `references/acceptance-checklist.md` — functional and visual regression checklist.
+- Preserve existing signal/slot signatures and expected payloads unless a change is essential, traced, tested, and authorized.
+- Preserve worker lifecycle, thread affinity, cancellation, and cleanup.
+- Update progress/status from real signals, not timers or fabricated values.
+- Do not run OCR, AI inference, PDF parsing, file traversal, or other long operations on the GUI thread.
+
+#### Accessibility and interaction
+
+- Preserve keyboard shortcuts and keyboard navigation.
+- Ensure visible focus, sensible tab order, clear accessible names/tooltips, and adequate hit targets.
+- Do not make icon-only actions ambiguous; provide labels or tooltips and accessible names.
+- Avoid communicating selected/error/success states using color alone.
+- Preserve drag-and-drop behavior and supported file formats.
+
+#### Offline and resources
+
+- Keep fonts, icons, and images local and packaged correctly.
+- Verify relative/absolute resource paths and packaged runtime behavior.
+- Do not introduce external HTTP requests or remote resources for UI rendering.
+
+### Phase 6 — Validation and regression testing
+
+Run the checks that actually exist in the project and add focused tests only when they fit the current test architecture.
+
+At minimum:
+
+1. Launch the app with the documented command.
+2. Run baseline and post-change automated tests.
+3. Verify every feature/action in the project inventory.
+4. Verify the actual runtime font family and logo asset.
+5. Check the primary workflows: library, search/filter, grid/list, process add/remove, file import, folder processing, OCR, AI transcription, PDF creation/opening, and status indicators—only where confirmed to exist.
+6. Check empty, loading, processing, success, warning, disabled, and error states where applicable.
+7. Resize the window; test minimum supported size, narrow panels, long filenames, long text, and large lists.
+8. Check high-DPI/scaling settings and supported OS environments when available.
+9. Verify offline operation and ensure no external resource is required.
+10. Capture before/after screenshots at equivalent window dimensions, DPI, and application state.
+11. Inspect for clipping, overlap, unexpected scrolling, low contrast, inconsistent spacing, focus loss, or inaccessible controls.
+
+Never claim a test, screenshot, manual check, offline verification, or functional parity unless it was actually performed. Distinguish `PASS`, `FAIL`, `NOT RUN`, and `BLOCKED`.
+
+## 9. Mandatory visual acceptance gate
+
+A redesign is **not complete** if the resulting screen is substantially the same as the original and only the variables/QSS have changed.
+
+Before declaring completion, provide a before/after comparison and a structural-change report that covers:
+
+| Dimension | Evidence required |
+|---|---|
+| Main composition | Explain what changed in the screen regions and space allocation. |
+| Information architecture | Explain how functions are grouped and how users reach them. |
+| Navigation | Show improved grouping, active state, and discoverability. |
+| Workspace hierarchy | Show how primary action, tools, documents, and metadata are prioritized. |
+| Import experience | Explain the change in prominence, clarity, and feedback while preserving the same operation. |
+| Tool presentation | Explain how OCR/AI tools are organized without duplication or loss of access. |
+| Responsive behavior | Show what happens when the window/panels are resized. |
+| Component system | Identify reusable components and where they are used. |
+
+At least the following must be demonstrably improved: **main composition, information hierarchy, navigation/workspace organization, and document/tool presentation**.
+
+A visual token or QSS cleanup may be reported as supporting work, never as proof of redesign by itself.
+
+If a major structural change cannot be implemented safely, explain the technical blocker and propose the closest safe alternative. Do not falsely mark the redesign as complete.
+
+## 10. Feature preservation checklist
+
+Use the repository inventory as the source of truth. The screenshot/product description suggests the following features should be checked, but their presence and exact behavior must be confirmed in code:
+
+- Main/home navigation.
+- PDF/document library.
+- Global search and tool filtering (including existing shortcuts such as Ctrl+F or Ctrl+K, if implemented).
+- Grid/list view toggle.
+- Processes under analysis, including add/remove/clear operations.
+- New PDF action.
+- File selection/import and drag-and-drop.
+- Folder processing.
+- Existing supported document/image formats.
+- OCR flow and configured engines.
+- AI-assisted transcription/extraction flow.
+- Offline-ready indicator.
+- RAM/memory usage indicator.
+- Help/about/version actions.
+- Dialogs, confirmation, error messages, and context menus.
+
+Add all other discovered capabilities. Do not assume that this list is exhaustive.
+
+## 11. Stop conditions and escalation
+
+Stop the affected change and report the issue before proceeding if the requested design would require:
+
+- Changing a business rule, processing pipeline, model, OCR/AI behavior, file format, data model, or persistence format.
+- Removing, disabling, or changing an existing function or user flow.
+- Changing a service contract, worker lifecycle, signal payload, or public API in a way that may affect business logic.
+- Changing the framework, runtime, core dependency, packaging, or offline architecture.
+- Replacing or altering the logo or deviating from the official colors/fonts.
+- Introducing remote assets, network access, telemetry, or a new external service.
+
+When possible, continue with a UI-only alternative that preserves the existing integration. Do not stop the entire task if an unrelated safe portion can be completed; clearly isolate the blocked part.
+
+## 12. Git and change management
+
+- Inspect `git status` before editing and again before handoff.
+- Do not overwrite pre-existing user changes.
+- Prefer a dedicated branch for a substantial redesign if the project workflow supports it.
+- Do not run destructive commands (`reset --hard`, broad clean commands, forced checkout, mass deletion) unless the user explicitly asks and the affected data is understood.
+- Do not commit, push, publish, or open a pull request unless requested.
+- Keep changes incremental and reviewable. Avoid unrelated formatting or broad code cleanup.
+
+## 13. Required final report
+
+At the end of each implementation task, provide:
+
+1. **Resumo do redesign:** explain the structural and UX changes, not only styling changes.
+2. **Antes/depois:** screenshot paths or attached captures at equivalent dimensions; if unavailable, state why.
+3. **Arquivos alterados:** exact paths and purpose.
+4. **Componentes criados/refatorados:** list reusable UI components and their use.
+5. **Funcionalidades preservadas:** list the flows checked against the inventory.
+6. **Validação:** exact commands, test results, and manual checks, marked `PASS`, `FAIL`, `NOT RUN`, or `BLOCKED`.
+7. **Identidade visual:** confirm official fonts, exact palette, and original logo—or disclose missing assets/fallbacks.
+8. **Limitações e riscos:** anything not verified, blocked, or potentially regressed.
+9. **Git status:** branch and remaining changes; confirm no user changes were discarded.
+
+Do not state "all features preserved" unless each relevant feature was actually checked. Be explicit about untested flows.
+
+## 14. Supporting reference map
+
+Read the relevant reference before performing the associated work:
+
+- `references/visual-identity.md` — official CGM colors, typography, logo rules, and offline font requirements.
+- `references/design-system-guidance.md` — design language, UI tokens, components, Qt/QSS patterns, and state guidance.
+- `references/ui-refinement-spec.md` — product-specific visual direction, screen refinements, and proposed UX.
+- `references/project-inventory-template.md` — factual map of actual screens, services, signals, workers, features, tests, and baseline.
+- `references/acceptance-checklist.md` — functional, visual, UI quality, and technical acceptance checks.
+
+## 15. Final operating principle
+
+**Design the interface around the real work users perform. Preserve the product behavior; redesign the experience.**
+
+Do not mistake a cleaner stylesheet for a modernized application. The AuditPDF redesign must be visible in its composition, information hierarchy, navigation, workspace organization, and component behavior—while remaining the same reliable, offline-capable AuditPDF.

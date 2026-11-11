@@ -38,6 +38,7 @@ from src.engines.audit_ner import AuditNER
 from src.engines.local_ai_engine import LocalAIEngine
 
 from src.core.job_controller import JobController, JobWorker
+from src.core.memory_governor import MemoryGovernor
 from src.utils.hasher import compute_file_sha256
 from src.db.repository import (
     create_session, save_pages_metadata, record_audit_log, get_recent_audit_logs
@@ -117,7 +118,19 @@ class MainWindow(QMainWindow):
         # Coluna 4: Gaveta Lateral Direita (360px - Drawer Pattern)
         self.drawer_manager = DrawerManager(self)
         self.drawer_manager.execute_task_requested.connect(self._execute_tool_task)
+        self.drawer_manager.setVisible(False)
         main_layout.addWidget(self.drawer_manager)
+
+        if hasattr(self.stage_viewport, "btn_toggle_tools"):
+            self.stage_viewport.btn_toggle_tools.clicked.connect(self.drawer_manager.toggle_visibility)
+
+        # Status inicial do sistema e monitoramento de memória RAM
+        ram_mb = int(MemoryGovernor.get_pipeline_rss_mb())
+        self.stage_viewport.update_system_status(ram_mb)
+
+        self._ram_timer = QTimer(self)
+        self._ram_timer.timeout.connect(self._refresh_system_ram_status)
+        self._ram_timer.start(5000)
 
         # Toast flutuante de alertas
         self.toast = ToastNotification(self)
@@ -135,7 +148,21 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+="), self, self.stage_viewport._zoom_in)
         QShortcut(QKeySequence("Ctrl+-"), self, self.stage_viewport._zoom_out)
         QShortcut(QKeySequence("Ctrl+0"), self, self.stage_viewport._zoom_reset)
-        QShortcut(QKeySequence("Escape"), self, self.drawer_manager.show_catalogue)
+
+        def _on_escape():
+            if self.drawer_manager.isVisible():
+                if self.drawer_manager.stack.currentIndex() == 1:
+                    self.drawer_manager.show_catalogue()
+                else:
+                    self.drawer_manager.setVisible(False)
+
+        QShortcut(QKeySequence("Escape"), self, _on_escape)
+
+    def _refresh_system_ram_status(self) -> None:
+        ram_mb = int(MemoryGovernor.get_pipeline_rss_mb())
+        self.stage_viewport.update_system_status(ram_mb)
+        if self.drawer_manager.isVisible():
+            self.drawer_manager.catalogue.refresh_ram()
 
     def _prompt_open_file(self) -> None:
         """Abre diálogo do sistema operacional para seleção de arquivos PDF."""
@@ -279,6 +306,7 @@ class MainWindow(QMainWindow):
 
     def _on_quick_action(self, tool_id: str) -> None:
         try:
+            self.drawer_manager.setVisible(True)
             self.drawer_manager.open_tool(tool_id)
         except Exception as e:
             logger.error(f"Erro ao abrir ação rápida {tool_id}: {e}")
