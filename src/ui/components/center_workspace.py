@@ -302,6 +302,12 @@ class CenterWorkspace(QWidget):
         self.lbl_doc_title.setFont(QFont("Barlow Semi Condensed", 11, QFont.Weight.Bold))
         tb_layout.addWidget(self.lbl_doc_title, stretch=1)
 
+        self.lbl_search_matches = QLabel("", self.viewer_toolbar)
+        self.lbl_search_matches.setObjectName("ViewerSearchMatches")
+        self.lbl_search_matches.setProperty("class", "SearchMatchBadge")
+        self.lbl_search_matches.setVisible(False)
+        tb_layout.addWidget(self.lbl_search_matches)
+
         self.badge_status = QLabel("Pronto", self.viewer_toolbar)
         self.badge_status.setProperty("class", "BadgeSuccess")
         tb_layout.addWidget(self.badge_status)
@@ -502,6 +508,23 @@ class CenterWorkspace(QWidget):
     ) -> None:
         """Compatibilidade com StageViewport."""
         self.set_a4_page(pixmap, entities=entities, words=words)
+
+    def set_search_match_status(self, current: int, total: int, visible: bool = True) -> None:
+        """Atualiza o contador de ocorrências de busca."""
+        if visible and total > 0:
+            self.lbl_search_matches.setText(f"{current} / {total}")
+            self.lbl_search_matches.setVisible(True)
+        else:
+            self.lbl_search_matches.setText("")
+            self.lbl_search_matches.setVisible(False)
+
+    def focus_search_input(self) -> None:
+        """Foca no campo de busca se configurado."""
+        if hasattr(self, "search_input") and self.search_input is not None:
+            self.search_input.setFocus()
+            self.search_input.selectAll()
+
+    show_empty_state = show_empty_stage
 
     def go_to_page(self, page_num: int) -> None:
         """Navega para a página especificada."""

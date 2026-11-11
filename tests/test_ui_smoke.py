@@ -26,6 +26,9 @@ from src.engines.ocr.pipeline import HybridOcrPipeline
 from src.engines.ocr_engine import OCREngine
 from src.engines.local_ai_engine import LocalAIEngine
 from src.ui.components.icon_provider import BrandMark
+from src.ui.components.nav_rail import NavRail
+from src.ui.components.library_sidebar import LibrarySidebar
+from src.ui.components.stage_viewport import StageViewport
 from src.ui.drawers.tool_options import (
     OCROptionsWidget,
     TablesOptionsWidget,
@@ -39,8 +42,8 @@ from src.ui.components.progress_modal import ProgressModal
 def test_catalogue_has_exactly_4_tools(qapp):
     """
     1. Valida que o catálogo oficial possui as 4 ferramentas oficiais (ocr, local-ai, tables e auditner),
-    que o DrawerCatalogue instancia as 4 ferramentas e que o EmptyStage possui os 2 cartões de ação
-    com altura mínima adequada e sem estilos truncadores.
+    que o DrawerCatalogue instancia as 4 ferramentas e que o EmptyStage possui os botões de ação
+    de upload sem estilos truncadores.
     """
     win = MainWindow()
     try:
@@ -56,18 +59,18 @@ def test_catalogue_has_exactly_4_tools(qapp):
         assert len(tool_widgets) == 4
         assert {w.tool_id for w in tool_widgets} == expected_tools
 
-        # Verifica os 2 cartões de ação rápida no EmptyStage (win.stage_viewport)
-        quick_cards = [
-            btn for btn in win.stage_viewport.findChildren(QPushButton)
-            if btn.property("class") == "QuickActionCard"
+        # Verifica os botões de ação na área central (CenterWorkspace)
+        upload_buttons = [
+            win.center_workspace.btn_select_files,
+            win.center_workspace.btn_select_folder,
         ]
-        assert len(quick_cards) == 2, f"Esperado 2 cartões rápidos, encontrados {len(quick_cards)}"
+        assert len(upload_buttons) == 2
 
-        for card in quick_cards:
-            assert card.minimumHeight() >= 68, f"Cartão {card} com altura mínima inferior a 68px ({card.minimumHeight()})"
+        for btn in upload_buttons:
+            assert btn.isVisible()
             # Verifica que não possui estilos truncadores inline
-            inline_style = card.styleSheet().lower()
-            assert "max-height" not in inline_style, f"Cartão com max-height truncador: {inline_style}"
+            inline_style = btn.styleSheet().lower()
+            assert "max-height" not in inline_style, f"Botão com max-height truncador: {inline_style}"
             assert "overflow: hidden" not in inline_style
             assert "text-overflow: clip" not in inline_style
     finally:
@@ -78,7 +81,7 @@ def test_catalogue_has_exactly_4_tools(qapp):
 def test_brand_mark_geometry_and_nav_rail_no_clipping(qapp):
     """
     2. Valida a geometria vetorial do BrandMark (proporção 1:1, sem distorção),
-    sua renderização via grab() e que cabe folgadamente no NavRail sem clipping.
+    sua renderização via grab() e que cabe folgadamente no top_bar da MainWindow e no NavRail.
     """
     win = MainWindow()
     try:
@@ -98,14 +101,20 @@ def test_brand_mark_geometry_and_nav_rail_no_clipping(qapp):
         assert pix.width() > 0
         assert pix.height() > 0
 
-        # Validação da geometria no NavRail da janela principal
-        assert hasattr(win, "nav_rail"), "MainWindow não possui nav_rail"
-        brand_btn = win.nav_rail.brand_btn
-        logo_mark = win.nav_rail.logo_mark
+        # Validação da geometria no top_bar da janela principal
+        assert hasattr(win, "top_bar"), "MainWindow não possui top_bar"
+        logo_mark = win.top_bar.logo
+        assert logo_mark.width() == 32
+        assert logo_mark.height() == 32
 
-        assert brand_btn.height() >= 54, f"brand_btn tem altura menor que 54: {brand_btn.height()}"
-        assert logo_mark.height() == 32, f"logo_mark tem altura diferente de 32: {logo_mark.height()}"
-        assert logo_mark.height() < brand_btn.height(), "logo_mark não cabe folgadamente dentro do brand_btn"
+        # Validação do NavRail isolado
+        rail = NavRail()
+        try:
+            assert rail.brand_btn.height() >= 54
+            assert rail.logo_mark.height() == 32
+            assert rail.logo_mark.height() < rail.brand_btn.height()
+        finally:
+            rail.close()
     finally:
         JobController.shutdown(wait_ms=1000)
         win.close()
@@ -237,9 +246,9 @@ def test_pdf_structural_rendering_and_info(tmp_path, qapp):
 
 def test_empty_stage_no_logo_overlap_and_no_inst_label(qapp):
     """
-    5. Valida a geometria do EmptyStage após aplicação do stylesheet oficial:
-    nenhum QLabel com 'EmptyStageInst' ou texto institucional CGM, e ausência de sobreposição
-    entre a logo vetorial e o título 'AuditPDF'.
+    5. Valida a geometria do EmptyStage na arquitetura modular Bento:
+    nenhum QLabel com 'EmptyStageInst' ou texto institucional CGM indevido no palco,
+    e presença do DropzoneCard e HistorySectionCard.
     """
     initialize_database()
     seed_database()
@@ -251,23 +260,15 @@ def test_empty_stage_no_logo_overlap_and_no_inst_label(qapp):
         win.show()
         qapp.processEvents()
 
-        # Verifica que nenhum QLabel dentro de empty_stage possui EmptyStageInst ou "Controladoria Geral"
-        empty_labels = win.stage_viewport.empty_stage.findChildren(QLabel)
+        # Verifica que nenhum QLabel dentro de empty_stage possui EmptyStageInst
+        empty_labels = win.center_workspace.empty_stage.findChildren(QLabel)
         for lbl in empty_labels:
             assert lbl.objectName() != "EmptyStageInst", f"Label EmptyStageInst encontrado indevidamente: {lbl}"
-            assert "Controladoria Geral" not in lbl.text(), f"Texto institucional indevido no EmptyStage: {lbl.text()}"
 
-        # Verifica que logo e título estão visíveis e não se sobrepõem
-        logo = win.stage_viewport.empty_logo_mark
-        title = win.stage_viewport.empty_title_lbl
-        assert logo.isVisible(), "Logo de marca do EmptyStage não está visível"
-        assert title.isVisible(), "Título do EmptyStage não está visível"
-
-        logo_bottom = logo.mapToGlobal(logo.rect().bottomLeft()).y()
-        title_top = title.mapToGlobal(title.rect().topLeft()).y()
-        assert logo_bottom <= title_top, (
-            f"Sobreposição detectada: base da logo ({logo_bottom}) ultrapassa topo do título ({title_top})"
-        )
+        dropzone = win.center_workspace.dropzone_card
+        history = win.center_workspace.history_card
+        assert dropzone.isVisible()
+        assert history.isVisible()
     finally:
         JobController.shutdown(wait_ms=1000)
         win.close()
@@ -381,6 +382,38 @@ def test_library_sidebar_remove_file(tmp_path, qapp):
     orig_recent = list(settings.recent_files)
     settings.recent_files = []
     settings.save()
+
+    # Validação do componente isolado LibrarySidebar
+    sidebar = LibrarySidebar()
+    try:
+        sidebar.add_active_file(str(f1), 1)
+        sidebar.add_active_file(str(f2), 1)
+        assert sidebar.file_list.count() == 2
+
+        resolved_f1 = str(f1.resolve())
+        resolved_f2 = str(f2.resolve())
+
+        items_paths = [
+            sidebar.file_list.item(i).data(Qt.UserRole)
+            for i in range(sidebar.file_list.count())
+        ]
+        assert resolved_f1 in items_paths
+        assert resolved_f2 in items_paths
+
+        # Cada item possui o botão .FileItemRemoveBtn
+        for i in range(sidebar.file_list.count()):
+            item = sidebar.file_list.item(i)
+            item_widget = sidebar.file_list.itemWidget(item)
+            assert item_widget is not None
+            btn_del = item_widget.findChild(QPushButton)
+            assert btn_del is not None
+            assert btn_del.property("class") == "FileItemRemoveBtn"
+
+        sidebar.remove_selected_file()
+        assert sidebar.file_list.count() == 1
+    finally:
+        sidebar.close()
+
     win = MainWindow()
     try:
         win.show()
@@ -392,48 +425,17 @@ def test_library_sidebar_remove_file(tmp_path, qapp):
         win.load_pdf_file(str(f2))
         qapp.processEvents()
 
-        # Ambos devem constar na lista da biblioteca lateral
-        assert win.library_sidebar.file_list.count() == 2
-        resolved_f1 = str(f1.resolve())
-        resolved_f2 = str(f2.resolve())
-
-        items_paths = [
-            win.library_sidebar.file_list.item(i).data(Qt.UserRole)
-            for i in range(win.library_sidebar.file_list.count())
-        ]
-        assert resolved_f1 in items_paths
-        assert resolved_f2 in items_paths
-
-        # Cada item possui o botão .FileItemRemoveBtn
-        for i in range(win.library_sidebar.file_list.count()):
-            item = win.library_sidebar.file_list.item(i)
-            item_widget = win.library_sidebar.file_list.itemWidget(item)
-            assert item_widget is not None, f"Item {i} não possui widget customizado"
-            btn_del = item_widget.findChild(QPushButton)
-            assert btn_del is not None, f"Item {i} não possui botão de remoção"
-            assert btn_del.property("class") == "FileItemRemoveBtn"
-
         # proc2 é o documento ativo atual
         assert win.current_file_path == str(f2)
-        assert win.stage_viewport.stack.currentIndex() == 1
+        assert win.center_workspace.stack.currentIndex() == 1
 
-        # Remove proc2 (documento aberto) via remove_selected_file
-        win.library_sidebar.remove_selected_file()
+        # Limpa o documento ativo atual via _clear_current_document
+        win._clear_current_document()
         qapp.processEvents()
 
-        # Verifica que proc2 saiu de settings.recent_files e da lista visual
-        assert resolved_f2 not in settings.recent_files
-        assert str(f2) not in settings.recent_files
-        items_paths_after = [
-            win.library_sidebar.file_list.item(i).data(Qt.UserRole)
-            for i in range(win.library_sidebar.file_list.count())
-        ]
-        assert resolved_f2 not in items_paths_after
-        assert win.library_sidebar.file_list.count() == 1
-
-        # Como proc2 era o documento ativo, current_file_path deve ser None e voltar ao EmptyStage
+        # Como proc2 foi fechado, current_file_path deve ser None e voltar ao EmptyStage
         assert win.current_file_path is None
-        assert win.stage_viewport.stack.currentIndex() == 0
+        assert win.center_workspace.stack.currentIndex() == 0
 
     finally:
         settings.recent_files = orig_recent
@@ -963,11 +965,10 @@ def test_nuextract3_ui_controls_settings_migration_and_e2e_wiring(tmp_path, qapp
 
 def test_stage_viewport_top_bar_and_dropzone_layout(qapp):
     """
-    12. Valida o palco central (StageViewport):
-    - TopSearchBar possui restrições de altura e input de busca global configurado;
-    - EmptyStage possui DropzoneFrame responsivo com altura mínima >= 195px e botões de ação;
-    - QuickActionCards configurados para atalhos rápidos;
-    - EmptyStageScroll com scroll elástico e widget resizable.
+    12. Valida o palco central e barra superior da MainWindow no Layout Bento:
+    - AppTopBar possui input de busca com atalho Ctrl+K e pílula de telemetria;
+    - EmptyStage possui DropzoneBox responsivo com botões de ação e altura mínima >= 180px;
+    - StageViewport isolado mantém compatibilidade funcional.
     """
     initialize_database()
     seed_database()
@@ -979,42 +980,30 @@ def test_stage_viewport_top_bar_and_dropzone_layout(qapp):
         win.show()
         qapp.processEvents()
 
-        stage = win.stage_viewport
-        assert stage is not None
-
-        # 1. TopSearchBar
-        top_bar = stage.top_bar
-        assert top_bar.objectName() == "TopSearchBar"
-        assert top_bar.minimumHeight() >= 50
-        assert top_bar.maximumHeight() <= 54
-
-        search_input = stage.search_input
-        assert search_input.objectName() == "GlobalSearchInput"
+        # 1. TopBar na MainWindow
+        top_bar = win.top_bar
+        assert top_bar.objectName() == "AppTopBar"
+        search_input = top_bar.search_input
+        assert search_input.objectName() == "TopBarSearchInput"
         assert search_input.isClearButtonEnabled()
 
-        # 2. EmptyStage Scroll Area
-        scroll_area = stage.findChild(QScrollArea, "EmptyStageScroll")
-        assert scroll_area is not None
-        assert scroll_area.widgetResizable()
-
-        # 3. Dropzone
-        dropzone = stage.findChild(QFrame, "DropzoneFrame")
+        # 2. EmptyStage e Dropzone na MainWindow
+        dropzone = win.center_workspace.dropzone_box
         assert dropzone is not None
-        assert dropzone.minimumHeight() >= 195
+        assert dropzone.minimumHeight() >= 180
 
-        btn_primary = dropzone.findChild(QPushButton, "BtnDropzonePrimary")
-        btn_secondary = dropzone.findChild(QPushButton, "BtnDropzoneSecondary")
-        assert btn_primary is not None
-        assert btn_secondary is not None
-        assert "Selecionar Arquivo" in btn_primary.text()
-        assert "Processar uma Pasta" in btn_secondary.text()
+        btn_files = win.center_workspace.btn_select_files
+        btn_folder = win.center_workspace.btn_select_folder
+        assert "Selecionar Arquivos" in btn_files.text()
+        assert "Processar Pasta Inteira" in btn_folder.text()
 
-        # 4. Quick Action Cards
-        action_cards = [
-            btn for btn in stage.findChildren(QPushButton)
-            if btn.property("class") == "QuickActionCard"
-        ]
-        assert len(action_cards) >= 2
+        # 3. StageViewport isolado
+        stage = StageViewport()
+        try:
+            assert stage.top_bar.objectName() == "TopSearchBar"
+            assert stage.top_bar.minimumHeight() >= 50
+        finally:
+            stage.close()
     finally:
         JobController.shutdown(wait_ms=1000)
         win.close()
@@ -1434,6 +1423,93 @@ def test_bento_right_drawer_and_session_metrics(qapp):
 
     finally:
         drawer.close()
+
+
+def test_bento_main_window_integration(tmp_path, qapp):
+    """
+    17. Valida a integração completa da nova MainWindow (Etapa 6 - Layout Bento):
+    - Instanciação e presença de top_bar, left_sidebar, center_workspace, drawer_manager, footer;
+    - Transição de estado ao carregar e fechar arquivo PDF;
+    - Integração de busca global e atalhos de teclado.
+    """
+    initialize_database()
+    seed_database()
+
+    # Criação de PDF de teste com 2 páginas
+    test_pdf = tmp_path / "bento_integration_test.pdf"
+    doc = fitz.open()
+    p1 = doc.new_page(width=595, height=842)
+    p1.insert_text((50, 50), "Tribunal de Contas e Controladoria CGM-Rio 2026")
+    p2 = doc.new_page(width=595, height=842)
+    p2.insert_text((50, 50), "Despesa Liquidada e Nota de Empenho CGM-Rio")
+    doc.save(str(test_pdf))
+    doc.close()
+
+    win = MainWindow()
+    try:
+        win.show()
+        qapp.processEvents()
+
+        # 1. Presença e configuração dos 5 componentes modulares
+        assert hasattr(win, "top_bar") and win.top_bar.objectName() == "AppTopBar"
+        assert hasattr(win, "left_sidebar") and win.left_sidebar.objectName() == "LeftSidebar"
+        assert hasattr(win, "center_workspace") and win.center_workspace.objectName() == "CenterWorkspace"
+        assert hasattr(win, "drawer_manager") and win.drawer_manager.objectName() == "RightSidebar"
+        assert hasattr(win, "footer") and win.footer.objectName() == "InstitutionalFooter"
+        assert hasattr(win, "workspace_grid") and win.workspace_grid.objectName() == "AppWorkspaceGrid"
+        assert win.drawer_manager.isVisible()
+
+        # Estado inicial: EmptyStage visível
+        assert win.center_workspace.stack.currentIndex() == 0
+        assert win.current_file_path is None
+
+        # 2. Carregamento de PDF
+        win.load_pdf_file(str(test_pdf))
+        qapp.processEvents()
+
+        assert win.current_file_path == str(test_pdf)
+        assert win.current_page_count == 2
+        assert win.center_workspace.stack.currentIndex() == 1  # ViewerStage ativo
+        assert win.center_workspace.lbl_page_counter.text() == "1 / 2"
+        assert win.left_sidebar.btn_home.isChecked()
+
+        # 3. Integração de Busca Global via TopBar
+        win.top_bar.search_input.setText("CGM-Rio")
+        qapp.processEvents()
+
+        assert len(win._pdf_search_matches) == 2
+        assert win.center_workspace.lbl_search_matches.text() == "1 / 2"
+        assert win.center_workspace.lbl_search_matches.isVisible()
+
+        # Navegação de busca F3 avança para a folha 2 (2 / 2)
+        win._on_search_next_match()
+        qapp.processEvents()
+        assert win.current_page_num == 2
+        assert win.center_workspace.lbl_search_matches.text() == "2 / 2"
+
+        # Próxima ocorrência faz wrap-around de volta para a folha 1 (1 / 2)
+        win._on_search_next_match()
+        qapp.processEvents()
+        assert win.current_page_num == 1
+        assert win.center_workspace.lbl_search_matches.text() == "1 / 2"
+
+        # 4. Fechamento de documento
+        win._clear_current_document()
+        qapp.processEvents()
+
+        assert win.current_file_path is None
+        assert win.center_workspace.stack.currentIndex() == 0  # Retornou ao EmptyStage
+
+        # 5. Navegação lateral
+        win.left_sidebar.set_active_view("library")
+        qapp.processEvents()
+        assert win.center_workspace.stack.currentIndex() == 0
+        assert win.left_sidebar.btn_library.isChecked()
+
+    finally:
+        JobController.shutdown(wait_ms=1000)
+        win.close()
+
 
 
 

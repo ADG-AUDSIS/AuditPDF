@@ -11,7 +11,7 @@ from typing import Optional, List, Dict, Any, Set
 
 import fitz
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QHBoxLayout, QFileDialog, QMessageBox, QApplication
+    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFileDialog, QMessageBox, QApplication
 )
 from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtGui import (
@@ -20,9 +20,12 @@ from PySide6.QtGui import (
 
 from src.config.constants import APP_NAME, APP_SUBTITLE, APP_VERSION
 from src.config.settings import settings
-from src.ui.components.nav_rail import NavRail
-from src.ui.components.library_sidebar import LibrarySidebar
-from src.ui.components.stage_viewport import StageViewport
+from src.ui.components import (
+    AppTopBar,
+    LeftSidebar,
+    CenterWorkspace,
+    InstitutionalFooter,
+)
 from src.ui.drawers.drawer_manager import DrawerManager
 from src.ui.drawers.tool_options import parse_page_selection
 from src.ui.components.progress_modal import ProgressModal
@@ -41,7 +44,7 @@ from src.core.job_controller import JobController, JobWorker
 from src.core.memory_governor import MemoryGovernor
 from src.utils.hasher import compute_file_sha256
 from src.db.repository import (
-    create_session, save_pages_metadata, record_audit_log, get_recent_audit_logs
+    create_session, save_pages_metadata, record_audit_log, get_recent_audit_logs, get_session_metrics
 )
 from src.db.connection import close_connection
 
@@ -82,87 +85,169 @@ class MainWindow(QMainWindow):
         central_widget.setObjectName("CentralWidget")
         self.setCentralWidget(central_widget)
 
-        main_layout = QHBoxLayout(central_widget)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(0)
+        root_layout = QVBoxLayout(central_widget)
+        root_layout.setContentsMargins(14, 14, 14, 14)
+        root_layout.setSpacing(12)
 
-        # Coluna 1: Trilho de Ícones (60px)
-        self.nav_rail = NavRail(self)
-        self.nav_rail.view_changed.connect(self._on_nav_view_changed)
-        main_layout.addWidget(self.nav_rail)
+        # Topo: AppTopBar
+        self.top_bar = AppTopBar(self)
+        self.top_bar.open_file_requested.connect(self._prompt_open_file)
+        self.top_bar.search_changed.connect(self._on_global_search_changed)
+        self.top_bar.search_submitted.connect(self._on_global_search_submitted)
+        root_layout.addWidget(self.top_bar)
 
-        # Coluna 2: Biblioteca Lateral (retrátil)
-        self.library_sidebar = LibrarySidebar(self)
-        self.library_sidebar.file_selected.connect(self.load_pdf_file)
-        self.library_sidebar.file_removed.connect(self._on_file_removed_from_library)
-        self.library_sidebar.add_file_requested.connect(self._prompt_open_file)
-        main_layout.addWidget(self.library_sidebar)
+        # Workspace Bento (3 Colunas): AppWorkspaceGrid
+        self.workspace_grid = QWidget(central_widget)
+        self.workspace_grid.setObjectName("AppWorkspaceGrid")
+        grid_layout = QHBoxLayout(self.workspace_grid)
+        grid_layout.setContentsMargins(0, 0, 0, 0)
+        grid_layout.setSpacing(14)
 
-        # Coluna 3: Palco Central (Stage Viewport)
-        self.stage_viewport = StageViewport(self)
-        self.stage_viewport.btn_toggle_lib.clicked.connect(self.library_sidebar.toggle_collapse)
-        self.stage_viewport.file_dropped.connect(self.load_pdf_file)
-        self.stage_viewport.quick_action_clicked.connect(self._on_quick_action)
-        self.stage_viewport.page_changed.connect(self._on_page_changed)
-        self.stage_viewport.clear_file_requested.connect(self._clear_current_document)
-        self.stage_viewport.search_changed.connect(self._on_global_search_changed)
-        self.stage_viewport.search_submitted.connect(self._on_global_search_submitted)
-        self.stage_viewport.search_next_requested.connect(self._on_search_next_match)
-        self.stage_viewport.search_prev_requested.connect(self._on_search_prev_match)
-        if hasattr(self.stage_viewport.a4_viewer, "text_copied"):
-            self.stage_viewport.a4_viewer.text_copied.connect(
+        # 1. Sidebar Esquerda
+        self.left_sidebar = LeftSidebar(self.workspace_grid)
+        self.left_sidebar.view_changed.connect(self._on_nav_view_changed)
+        grid_layout.addWidget(self.left_sidebar)
+
+        # 2. Área Central (CenterWorkspace)
+        self.center_workspace = CenterWorkspace(self.workspace_grid)
+        self.center_workspace.file_selected.connect(self.load_pdf_file)
+        self.center_workspace.folder_selected.connect(self._on_folder_selected)
+        self.center_workspace.close_document_requested.connect(self._clear_current_document)
+        self.center_workspace.page_changed.connect(self._on_page_changed)
+
+        if hasattr(self.center_workspace, "history_card"):
+            self.center_workspace.history_card.view_document_requested.connect(self.load_pdf_file)
+            self.center_workspace.history_card.export_excel_requested.connect(
+                lambda fp: (self.load_pdf_file(fp), self.drawer_manager.open_tool("tables"))
+            )
+            self.center_workspace.history_card.review_alerts_requested.connect(
+                lambda fp: (self.load_pdf_file(fp), self.drawer_manager.open_tool("ocr"))
+            )
+            self.center_workspace.history_card.download_pdf_requested.connect(self._on_download_pdf_requested)
+
+        if hasattr(self.center_workspace.a4_viewer, "text_copied"):
+            self.center_workspace.a4_viewer.text_copied.connect(
                 lambda txt: self.toast.show_message("Texto copiado para a área de transferência.")
             )
-        main_layout.addWidget(self.stage_viewport, stretch=1)
 
-        # Coluna 4: Gaveta Lateral Direita (360px - Drawer Pattern)
-        self.drawer_manager = DrawerManager(self)
+        # Para máxima compatibilidade com testes e métodos legados
+        self.stage_viewport = self.center_workspace
+        self.center_workspace.search_input = self.top_bar.search_input
+        self.center_workspace.focus_search_input = self.top_bar._focus_search
+
+        grid_layout.addWidget(self.center_workspace, stretch=1)
+
+        # 3. Gaveta Lateral Direita (DrawerManager)
+        self.drawer_manager = DrawerManager(self.workspace_grid)
         self.drawer_manager.execute_task_requested.connect(self._execute_tool_task)
-        self.drawer_manager.setVisible(False)
-        main_layout.addWidget(self.drawer_manager)
+        self.drawer_manager.setVisible(True)
+        grid_layout.addWidget(self.drawer_manager)
 
-        if hasattr(self.stage_viewport, "btn_toggle_tools"):
-            self.stage_viewport.btn_toggle_tools.clicked.connect(self.drawer_manager.toggle_visibility)
+        root_layout.addWidget(self.workspace_grid, stretch=1)
+
+        # Base: InstitutionalFooter
+        self.footer = InstitutionalFooter(central_widget)
+        root_layout.addWidget(self.footer)
+
+        # Toast flutuante de alertas
+        self.toast = ToastNotification(self)
 
         # Status inicial do sistema e monitoramento de memória RAM
         ram_mb = int(MemoryGovernor.get_pipeline_rss_mb())
-        self.stage_viewport.update_system_status(ram_mb)
+        self.top_bar.update_ram(ram_mb)
+        self.left_sidebar.refresh_engine_status()
+        self._refresh_library_badge()
 
         self._ram_timer = QTimer(self)
         self._ram_timer.timeout.connect(self._refresh_system_ram_status)
         self._ram_timer.start(5000)
-
-        # Toast flutuante de alertas
-        self.toast = ToastNotification(self)
 
     def _setup_shortcuts(self) -> None:
         """Registra os atalhos globais de teclado especificados no SAD e wireframes."""
         QShortcut(QKeySequence("Ctrl+O"), self, self._prompt_open_file)
         QShortcut(QKeySequence("Ctrl+P"), self, lambda: self.drawer_manager.open_tool("ocr"))
         QShortcut(QKeySequence("Ctrl+I"), self, lambda: self.drawer_manager.open_tool("local-ai"))
-        QShortcut(QKeySequence("Ctrl+K"), self, lambda: self.stage_viewport.search_input.setFocus())
-        QShortcut(QKeySequence("Ctrl+F"), self, self.stage_viewport.focus_search_input)
+        QShortcut(QKeySequence("Ctrl+K"), self, self.top_bar._focus_search)
+        QShortcut(QKeySequence("Ctrl+F"), self, self.top_bar._focus_search)
         QShortcut(QKeySequence("F3"), self, self._on_search_next_match)
         QShortcut(QKeySequence("Shift+F3"), self, self._on_search_prev_match)
-        QShortcut(QKeySequence("Ctrl++"), self, self.stage_viewport._zoom_in)
-        QShortcut(QKeySequence("Ctrl+="), self, self.stage_viewport._zoom_in)
-        QShortcut(QKeySequence("Ctrl+-"), self, self.stage_viewport._zoom_out)
-        QShortcut(QKeySequence("Ctrl+0"), self, self.stage_viewport._zoom_reset)
+        QShortcut(QKeySequence("Ctrl++"), self, self.center_workspace._zoom_in)
+        QShortcut(QKeySequence("Ctrl+="), self, self.center_workspace._zoom_in)
+        QShortcut(QKeySequence("Ctrl+-"), self, self.center_workspace._zoom_out)
+        QShortcut(QKeySequence("Ctrl+0"), self, self.center_workspace._zoom_reset)
 
         def _on_escape():
             if self.drawer_manager.isVisible():
                 if self.drawer_manager.stack.currentIndex() == 1:
                     self.drawer_manager.show_catalogue()
-                else:
-                    self.drawer_manager.setVisible(False)
 
         QShortcut(QKeySequence("Escape"), self, _on_escape)
 
     def _refresh_system_ram_status(self) -> None:
         ram_mb = int(MemoryGovernor.get_pipeline_rss_mb())
-        self.stage_viewport.update_system_status(ram_mb)
-        if self.drawer_manager.isVisible():
+        self.top_bar.update_ram(ram_mb)
+        self.left_sidebar.refresh_engine_status()
+        if hasattr(self.drawer_manager, "catalogue") and hasattr(self.drawer_manager.catalogue, "refresh_ram"):
             self.drawer_manager.catalogue.refresh_ram()
+
+    def _refresh_library_badge(self) -> None:
+        try:
+            metrics = get_session_metrics()
+            count = metrics.get("documents_count", 0)
+            self.left_sidebar.set_library_count(count)
+        except Exception as e:
+            logger.debug(f"Erro ao atualizar badge da biblioteca: {e}")
+
+    def _on_folder_selected(self, folder_path: str) -> None:
+        """Processa pasta de documentos ou abre o primeiro PDF encontrado."""
+        try:
+            p = Path(folder_path)
+            if not p.is_dir():
+                return
+            pdfs = sorted(p.glob("*.pdf"))
+            if pdfs:
+                self.load_pdf_file(str(pdfs[0]))
+                self.toast.show_message(
+                    f"Pasta carregada ({len(pdfs)} PDFs encontrados). Exibindo: {pdfs[0].name}"
+                )
+            else:
+                self.toast.show_message(
+                    f"Nenhum arquivo PDF encontrado na pasta: {p.name}",
+                    severity="warning",
+                )
+        except Exception as e:
+            logger.exception("Erro ao processar pasta:")
+            self.toast.show_message(f"Falha ao abrir pasta: {e}", severity="warning")
+
+    def _on_download_pdf_requested(self, file_path: str) -> None:
+        """Se o arquivo for PDF pesquisável ou tiver PDF gerado, revela no explorer; senão oferece gerar via OCR."""
+        try:
+            p = Path(file_path)
+            searchable_candidate = p.parent / f"{p.stem}_pesquisavel.pdf"
+            target_path = searchable_candidate if searchable_candidate.is_file() else p
+
+            if target_path.is_file():
+                try:
+                    import subprocess
+                    subprocess.Popen(f'explorer /select,"{target_path.resolve()}"')
+                    self.toast.show_message(f"Localizado no Explorer: {target_path.name}")
+                except Exception:
+                    self._safe_open_external(str(target_path.parent))
+            else:
+                reply = QMessageBox.question(
+                    self,
+                    "PDF Pesquisável Não Encontrado",
+                    f"O documento '{p.name}' ainda não possui versão OCR pesquisável gerada.\n"
+                    f"Deseja abrir a ferramenta de OCR agora para gerá-lo?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                )
+                if reply == QMessageBox.StandardButton.Yes:
+                    if p.is_file():
+                        self.load_pdf_file(str(p))
+                    self.drawer_manager.open_tool("ocr")
+        except Exception as e:
+            logger.exception("Erro ao processar download do PDF:")
+            self.toast.show_message(f"Erro ao localizar arquivo: {e}", severity="warning")
 
     def _prompt_open_file(self) -> None:
         """Abre diálogo do sistema operacional para seleção de arquivos PDF."""
@@ -203,16 +288,20 @@ class MainWindow(QMainWindow):
                 page_count=self.current_page_count,
                 file_size_bytes=info["file_size_bytes"]
             )
+            settings.add_recent_file(str(p.resolve()))
 
             # Atualiza a interface imediatamente
-            self.library_sidebar.add_active_file(str(p), self.current_page_count)
-            self.stage_viewport.show_document(str(p), self.current_page_count, initial_page=1)
+            self.center_workspace.show_document(str(p), self.current_page_count, initial_page=1)
+            self.center_workspace.refresh_history()
+            self.drawer_manager.refresh_session_metrics()
+            self.left_sidebar.set_active_view("home")
+            self._refresh_library_badge()
 
             # Renderiza a folha 1 em alta resolução na prancha A4
             self._render_current_page()
 
             # Inicializa os cartões do grid e carrega miniaturas de forma assíncrona
-            self.stage_viewport.page_grid.populate_pages(self.current_page_count, {})
+            self.center_workspace.page_grid.populate_pages(self.current_page_count, {})
             self._load_grid_thumbnails_async(str(p), self.current_page_count)
 
             self.toast.show_message(f"Arquivo carregado: {p.name} ({self.current_page_count} folhas)")
@@ -460,8 +549,8 @@ class MainWindow(QMainWindow):
     def _on_search_next_match(self) -> None:
         if not self.current_file_path:
             return
-        if not self._pdf_search_matches and self.stage_viewport.search_input.text().strip():
-            self._on_global_search_submitted(self.stage_viewport.search_input.text())
+        if not self._pdf_search_matches and self.top_bar.search_input.text().strip():
+            self._on_global_search_submitted(self.top_bar.search_input.text())
             return
         if not self._pdf_search_matches:
             return
@@ -471,8 +560,8 @@ class MainWindow(QMainWindow):
     def _on_search_prev_match(self) -> None:
         if not self.current_file_path:
             return
-        if not self._pdf_search_matches and self.stage_viewport.search_input.text().strip():
-            self._on_global_search_submitted(self.stage_viewport.search_input.text())
+        if not self._pdf_search_matches and self.top_bar.search_input.text().strip():
+            self._on_global_search_submitted(self.top_bar.search_input.text())
             return
         if not self._pdf_search_matches:
             return
@@ -482,24 +571,29 @@ class MainWindow(QMainWindow):
     def _on_nav_view_changed(self, view_name: str) -> None:
         try:
             if view_name == "home":
-                self.drawer_manager.show_catalogue()
-            elif view_name == "viewer":
                 if self.current_file_path:
-                    self.stage_viewport.stack.setCurrentIndex(1)
+                    self.center_workspace.stack.setCurrentIndex(1)
+                    self.drawer_manager.show_catalogue()
                 else:
-                    self.toast.show_message("Abra um documento PDF para acessar o Visualizador.", severity="warning")
-                    self.nav_rail.set_active_view("home", emit_signal=False)
-            elif view_name == "history":
-                self._show_history_dialog()
-                self.nav_rail.set_active_view(
-                    "viewer" if self.current_file_path else "home", emit_signal=False
-                )
-            elif view_name == "help":
+                    self.center_workspace.show_empty_stage()
+                    self.drawer_manager.show_catalogue()
+            elif view_name == "library":
+                self.center_workspace.stack.setCurrentIndex(0)
+                self.center_workspace.refresh_history()
+                if hasattr(self.center_workspace, "history_card"):
+                    self.center_workspace.history_card.table.setFocus()
+                self.toast.show_message("Biblioteca de Processos e Histórico Local.")
+            elif view_name == "queue":
+                if JobController.is_running():
+                    self.toast.show_message("Existe uma tarefa em processamento na fila assíncrona.")
+                else:
+                    self.toast.show_message("Nenhuma tarefa em execução na fila.")
+            elif view_name == "settings":
+                self.toast.show_message("Configurações Locais: motor 100% offline ativo.")
+            elif view_name == "guidelines":
                 modal = HelpModal(self)
                 modal.exec()
-                self.nav_rail.set_active_view(
-                    "viewer" if self.current_file_path else "home", emit_signal=False
-                )
+                self.left_sidebar.set_active_view("home")
         except Exception as e:
             logger.exception("Erro na navegação lateral:")
             QMessageBox.warning(self, "Erro de Navegação", str(e))
@@ -540,9 +634,10 @@ class MainWindow(QMainWindow):
         self._pdf_search_query = ""
         self._pdf_search_matches = []
         self._pdf_search_idx = -1
-        self.stage_viewport.show_empty_state()
-        self.library_sidebar.file_list.clearSelection()
-        self.toast.show_message("Documento descarregado.")
+        self.center_workspace.show_empty_stage()
+        self.center_workspace.refresh_history()
+        self.drawer_manager.refresh_session_metrics()
+        self.toast.show_message("Documento fechado. Retornado à tela de dropzone e histórico.")
 
     def _on_file_removed_from_library(self, removed_path: str) -> None:
         is_current = False
