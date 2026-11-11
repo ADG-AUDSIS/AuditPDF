@@ -933,3 +933,144 @@ QLabel#CatalogueEmptyFilter {
     padding: 20px 8px;
     font-style: italic;
 }
+
+/* ==========================================================================
+   Topbar Unificada & Rodapé Institucional (Etapa 2 - Layout Bento)
+   ========================================================================== */
+
+QFrame#AppTopBar {
+    background: @bg-surface@;
+    border: 1px solid @border@;
+    border-radius: 10px;
+    padding: 2px 4px;
+}
+
+QWidget#TopBarLeft, QWidget#TopBarCenter, QWidget#TopBarRight {
+    background: transparent;
+}
+
+QLabel#TopBarBrandTitle {
+    background: transparent;
+    font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
+    font-weight: 800;
+    font-size: 19px;
+}
+
+QLineEdit#TopBarSearchInput {
+    background: @bg-app@;
+    color: @text-primary@;
+    border: 1px solid @border@;
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-size: 13px;
+    min-height: 20px;
+}
+
+QLineEdit#TopBarSearchInput:hover {
+    border-color: @border_strong@;
+    background: @bg-surface@;
+}
+
+QLineEdit#TopBarSearchInput:focus {
+    border: 1px solid @primary@;
+    background: @bg-surface@;
+}
+
+QLabel#TopBarSearchShortcut {
+    background: @bg-surface@;
+    color: @text-muted@;
+    border: 1px solid @border_strong@;
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+QFrame#TopBarTelemetryPill {
+    background: @bg-elevated@;
+    border: 1px solid @border@;
+    border-radius: 16px;
+    padding: 4px 10px;
+}
+
+QFrame#TelemetryPulseDot {
+    background-color: @verde@;
+    border-radius: 4px;
+    min-width: 8px;
+    max-width: 8px;
+    min-height: 8px;
+    max-height: 8px;
+}
+
+QLabel#TelemetryOfflineText {
+    color: @grafite@;
+    font-weight: 700;
+    font-size: 12px;
+}
+
+QFrame#TelemetrySeparator {
+    background-color: @border@;
+    border: none;
+    min-width: 1px;
+    max-width: 1px;
+}
+
+QLabel#TelemetryRamText, QLabel#TelemetryRamLimitText {
+    color: @text-muted@;
+    font-size: 11px;
+}
+
+QProgressBar#TopBarRamBar {
+    background-color: #ced5e0;
+    border: none;
+    border-radius: 3px;
+    min-width: 48px;
+    max-width: 48px;
+    min-height: 6px;
+    max-height: 6px;
+}
+
+QProgressBar#TopBarRamBar::chunk {
+    background-color: @azul@;
+    border-radius: 3px;
+}
+
+QProgressBar#TopBarRamBar[ramState="warn"]::chunk {
+    background-color: @amarelo@;
+}
+
+QProgressBar#TopBarRamBar[ramState="danger"]::chunk {
+    background-color: @danger@;
+}
+
+QPushButton#BtnTopBarOpenProcess, QPushButton[variant="primary"] {
+    background-color: @laranja@;
+    color: @grafite@;
+    font-weight: 700;
+    font-size: 13px;
+    border: none;
+    border-radius: 6px;
+    padding: 6px 16px;
+    min-height: 22px;
+}
+
+QPushButton#BtnTopBarOpenProcess:hover, QPushButton[variant="primary"]:hover {
+    background-color: @laranja_hover@;
+}
+
+QPushButton#BtnTopBarOpenProcess:pressed, QPushButton[variant="primary"]:pressed {
+    background-color: @laranja_pressed@;
+}
+
+/* Rodapé Institucional */
+QFrame#InstitutionalFooter {
+    background: transparent;
+    border: none;
+    padding: 0px 4px;
+}
+
+QLabel#FooterLeftLabel, QLabel#FooterRightLabel {
+    color: @text-muted@;
+    font-size: 11.5px;
+    background: transparent;
+}

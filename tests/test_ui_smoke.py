@@ -1020,6 +1020,68 @@ def test_stage_viewport_top_bar_and_dropzone_layout(qapp):
         win.close()
 
 
+def test_topbar_and_institutional_footer(qapp):
+    """
+    Valida a instanciação, hierarquia de widgets, sinais e atualização de RAM
+    da AppTopBar e do InstitutionalFooter (Etapa 2 - Layout Bento).
+    """
+    from src.ui.components.top_bar import AppTopBar
+    from src.ui.components.footer import InstitutionalFooter
+    from src.config.constants import APP_VERSION
+
+    # 1. Teste do InstitutionalFooter
+    footer = InstitutionalFooter()
+    assert footer.objectName() == "InstitutionalFooter"
+    assert "CGM-Rio" in footer.left_label.text()
+    assert "SUBAC" in footer.left_label.text()
+    assert f"v{APP_VERSION}" in footer.right_label.text()
+    assert "100% Offline" in footer.right_label.text()
+
+    # 2. Teste da AppTopBar
+    topbar = AppTopBar()
+    assert topbar.objectName() == "AppTopBar"
+    assert topbar.search_input.objectName() == "TopBarSearchInput"
+    assert topbar.telemetry_pill.objectName() == "TopBarTelemetryPill"
+    assert topbar.btn_open.objectName() == "BtnTopBarOpenProcess"
+    assert topbar.btn_open.property("variant") == "primary"
+
+    # Teste de sinais
+    opened = []
+    topbar.open_file_requested.connect(lambda: opened.append(True))
+    topbar.btn_open.click()
+    assert len(opened) == 1
+
+    changed = []
+    topbar.search_changed.connect(changed.append)
+    topbar.search_input.setText("SEI-040001/2026")
+    assert "SEI-040001/2026" in changed
+
+    submitted = []
+    topbar.search_submitted.connect(submitted.append)
+    topbar.search_input.returnPressed.emit()
+    assert "SEI-040001/2026" in submitted
+
+    # Teste do método update_ram
+    topbar.update_ram(450)
+    assert topbar.ram_label.text() == "RAM: 450 MB"
+    assert topbar.ram_bar.value() == 450
+    assert topbar.ram_bar.property("ramState") == "normal"
+
+    topbar.update_ram(1600)
+    assert topbar.ram_label.text() == "RAM: 1600 MB"
+    assert topbar.ram_bar.value() == 1600
+    assert topbar.ram_bar.property("ramState") == "warn"
+
+    topbar.update_ram(1950)
+    assert topbar.ram_label.text() == "RAM: 1950 MB"
+    assert topbar.ram_bar.value() == 1950
+    assert topbar.ram_bar.property("ramState") == "danger"
+
+    footer.close()
+    topbar.close()
+
+
+
 
 
 
