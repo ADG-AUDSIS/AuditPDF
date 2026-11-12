@@ -205,3 +205,15 @@ class AppTopBar(QFrame):
 
         self.ram_bar.style().unpolish(self.ram_bar)
         self.ram_bar.style().polish(self.ram_bar)
+
+    def set_network_mode(self, is_offline: bool, provider_name: str = "") -> None:
+        """Atualiza a pílula de telemetria entre 100% Offline e IA Externa Ativa."""
+        if is_offline:
+            self.offline_label.setText("100% Offline")
+            self.pulse_dot.setStyleSheet("background-color: #7dcd85; border-radius: 4px;")
+            self.telemetry_pill.setToolTip("Modo seguro: execução 100% offline no hardware local.")
+        else:
+            txt = f"IA Externa ({provider_name})" if provider_name else "IA Externa Ativa"
+            self.offline_label.setText(txt)
+            self.pulse_dot.setStyleSheet("background-color: #fc814a; border-radius: 4px;")
+            self.telemetry_pill.setToolTip("Atenção: inferência em nuvem ativada. Dados do documento saem desta estação.")
