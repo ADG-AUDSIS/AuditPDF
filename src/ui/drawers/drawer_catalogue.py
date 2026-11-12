@@ -26,10 +26,12 @@ class ToolItemWidget(QFrame):
         self.setObjectName(f"ToolActionCard_{self.tool_id}")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(76)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(5)
+        layout.setContentsMargins(12, 9, 12, 9)
+        layout.setSpacing(3)
 
         # 1. Top row: Ícone temático + Título em negrito + Badge de Recomendado
         top_row = QHBoxLayout()
@@ -59,15 +61,22 @@ class ToolItemWidget(QFrame):
         top_row.addStretch(1)
 
         if is_recommended or tool_data.get("category") == "Recomendado" or self.tool_id == "ocr":
-            badge = QLabel("Recomendado", self)
+            badge = QLabel("RECOMENDADO", self)
             badge.setObjectName("BadgeRecommended")
             badge.setProperty("class", "BadgeTagRec")
             top_row.addWidget(badge)
 
         layout.addLayout(top_row)
 
-        # 2. Descrição clara de 1 a 2 linhas
-        desc = QLabel(tool_data["desc"], self)
+        # 2. Descrição concisa uniforme de 2 linhas conforme Image 2
+        desc_map = {
+            "ocr": "Tesseract 5 + NuExtract3 / Qwen3-VL com camada invisível lossless (PDF/A).",
+            "local-ai": "Reconhecimento de manuscritos, carimbos e rubricas sob as 8 regras institucionais CGM.",
+            "tables": "Detecção morfológica Lattice/Stream com valores em float IEEE-754 e fórmula =SOMA().",
+            "auditner": "Validação Módulo 11 (CPF/CNPJ), detecção de valores monetários e tarjamento digital.",
+        }
+        short_desc = desc_map.get(self.tool_id, tool_data.get("desc", ""))
+        desc = QLabel(short_desc, self)
         desc.setProperty("class", "ToolActionDesc")
         desc.setWordWrap(True)
         layout.addWidget(desc)
@@ -102,13 +111,14 @@ class DrawerCatalogue(QWidget):
         self.subtitle.setWordWrap(True)
         layout.addWidget(self.subtitle)
 
-        # 2. Campo de busca instantânea
+        # 2. Campo de busca instantânea (mantido para compatibilidade, oculto conforme Image 2)
         self.search_tools = QLineEdit(self)
         self.search_tools.setObjectName("ToolFilterInput")
         self.search_tools.setPlaceholderText("Filtrar ferramentas (ex: ocr, ia, tabelas, lgpd)...")
         self.search_tools.setMinimumHeight(34)
         self.search_tools.setClearButtonEnabled(True)
         self.search_tools.textChanged.connect(self.filter_tools)
+        self.search_tools.setVisible(False)
         layout.addWidget(self.search_tools)
 
         # 3. Lista vertical com as 4 ferramentas oficiais em ScrollArea

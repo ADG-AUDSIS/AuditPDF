@@ -21,9 +21,8 @@ class DrawerManager(QWidget):
         super().__init__(parent)
         self.setObjectName("RightSidebar")
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setMinimumWidth(330)
-        self.setMaximumWidth(380)
-        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+        self.setFixedWidth(340)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

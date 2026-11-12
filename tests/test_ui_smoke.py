@@ -153,22 +153,19 @@ def test_drawers_no_unscoped_stylesheet_and_combobox_visible(qapp):
         ocr_widget = win.drawer_manager.details.options_widget
         assert isinstance(ocr_widget, OCROptionsWidget), "options_widget não é OCROptionsWidget"
 
-        # Verificação dos QComboBox
+        # Verificação dos componentes e controles de seleção
         assert hasattr(ocr_widget, "combo_mode")
         assert hasattr(ocr_widget, "combo_lang")
         assert hasattr(ocr_widget, "combo_existing_text")
         assert hasattr(ocr_widget, "combo_accel")
+        assert hasattr(ocr_widget, "seg_mode")
 
-        combos = [
-            ocr_widget.combo_mode,
-            ocr_widget.combo_lang,
-            ocr_widget.combo_existing_text,
-            ocr_widget.combo_accel,
-        ]
-        for combo in combos:
-            assert isinstance(combo, QComboBox)
-            assert not combo.isHidden(), f"ComboBox {combo} está oculto"
-            assert combo.isVisible(), f"ComboBox {combo} não está visível na hierarquia"
+        assert isinstance(ocr_widget.combo_lang, QComboBox)
+        assert not ocr_widget.combo_lang.isHidden(), "combo_lang está oculto"
+        assert ocr_widget.combo_lang.isVisible(), "combo_lang não está visível"
+
+        assert not ocr_widget.seg_mode.isHidden(), "seg_mode está oculto"
+        assert ocr_widget.seg_mode.isVisible(), "seg_mode não está visível"
 
         assert ocr_widget.combo_mode.count() == 3
         assert ocr_widget.combo_lang.count() == 2

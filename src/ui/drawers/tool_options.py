@@ -4,12 +4,13 @@ Novo escopo estrito: OCR Híbrido, Tabelas para Excel, AuditNER e IA Local.
 AuditPDF - CGM-Rio.
 """
 from pathlib import Path
-from typing import Dict, Any
+from typing import Dict, Any, List, Tuple, Optional
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox, QCheckBox,
-    QTextEdit, QRadioButton, QFrame, QLineEdit, QPushButton, QFileDialog
+    QTextEdit, QRadioButton, QFrame, QLineEdit, QPushButton, QFileDialog,
+    QButtonGroup
 )
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, Signal
 
 from src.config.constants import (
     AVAILABLE_VLM_MODELS,
@@ -20,6 +21,51 @@ from src.config.settings import settings
 from src.ui.components.icon_provider import IconProvider
 from src.db.repository import get_all_prompt_rules, toggle_prompt_rule
 from src.engines.local_ai_engine import VLMSession
+
+
+class SegmentedButtonGroup(QFrame):
+    """Controle segmentado estilo Bento conforme Image 1 e protótipo."""
+    selection_changed = Signal(str)
+
+    def __init__(self, options: List[Tuple[str, str]], active_key: str = "", parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setObjectName("SegmentedControl")
+        self.setProperty("class", "segmented-control")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(3, 3, 3, 3)
+        layout.setSpacing(3)
+
+        self._buttons: Dict[str, QPushButton] = {}
+        self._button_group = QButtonGroup(self)
+        self._button_group.setExclusive(True)
+
+        for label, key in options:
+            btn = QPushButton(label, self)
+            btn.setProperty("class", "segment-btn")
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            self._button_group.addButton(btn)
+            self._buttons[key] = btn
+            btn.clicked.connect(lambda chk=False, k=key: self._on_btn_clicked(k))
+            layout.addWidget(btn, stretch=1)
+
+        if active_key in self._buttons:
+            self._buttons[active_key].setChecked(True)
+        elif options:
+            self._buttons[options[0][1]].setChecked(True)
+
+    def _on_btn_clicked(self, key: str) -> None:
+        self.selection_changed.emit(key)
+
+    def set_active(self, key: str) -> None:
+        if key in self._buttons:
+            self._buttons[key].setChecked(True)
+
+    def get_active(self) -> str:
+        for k, btn in self._buttons.items():
+            if btn.isChecked():
+                return k
+        return ""
 
 
 def parse_page_selection(
@@ -123,12 +169,13 @@ class BaseToolOptionsWidget(QWidget):
         self.status_frame.setVisible(False)
         self.status_frame.hide()
 
-        layout.addWidget(QLabel("<b>Modelo de IA Local (.gguf):</b>"))
+        layout.addWidget(QLabel("<b>Modelo de IA Local:</b>"))
         self.combo_model = QComboBox()
         self.combo_model.setMinimumContentsLength(12)
         self.combo_model.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         for label_txt, rel_path in AVAILABLE_VLM_MODELS:
-            self.combo_model.addItem(label_txt, rel_path)
+            clean_label = "Nuextract3" if "nuextract3" in label_txt.lower() else label_txt
+            self.combo_model.addItem(clean_label, rel_path)
 
         # Seleciona o modelo salvo nas configurações (ou NuExtract3 por padrão)
         saved_model = (settings.selected_model_path or "").strip()
@@ -149,7 +196,7 @@ class BaseToolOptionsWidget(QWidget):
             "Habilita raciocínio deliberado passo a passo (thinking_mode=True, temperature=0.6) "
             "recomendado para o NuExtract3 em manuscritos complexos, carimbos sobrepostos e layouts difíceis."
         )
-        self.chk_thinking.setChecked(False)
+        self.chk_thinking.setChecked(True)
         layout.addWidget(self.chk_thinking)
 
         self.combo_model.currentIndexChanged.connect(self._on_vlm_model_changed)
@@ -266,11 +313,12 @@ class BaseToolOptionsWidget(QWidget):
         self.output_path_edit.setPlaceholderText("Mesma pasta do arquivo original (padrão)")
         self.output_path_edit.setClearButtonEnabled(True)
 
-        self.btn_browse_output = QPushButton(" Escolher...")
+        self.btn_browse_output = QPushButton("")
         self.btn_browse_output.setObjectName("BtnBrowseOutput")
         self.btn_browse_output.setProperty("class", "btn-icon-folder")
-        self.btn_browse_output.setIcon(IconProvider.get_icon("folder-open", color="#293241", size=14))
-        self.btn_browse_output.setIconSize(QSize(14, 14))
+        self.btn_browse_output.setIcon(IconProvider.get_icon("folder-open", color="#293241", size=16))
+        self.btn_browse_output.setIconSize(QSize(16, 16))
+        self.btn_browse_output.setFixedSize(36, 36)
         self.btn_browse_output.setCursor(Qt.PointingHandCursor)
         self.btn_browse_output.setToolTip("Escolher pasta e nome onde o arquivo será salvo")
         self.btn_browse_output.clicked.connect(lambda: self._browse_output_path(default_ext, file_filter, default_suffix))
@@ -316,91 +364,93 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
 
-        # 1. Painel informativo de status da IA Local + Seletor de Modelo (.gguf) + Thinking Mode
+        # 1. Painel informativo de status da IA Local + Seletor de Modelo + Thinking Mode
         self._init_vlm_model_and_status(layout, include_fallback_note=True)
 
         # Seletor de Páginas
-        self._init_page_selector(layout, "<b>Páginas para Aplicar OCR:</b>", include_export_only_toggle=True)
+        self._init_page_selector(layout, "<b>Páginas a Processar:</b>", include_export_only_toggle=True)
+        if hasattr(self, "chk_export_only_selected"):
+            self.chk_export_only_selected.setVisible(False)
 
-        # 2. Motor de Reconhecimento
+        # 2. Motor de Reconhecimento (Segmented Control estilo Bento conforme Image 1)
         layout.addWidget(QLabel("<b>Motor de Reconhecimento:</b>"))
+        self.seg_mode = SegmentedButtonGroup(
+            [("Híbrido (Tesseract + IA)", "hybrid"), ("Rápido", "fast"), ("Precisão", "accurate")],
+            active_key="hybrid",
+            parent=self
+        )
+        layout.addWidget(self.seg_mode)
+
         self.combo_mode = QComboBox()
-        # Impede que textos longos nos itens do combobox forcem largura mínima maior que os 360px da gaveta lateral
         self.combo_mode.setMinimumContentsLength(12)
         self.combo_mode.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.combo_mode.addItem("Híbrido IA (Recomendado — Tesseract + NuExtract3 / VLM)", "hybrid")
         self.combo_mode.addItem("Rápido (Somente Tesseract)", "fast")
         self.combo_mode.addItem("Máxima Precisão (IA em todos os blocos)", "accurate")
+        self.combo_mode.setVisible(False)
         layout.addWidget(self.combo_mode)
+
+        self.seg_mode.selection_changed.connect(self._on_seg_mode_selected)
+        self.combo_mode.currentIndexChanged.connect(self._on_mode_combo_changed)
 
         # 3. Idioma do Documento
         layout.addWidget(QLabel("<b>Idioma do Documento:</b>"))
         self.combo_lang = QComboBox()
-        # Impede que textos longos forcem largura excessiva na gaveta lateral
         self.combo_lang.setMinimumContentsLength(12)
         self.combo_lang.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.combo_lang.addItem("Português (Brasil)", "por")
         self.combo_lang.addItem("Inglês", "eng")
         layout.addWidget(self.combo_lang)
 
-        # 4. Checkboxes e controles
-        self.chk_handwriting = QCheckBox("Detectar manuscritos, carimbos e assinaturas (VLM)")
+        # 4. Checkboxes principais (exatamente conforme Image 1)
+        self.chk_handwriting = QCheckBox("Detectar manuscritos, carimbos e assinaturas")
         self.chk_handwriting.setChecked(True)
         layout.addWidget(self.chk_handwriting)
 
-        layout.addWidget(QLabel("<b>Páginas que já têm texto:</b>"))
-        self.combo_existing_text = QComboBox()
-        # Impede que textos longos forcem largura excessiva na gaveta lateral
-        self.combo_existing_text.setMinimumContentsLength(12)
-        self.combo_existing_text.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.combo_existing_text.addItem("Manter texto existente", False)
-        self.combo_existing_text.addItem("Refazer OCR (substituir camada invisível)", True)
-        layout.addWidget(self.combo_existing_text)
-
-        # Atributo chk_force_ocr mantido para compatibilidade
-        self.chk_force_ocr = QCheckBox("Refazer OCR (substituir camada invisível)")
-        self.chk_force_ocr.setVisible(False)
-        layout.addWidget(self.chk_force_ocr)
-
-        self.combo_existing_text.currentIndexChanged.connect(
-            lambda idx: self.chk_force_ocr.setChecked(idx == 1)
-        )
-        self.chk_force_ocr.toggled.connect(
-            lambda checked: self.combo_existing_text.setCurrentIndex(1 if checked else 0)
-        )
-
-        self.chk_deskew = QCheckBox("Corrigir orientação (OSD) e inclinação (Auto-deskew)")
+        self.chk_deskew = QCheckBox("Corrigir inclinação e rotação (Auto-deskew)")
         self.chk_deskew.setChecked(True)
         layout.addWidget(self.chk_deskew)
 
-        self.chk_blank = QCheckBox("Ignorar / remover páginas em branco detectadas")
-        self.chk_blank.setChecked(False)
-        layout.addWidget(self.chk_blank)
-
-        self.chk_pdfa = QCheckBox("Compatibilidade PDF/A-2b (melhor esforço)")
+        self.chk_pdfa = QCheckBox("Compatibilidade estrita PDF/A-2b (Lossless)")
         self.chk_pdfa.setChecked(True)
         layout.addWidget(self.chk_pdfa)
 
+        # Controles mantidos para compatibilidade com a pipeline e testes, mas ocultos conforme Image 1
+        self.combo_existing_text = QComboBox()
+        self.combo_existing_text.addItem("Manter texto existente", False)
+        self.combo_existing_text.addItem("Refazer OCR (substituir camada invisível)", True)
+        self.combo_existing_text.setVisible(False)
+
+        self.chk_force_ocr = QCheckBox("Refazer OCR (substituir camada invisível)")
+        self.chk_force_ocr.setVisible(False)
+
+        self.chk_blank = QCheckBox("Ignorar / remover páginas em branco detectadas")
+        self.chk_blank.setChecked(False)
+        self.chk_blank.setVisible(False)
+
         self.chk_export_md = QCheckBox("Gerar também transcrição em Markdown (.md)")
         self.chk_export_md.setChecked(False)
-        layout.addWidget(self.chk_export_md)
+        self.chk_export_md.setVisible(False)
 
-        # 5. Aceleração de Hardware
-        layout.addWidget(QLabel("<b>Aceleração de Hardware:</b>"))
         self.combo_accel = QComboBox()
-        # Impede que textos longos forcem largura excessiva na gaveta lateral
-        self.combo_accel.setMinimumContentsLength(12)
-        self.combo_accel.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.combo_accel.addItem("Automático (GPU se disponível, senão CPU)", "auto")
         self.combo_accel.addItem("Somente CPU", "cpu")
         self.combo_accel.addItem("GPU (CUDA)", "gpu")
-        layout.addWidget(self.combo_accel)
+        self.combo_accel.setVisible(False)
 
-        # Desabilita VLM e Aceleração no modo rápido Tesseract
-        self.combo_mode.currentIndexChanged.connect(self._on_mode_changed)
-
-        # 6. Seletor de Destino
+        # 5. Seletor de Destino
         self._init_output_selector(layout, ".pdf", "Arquivo PDF (*.pdf)", "_pesquisavel")
+
+    def _on_seg_mode_selected(self, key: str) -> None:
+        idx_map = {"hybrid": 0, "fast": 1, "accurate": 2}
+        idx = idx_map.get(key, 0)
+        if self.combo_mode.currentIndex() != idx:
+            self.combo_mode.setCurrentIndex(idx)
+
+    def _on_mode_combo_changed(self, index: int) -> None:
+        key_map = {0: "hybrid", 1: "fast", 2: "accurate"}
+        self.seg_mode.set_active(key_map.get(index, "hybrid"))
+        self._on_mode_changed(index)
 
     def _on_mode_changed(self, index: int) -> None:
         """Desabilita opções de IA e aceleração quando o motor Rápido (Tesseract) for selecionado."""
@@ -422,7 +472,7 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         return {
             "page_scope": self.combo_page_scope.currentData() or "all",
             "page_range": self.pages_input.text().strip(),
-            "export_only_selected_pages": self.chk_export_only_selected.isChecked(),
+            "export_only_selected_pages": self.chk_export_only_selected.isChecked() if hasattr(self, "chk_export_only_selected") else False,
             "mode": mode_val,
             "lang": lang_val,
             "model_path": model_val,
@@ -442,11 +492,12 @@ class OCROptionsWidget(BaseToolOptionsWidget):
     def reset_options(self) -> None:
         self.combo_model.setCurrentIndex(0)
         self._on_vlm_model_changed(0)
-        self.chk_thinking.setChecked(False)
+        self.chk_thinking.setChecked(True)
         self.combo_page_scope.setCurrentIndex(0)
         self.pages_input.clear()
         self.chk_export_only_selected.setChecked(False)
         self.combo_mode.setCurrentIndex(0)
+        self.seg_mode.set_active("hybrid")
         self.combo_lang.setCurrentIndex(0)
         self.chk_handwriting.setChecked(True)
         self.combo_existing_text.setCurrentIndex(0)

@@ -475,7 +475,8 @@ QPushButton.ThumbActionDangerBtn:hover {
 /* Coluna 4: Tool Drawer e Catálogo de Ferramentas */
 QWidget#RightSidebar {
     background: @bg-surface@;
-    border-left: 1px solid @border-subtle@;
+    border: 1px solid @border@;
+    border-radius: 10px;
 }
 QFrame#StatusHeader {
     background: @success-soft@;
@@ -533,10 +534,10 @@ QLabel.ToolCardDesc, QLabel.ToolActionDesc {
     line-height: 1.35;
 }
 QLabel.BadgeTagRec {
-    background-color: @salmao@;
-    color: @grafite@;
+    background-color: #f97316;
+    color: #ffffff;
     font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
-    font-size: 9.5px;
+    font-size: 9px;
     font-weight: 700;
     padding: 2px 6px;
     border-radius: 4px;
@@ -585,28 +586,29 @@ QLabel.MetricLabel {
 QFrame#DrawerHeaderFrame {
     background: @bg-surface@;
     border: none;
-    border-bottom: 1px solid @border-subtle@;
-    padding-bottom: 10px;
+    padding-bottom: 2px;
 }
 QFrame#DrawerFooterFrame {
-    background: @bg-surface@;
+    background: #fafbfd;
     border: none;
-    border-top: 1px solid @border-subtle@;
-    padding-top: 10px;
+    border-top: 1px solid @border@;
+    border-bottom-left-radius: 9px;
+    border-bottom-right-radius: 9px;
+    padding: 12px 14px;
 }
 QPushButton#BtnDrawerBack, QPushButton.btn-back-catalogue {
     font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
-    color: @azul@;
-    background: transparent;
-    border: 1px solid @border-subtle@;
+    color: @grafite@;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
     border-radius: 6px;
-    padding: 6px 12px;
-    font-weight: 700;
-    font-size: 12px;
+    padding: 5px 12px;
+    font-weight: 600;
+    font-size: 11.5px;
 }
 QPushButton#BtnDrawerBack:hover, QPushButton.btn-back-catalogue:hover {
-    background: @azul-tint@;
-    border-color: @azul@;
+    background: #f1f5f9;
+    border-color: @border-strong@;
 }
 QPushButton#BtnDrawerBack:pressed, QPushButton.btn-back-catalogue:pressed {
     background: @bg-sunken@;
@@ -615,18 +617,44 @@ QPushButton#BtnDrawerBack:focus {
     border: 2px solid @primary@;
     padding: 5px 11px;
 }
+QFrame#SegmentedControl, QFrame.segmented-control {
+    background-color: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    padding: 2px;
+}
+QPushButton.segment-btn {
+    background-color: transparent;
+    color: #64748b;
+    border: none;
+    border-radius: 4px;
+    padding: 5px 8px;
+    font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
+    font-size: 11.5px;
+    font-weight: 600;
+}
+QPushButton.segment-btn:hover {
+    color: #1e293b;
+    background-color: #e2e8f0;
+}
+QPushButton.segment-btn:checked {
+    background-color: #ffffff;
+    color: #1e293b;
+    font-weight: 700;
+    border: 1px solid #cbd5e1;
+}
 QPushButton#BtnDrawerCancel, QPushButton.btn-cancel-config {
     font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
-    background: transparent;
-    border: 1px solid @border@;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
     border-radius: 6px;
-    padding: 8px 16px;
-    font-size: 13px;
+    padding: 7px 16px;
+    font-size: 12.5px;
     font-weight: 600;
-    color: @text-muted@;
+    color: @grafite@;
 }
 QPushButton#BtnDrawerCancel:hover, QPushButton.btn-cancel-config:hover {
-    background: @bg-sunken@;
+    background: #f1f5f9;
     color: @grafite@;
     border-color: @control-border-hover@;
 }
@@ -635,25 +663,25 @@ QPushButton#BtnDrawerCancel:pressed, QPushButton.btn-cancel-config:pressed {
 }
 QPushButton#BtnDrawerExecute, QPushButton.btn-apply-config {
     font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
-    color: @grafite@;
-    background-color: @laranja@;
+    color: #ffffff;
+    background-color: #fc814a;
     border: none;
     border-radius: 6px;
-    padding: 8px 18px;
-    font-size: 13px;
+    padding: 7px 18px;
+    font-size: 12.5px;
     font-weight: 700;
 }
 QPushButton#BtnDrawerExecute:hover, QPushButton.btn-apply-config:hover {
     background-color: @laranja-hover@;
-    color: @grafite@;
+    color: #ffffff;
 }
 QPushButton#BtnDrawerExecute:pressed, QPushButton.btn-apply-config:pressed {
     background-color: @laranja-pressed@;
-    color: @grafite@;
+    color: #ffffff;
 }
 QPushButton#BtnDrawerExecute:focus {
     border: 2px solid @orange@;
-    padding: 8px 16px;
+    padding: 7px 16px;
 }
 QPushButton#BtnDrawerExecute:disabled, QPushButton.btn-apply-config:disabled {
     background-color: @border-hover@;
@@ -675,21 +703,23 @@ QPushButton#BtnDrawerReset:hover {
 }
 QPushButton#BtnBrowseOutput, QPushButton.btn-icon-folder, QPushButton#BtnFallbackBrowse {
     font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
-    color: @text-secondary@;
-    background: @bg-surface@;
-    border: 1px solid @control-border@;
+    color: @grafite@;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
     border-radius: 6px;
-    padding: 6px 10px;
-    font-weight: 600;
+    padding: 0px;
+    min-width: 36px;
+    max-width: 36px;
+    min-height: 36px;
+    max-height: 36px;
 }
 QPushButton#BtnBrowseOutput:hover, QPushButton.btn-icon-folder:hover, QPushButton#BtnFallbackBrowse:hover {
     color: @primary@;
-    background: @bg-elevated@;
-    border-color: @primary-border@;
+    background: #f8fafc;
+    border-color: @azul@;
 }
 QPushButton#BtnBrowseOutput:focus {
     border: 2px solid @primary@;
-    padding: 5px 11px;
 }
 
 /* Form controls */

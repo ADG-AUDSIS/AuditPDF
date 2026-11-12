@@ -30,48 +30,50 @@ class DrawerDetails(QWidget):
 
     def _init_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(12)
+        layout.setContentsMargins(14, 14, 14, 0)
+        layout.setSpacing(10)
 
-        # 1. Barra Superior de Ação com Botão Voltar e Badge de Categoria
+        # 1. Barra Superior de Ação com Botão Voltar (estilo Image 1)
         top_bar = QHBoxLayout()
+        top_bar.setContentsMargins(0, 0, 0, 0)
+        top_bar.setSpacing(0)
+
         self.btn_back = QPushButton("← Todas as Ferramentas", self)
         self.btn_back.setObjectName("BtnDrawerBack")
         self.btn_back.setProperty("class", "btn-back-catalogue")
         self.btn_back.setToolTip("Voltar para o catálogo de ferramentas (Esc)")
         self.btn_back.setCursor(Qt.PointingHandCursor)
         self.btn_back.clicked.connect(self.back_clicked.emit)
-        top_bar.addWidget(self.btn_back)
+        top_bar.addWidget(self.btn_back, 0, Qt.AlignmentFlag.AlignLeft)
 
-        top_bar.addStretch()
+        top_bar.addStretch(1)
 
+        # Badge mantido para compatibilidade de testes mas oculto conforme Image 1
         self.badge_cat = QLabel("Recomendado", self)
         self.badge_cat.setProperty("class", "BadgeOrange")
+        self.badge_cat.setVisible(False)
         top_bar.addWidget(self.badge_cat)
 
         layout.addLayout(top_bar)
 
-        # 2. Cabeçalho da Ferramenta com Ícone Temático em container suave
+        # 2. Cabeçalho da Ferramenta (Título Hepta Slab e Subtítulo limpos, conforme Image 1)
         self.header_frame = QFrame(self)
         self.header_frame.setObjectName("DrawerHeaderFrame")
         h_layout = QVBoxLayout(self.header_frame)
-        h_layout.setContentsMargins(0, 0, 0, 8)
-        h_layout.setSpacing(4)
+        h_layout.setContentsMargins(0, 4, 0, 4)
+        h_layout.setSpacing(2)
 
-        title_row = QHBoxLayout()
-        title_row.setSpacing(8)
-
+        # Ícone temático mantido para compatibilidade mas oculto conforme Image 1
         self.tool_icon_lbl = QLabel(self.header_frame)
         self.tool_icon_lbl.setProperty("class", "ToolCardIconBox")
         self.tool_icon_lbl.setFixedSize(34, 34)
         self.tool_icon_lbl.setAlignment(Qt.AlignCenter)
-        title_row.addWidget(self.tool_icon_lbl)
+        self.tool_icon_lbl.setVisible(False)
 
         self.lbl_title = QLabel("NOME DA FERRAMENTA", self.header_frame)
         self.lbl_title.setObjectName("DrawerToolTitle")
         self.lbl_title.setWordWrap(True)
-        title_row.addWidget(self.lbl_title, stretch=1)
-        h_layout.addLayout(title_row)
+        h_layout.addWidget(self.lbl_title)
 
         self.lbl_desc = QLabel("Descrição detalhada da operação a ser realizada no processo.", self.header_frame)
         self.lbl_desc.setProperty("class", "ToolCardDesc")
@@ -85,6 +87,7 @@ class DrawerDetails(QWidget):
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setObjectName("DrawerScrollArea")
         self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll_area.setFrameShape(QFrame.NoFrame)
 
         self.options_container = QWidget()
         self.options_container.setObjectName("DrawerOptionsContainer")
@@ -127,23 +130,18 @@ class DrawerDetails(QWidget):
         self.scroll_area.setWidget(self.options_container)
         layout.addWidget(self.scroll_area, stretch=1)
 
-        # 4. Rodapé Fixo com Botão Cancelar, Botão Executar Primário e Restaurar Padrões
+        # 4. Rodapé Fixo com Botão Cancelar e Botão Executar Primário (conforme Image 1)
         footer_frame = QFrame(self)
         footer_frame.setObjectName("DrawerFooterFrame")
-        f_layout = QVBoxLayout(footer_frame)
-        f_layout.setContentsMargins(0, 8, 0, 0)
-        f_layout.setSpacing(6)
-
-        btn_row = QHBoxLayout()
-        btn_row.setContentsMargins(0, 0, 0, 0)
-        btn_row.setSpacing(8)
+        f_layout = QHBoxLayout(footer_frame)
+        f_layout.setContentsMargins(14, 12, 14, 12)
+        f_layout.setSpacing(10)
 
         self.btn_cancel = QPushButton("Cancelar", footer_frame)
         self.btn_cancel.setObjectName("BtnDrawerCancel")
         self.btn_cancel.setProperty("class", "btn-cancel-config")
         self.btn_cancel.setCursor(Qt.PointingHandCursor)
         self.btn_cancel.clicked.connect(self.back_clicked.emit)
-        btn_row.addWidget(self.btn_cancel)
 
         self.btn_execute = QPushButton(" Executar Tarefa", footer_frame)
         self.btn_execute.setObjectName("BtnDrawerExecute")
@@ -151,17 +149,18 @@ class DrawerDetails(QWidget):
         self.btn_execute.setIcon(IconProvider.get_icon("play", color="#293241", size=13))
         self.btn_execute.setIconSize(QSize(13, 13))
         self.btn_execute.setCursor(Qt.PointingHandCursor)
-        self.btn_execute.setMinimumHeight(38)
+        self.btn_execute.setMinimumHeight(36)
         self.btn_execute.clicked.connect(self._on_execute_clicked)
-        btn_row.addWidget(self.btn_execute, stretch=1)
 
-        f_layout.addLayout(btn_row)
-
+        # Botão reset mantido para compatibilidade mas oculto conforme Image 1
         self.btn_reset = QPushButton("Restaurar configurações padrão", footer_frame)
         self.btn_reset.setObjectName("BtnDrawerReset")
-        self.btn_reset.setCursor(Qt.PointingHandCursor)
+        self.btn_reset.setVisible(False)
         self.btn_reset.clicked.connect(self._on_reset_clicked)
-        f_layout.addWidget(self.btn_reset, alignment=Qt.AlignCenter)
+
+        f_layout.addStretch(1)
+        f_layout.addWidget(self.btn_cancel)
+        f_layout.addWidget(self.btn_execute)
 
         layout.addWidget(footer_frame)
 
@@ -196,11 +195,11 @@ class DrawerDetails(QWidget):
         self.badge_cat.style().unpolish(self.badge_cat)
         self.badge_cat.style().polish(self.badge_cat)
 
-        # Remove opções anteriores do container
+        # Remove opções anteriores do container sem destruir o fallback_output_frame
         while self.options_layout.count():
             item = self.options_layout.takeAt(0)
             w = item.widget()
-            if w is not None:
+            if w is not None and w is not self.fallback_output_frame:
                 w.deleteLater()
         self.options_widget = None
 
@@ -210,9 +209,12 @@ class DrawerDetails(QWidget):
 
             # Verifica se o widget específico já inclui um seletor de output
             has_output = hasattr(self.options_widget, "output_path_edit")
-            self.fallback_output_frame.setParent(self.options_container)
-            self.fallback_output_frame.setVisible(not has_output)
-            self.options_layout.addWidget(self.fallback_output_frame)
+            if not has_output and self.fallback_output_frame is not None:
+                self.fallback_output_frame.setParent(self.options_container)
+                self.fallback_output_frame.setVisible(True)
+                self.options_layout.addWidget(self.fallback_output_frame)
+            elif self.fallback_output_frame is not None:
+                self.fallback_output_frame.setVisible(False)
 
         self.options_layout.addStretch(1)
 

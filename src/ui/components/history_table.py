@@ -126,14 +126,15 @@ class HistoryTableWidget(QTableWidget):
 
         header = self.horizontalHeader()
         header.setStretchLastSection(False)
+        header.setMinimumSectionSize(30)
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        header.resizeSection(self.COL_ID, 50)
+        header.resizeSection(self.COL_ID, 40)
         header.setSectionResizeMode(self.COL_DOC, QHeaderView.ResizeMode.Stretch)
-        header.resizeSection(self.COL_PAGES, 80)
-        header.resizeSection(self.COL_SIZE, 90)
-        header.resizeSection(self.COL_DATE, 120)
-        header.resizeSection(self.COL_STATUS, 125)
-        header.resizeSection(self.COL_ACTIONS, 150)
+        header.resizeSection(self.COL_PAGES, 65)
+        header.resizeSection(self.COL_SIZE, 75)
+        header.resizeSection(self.COL_DATE, 100)
+        header.resizeSection(self.COL_STATUS, 110)
+        header.resizeSection(self.COL_ACTIONS, 120)
 
         self.cellDoubleClicked.connect(self._on_cell_double_clicked)
 
