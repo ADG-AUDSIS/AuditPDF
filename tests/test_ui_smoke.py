@@ -1188,7 +1188,7 @@ def test_center_workspace_and_history_table(qapp):
         qapp.processEvents()
 
         assert workspace.objectName() == "CenterWorkspace"
-        assert workspace.stack.count() == 2
+        assert workspace.stack.count() == 3  # EmptyStage, ViewerStage, SettingsWorkspace
         assert workspace.stack.currentIndex() == 0  # Inicia no EmptyStage
 
         # DropzoneCard e DropzoneBox
