@@ -542,25 +542,47 @@ class TablesOptionsWidget(BaseToolOptionsWidget):
 
         # 2. Método de Detecção
         layout.addWidget(QLabel("<b>Método de Detecção:</b>"))
-        self.rb_lattice = QRadioButton("Grade Estruturada (Lattice / Linhas demarcadas)")
+        self.seg_method = SegmentedButtonGroup(
+            [("Grade (Lattice)", "lattice"), ("Aberta (Stream)", "stream")],
+            active_key="lattice",
+            parent=self,
+        )
+        layout.addWidget(self.seg_method)
+
+        # Rádios mantidos para compatibilidade com testes e lógica legada
+        self.rb_lattice = QRadioButton("Grade (Lattice)")
         self.rb_lattice.setChecked(True)
-        self.rb_stream = QRadioButton("Tabela Aberta Sem Bordas (Stream / Espaçamento)")
+        self.rb_lattice.setVisible(False)
+        self.rb_stream = QRadioButton("Aberta (Stream)")
+        self.rb_stream.setVisible(False)
         layout.addWidget(self.rb_lattice)
         layout.addWidget(self.rb_stream)
 
-        self.chk_spans = QCheckBox("Mesclar Células Idênticas / Spans Detectados")
-        self.chk_spans.setChecked(True)
-        layout.addWidget(self.chk_spans)
+        self.seg_method.selection_changed.connect(self._on_method_seg_changed)
+        self.rb_lattice.toggled.connect(self._on_radio_lattice_toggled)
 
-        self.chk_float = QCheckBox("Converter moedas em float puro (=SOMA())")
+        self.chk_float = QCheckBox("Converter moeda BRL em float IEEE-754 (=SOMA())")
         self.chk_float.setChecked(True)
         layout.addWidget(self.chk_float)
 
-        self.chk_total_row = QCheckBox("Inserir Linha de Total Geral ao final")
+        self.chk_total_row = QCheckBox("Inserir linha de Total Geral ao final")
         self.chk_total_row.setChecked(True)
         layout.addWidget(self.chk_total_row)
 
+        self.chk_spans = QCheckBox("Mesclar células idênticas e spans detectados")
+        self.chk_spans.setChecked(True)
+        layout.addWidget(self.chk_spans)
+
         self._init_output_selector(layout, ".xlsx", "Planilha Excel (*.xlsx)", "_tabelas")
+
+    def _on_method_seg_changed(self, key: str) -> None:
+        if key == "lattice":
+            self.rb_lattice.setChecked(True)
+        else:
+            self.rb_stream.setChecked(True)
+
+    def _on_radio_lattice_toggled(self, checked: bool) -> None:
+        self.seg_method.set_active("lattice" if checked else "stream")
 
     def _on_page_scope_changed(self, index: int) -> None:
         is_custom = (self.combo_page_scope.currentData() == "custom" or index == 2)
@@ -573,10 +595,11 @@ class TablesOptionsWidget(BaseToolOptionsWidget):
             self.combo_page_scope.setCurrentIndex(2)
 
     def get_options(self) -> Dict[str, Any]:
+        method_val = self.seg_method.get_active() or ("lattice" if self.rb_lattice.isChecked() else "stream")
         return {
             "page_scope": self.combo_page_scope.currentData() or "all",
             "page_range": self.pages_input.text().strip(),
-            "method": "lattice" if self.rb_lattice.isChecked() else "stream",
+            "method": method_val,
             "merge_spans": self.chk_spans.isChecked(),
             "convert_float": self.chk_float.isChecked(),
             "add_total_sum": self.chk_total_row.isChecked(),
@@ -586,6 +609,7 @@ class TablesOptionsWidget(BaseToolOptionsWidget):
     def reset_options(self) -> None:
         self.combo_page_scope.setCurrentIndex(0)
         self.pages_input.clear()
+        self.seg_method.set_active("lattice")
         self.rb_lattice.setChecked(True)
         self.chk_spans.setChecked(True)
         self.chk_float.setChecked(True)
@@ -654,7 +678,7 @@ class AIOptionsWidget(BaseToolOptionsWidget):
         self.rule_defaults = {}
         rules = get_all_prompt_rules()
         for r in rules:
-            chk = QCheckBox(f"{r['code']} — {r['title']}")
+            chk = QCheckBox(r["title"])
             chk.setToolTip(r.get("description", ""))
             is_act = bool(r["is_active"])
             chk.setChecked(is_act)

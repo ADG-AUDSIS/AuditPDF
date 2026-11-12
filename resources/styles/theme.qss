@@ -507,7 +507,7 @@ QFrame.ToolCard, QFrame.ToolActionCard {
     background: @bg-surface@;
     border: 1.5px solid @border-subtle@;
     border-radius: 10px;
-    padding: 10px 12px;
+    padding: 0px;
 }
 QFrame.ToolCard:hover, QFrame.ToolActionCard:hover {
     background: @bg-elevated@;
@@ -524,14 +524,14 @@ QLabel.ToolCardIconBox, QLabel.ToolActionIconBox {
 QLabel.ToolCardTitle, QLabel.ToolActionTitle {
     font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
     color: @grafite@;
-    font-size: 13.5px;
+    font-size: 13px;
     font-weight: 700;
 }
 QLabel.ToolCardDesc, QLabel.ToolActionDesc {
     font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
     color: @text-muted@;
-    font-size: 11.5px;
-    line-height: 1.35;
+    font-size: 11px;
+    line-height: 1.3;
 }
 QLabel.BadgeTagRec {
     background-color: #f97316;
@@ -1404,9 +1404,9 @@ QPushButton#BtnSelectFiles, QPushButton.BtnDropzonePrimary {
     font-weight: 600;
     font-size: 13px;
     border-radius: 6px;
-    padding: 8px 16px;
+    padding: 7px 16px;
     border: none;
-    min-height: 20px;
+    min-height: 24px;
 }
 
 QPushButton#BtnSelectFiles:hover, QPushButton.BtnDropzonePrimary:hover {
@@ -1423,9 +1423,9 @@ QPushButton#BtnSelectFolder, QPushButton.BtnDropzoneSecondary {
     font-weight: 600;
     font-size: 13px;
     border-radius: 6px;
-    padding: 7px 14px;
+    padding: 6px 14px;
     border: 1px solid @azul@;
-    min-height: 20px;
+    min-height: 24px;
 }
 
 QPushButton#BtnSelectFolder:hover, QPushButton.BtnDropzoneSecondary:hover {
@@ -1446,9 +1446,9 @@ QFrame#FilterTabsContainer, QFrame.FilterTabs {
 QPushButton.FilterTab {
     border: none;
     background: transparent;
-    padding: 4px 10px;
+    padding: 3px 8px;
     border-radius: 4px;
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 500;
     color: @text-muted@;
     min-height: 20px;
@@ -1555,11 +1555,12 @@ QPushButton.TableActionBtn {
     background-color: @bg-sunken@;
     border: 1px solid @border@;
     border-radius: 4px;
-    padding: 4px 8px;
-    font-size: 11.5px;
+    padding: 3px 8px;
+    font-size: 11px;
     font-weight: 600;
     color: @azul@;
     min-height: 20px;
+    min-width: 54px;
 }
 
 QPushButton.TableActionBtn:hover {

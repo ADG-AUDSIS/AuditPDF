@@ -26,12 +26,12 @@ class ToolItemWidget(QFrame):
         self.setObjectName(f"ToolActionCard_{self.tool_id}")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedHeight(76)
+        self.setFixedHeight(84)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 9, 12, 9)
-        layout.setSpacing(3)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(2)
 
         # 1. Top row: Ícone temático + Título em negrito + Badge de Recomendado
         top_row = QHBoxLayout()

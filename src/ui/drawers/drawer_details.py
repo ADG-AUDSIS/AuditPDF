@@ -92,7 +92,7 @@ class DrawerDetails(QWidget):
         self.options_container = QWidget()
         self.options_container.setObjectName("DrawerOptionsContainer")
         self.options_layout = QVBoxLayout(self.options_container)
-        self.options_layout.setContentsMargins(0, 0, 4, 0)
+        self.options_layout.setContentsMargins(0, 0, 10, 0)
         self.options_layout.setSpacing(10)
 
         # Seletor de saída fallback (exibido caso a ferramenta não possua seletor próprio)
@@ -200,6 +200,8 @@ class DrawerDetails(QWidget):
             item = self.options_layout.takeAt(0)
             w = item.widget()
             if w is not None and w is not self.fallback_output_frame:
+                w.setParent(None)
+                w.hide()
                 w.deleteLater()
         self.options_widget = None
 

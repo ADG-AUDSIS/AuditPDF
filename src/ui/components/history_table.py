@@ -83,6 +83,9 @@ class SectionHeadline(QWidget):
     def setText(self, text: str) -> None:
         self.label.setText(text)
 
+    def minimumSizeHint(self) -> QSize:
+        return QSize(60, 24)
+
 
 class HistoryTableWidget(QTableWidget):
     """
@@ -130,11 +133,11 @@ class HistoryTableWidget(QTableWidget):
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.resizeSection(self.COL_ID, 40)
         header.setSectionResizeMode(self.COL_DOC, QHeaderView.ResizeMode.Stretch)
-        header.resizeSection(self.COL_PAGES, 65)
-        header.resizeSection(self.COL_SIZE, 75)
-        header.resizeSection(self.COL_DATE, 100)
+        header.resizeSection(self.COL_PAGES, 60)
+        header.resizeSection(self.COL_SIZE, 70)
+        header.resizeSection(self.COL_DATE, 95)
         header.resizeSection(self.COL_STATUS, 110)
-        header.resizeSection(self.COL_ACTIONS, 120)
+        header.resizeSection(self.COL_ACTIONS, 160)
 
         self.cellDoubleClicked.connect(self._on_cell_double_clicked)
 
@@ -339,7 +342,7 @@ class HistorySectionCard(QFrame):
         header_layout.setContentsMargins(0, 0, 0, 0)
         header_layout.setSpacing(12)
 
-        self.headline = SectionHeadline("HISTÓRICO RECENTE DE DOCUMENTOS", self)
+        self.headline = SectionHeadline("HISTÓRICO RECENTE", self)
         header_layout.addWidget(self.headline)
         header_layout.addStretch(1)
 

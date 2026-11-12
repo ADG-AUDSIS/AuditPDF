@@ -48,14 +48,14 @@ class DropzoneBox(QFrame):
         self.setAcceptDrops(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.setMinimumHeight(180)
+        self.setMinimumHeight(215)
 
         self._init_ui()
 
     def _init_ui(self) -> None:
         layout = QVBoxLayout(self)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.setContentsMargins(20, 24, 20, 24)
+        layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
 
         # 1. Ícone circular vetorial
@@ -95,8 +95,9 @@ class DropzoneBox(QFrame):
         # 4. Botões de Ação
         actions_box = QWidget(self)
         actions_box.setObjectName("DropzoneActions")
+        actions_box.setMinimumHeight(44)
         actions_layout = QHBoxLayout(actions_box)
-        actions_layout.setContentsMargins(0, 6, 0, 0)
+        actions_layout.setContentsMargins(0, 4, 0, 4)
         actions_layout.setSpacing(12)
         actions_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
@@ -244,6 +245,8 @@ class CenterWorkspace(QWidget):
     def _create_empty_stage(self) -> QScrollArea:
         scroll = QScrollArea(self)
         scroll.setObjectName("EmptyStageScrollArea")
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
 

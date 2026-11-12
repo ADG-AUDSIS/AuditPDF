@@ -1508,6 +1508,62 @@ def test_bento_main_window_integration(tmp_path, qapp):
         win.close()
 
 
+def test_ui_ux_refinements(qapp):
+    """
+    18. Valida os 6 refinamentos específicos de UI/UX solicitados:
+    - DropzoneBox com altura mínima e clearance para botões;
+    - EmptyStageScrollArea sem barras de rolagem no meio da aplicação;
+    - Histórico de documentos com coluna AÇÕES alargada (160px);
+    - DrawerManager com largura expandida (365px);
+    - Diretrizes em Transcrição com IA sem código de variável (somente texto descritivo);
+    - Método de detecção de Tabelas com SegmentedButtonGroup (Grade / Aberta).
+    """
+    initialize_database()
+    seed_database()
+
+    win = MainWindow()
+    try:
+        win.show()
+        qapp.processEvents()
+
+        # 1. Dropzone e EmptyStage
+        cw = win.center_workspace
+        dz = cw.dropzone_box
+        assert dz.minimumHeight() >= 215
+        assert cw.empty_stage.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        assert cw.empty_stage.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        # Valida que o conteúdo não transborda para a direita da área visível
+        assert cw.empty_stage.widget().width() <= cw.empty_stage.viewport().width()
+        assert cw.dropzone_card.width() <= cw.empty_stage.viewport().width()
+
+        # 2. Histórico de Sessões - Largura da coluna Ações
+        tbl = cw.history_card.table
+        assert tbl.columnWidth(tbl.COL_ACTIONS) >= 150
+
+        # 3. DrawerManager largura
+        assert win.drawer_manager.width() == 365
+
+        # 4. Transcrição com IA - Diretrizes sem código de variável
+        ai_w = AIOptionsWidget()
+        for code, chk in ai_w.rule_checkboxes.items():
+            assert not chk.text().startswith(f"{code} —"), f"Checkbox exibe código: {chk.text()}"
+            assert len(chk.text()) > 0
+
+        # 5. Tabelas - SegmentedButtonGroup de detecção
+        tbl_w = TablesOptionsWidget()
+        assert hasattr(tbl_w, "seg_method")
+        assert tbl_w.seg_method.get_active() == "lattice"
+        tbl_w.seg_method.set_active("stream")
+        assert tbl_w.get_options()["method"] == "stream"
+        tbl_w.reset_options()
+        assert tbl_w.get_options()["method"] == "lattice"
+
+    finally:
+        JobController.shutdown(wait_ms=1000)
+        win.close()
+
+
+
 
 
 
