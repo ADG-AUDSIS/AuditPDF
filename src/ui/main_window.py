@@ -204,24 +204,16 @@ class MainWindow(QMainWindow):
             logger.debug(f"Erro ao atualizar badge da biblioteca: {e}")
 
     def _on_folder_selected(self, folder_path: str) -> None:
-        """Processa pasta de documentos ou abre o primeiro PDF encontrado."""
+        """Abre o diálogo modal de processamento em lote para a pasta selecionada."""
         try:
             p = Path(folder_path)
             if not p.is_dir():
                 return
-            pdfs = sorted(p.glob("*.pdf"))
-            if pdfs:
-                self.load_pdf_file(str(pdfs[0]))
-                self.toast.show_message(
-                    f"Pasta carregada ({len(pdfs)} PDFs encontrados). Exibindo: {pdfs[0].name}"
-                )
-            else:
-                self.toast.show_message(
-                    f"Nenhum arquivo PDF encontrado na pasta: {p.name}",
-                    severity="warning",
-                )
+            from src.ui.components.batch_modal import BatchModal
+            modal = BatchModal(folder_path, parent=self)
+            modal.exec()
         except Exception as e:
-            logger.exception("Erro ao processar pasta:")
+            logger.exception("Erro ao abrir processamento de pasta em lote:")
             self.toast.show_message(f"Falha ao abrir pasta: {e}", severity="warning")
 
     def _on_download_pdf_requested(self, file_path: str) -> None:

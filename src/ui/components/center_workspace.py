@@ -136,14 +136,6 @@ class DropzoneBox(QFrame):
         folder = QFileDialog.getExistingDirectory(self, "Selecionar Pasta de Processos e Documentos")
         if folder:
             self.folder_selected.emit(folder)
-            # Se a pasta contiver PDFs, seleciona o primeiro para conveniência
-            try:
-                p = Path(folder)
-                pdfs = sorted(p.glob("*.pdf"))
-                if pdfs:
-                    self.file_selected.emit(str(pdfs[0]))
-            except Exception as e:
-                logger.debug(f"Erro ao buscar PDFs na pasta: {e}")
 
     def mousePressEvent(self, event) -> None:
         # Clique na área do box abre o seletor de arquivos
