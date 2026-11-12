@@ -11,7 +11,8 @@ from typing import Optional, List, Dict, Any, Set
 
 import fitz
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFileDialog, QMessageBox, QApplication
+    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFileDialog, QMessageBox, QApplication,
+    QInputDialog, QLineEdit
 )
 from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtGui import (
@@ -33,7 +34,7 @@ from src.ui.components.help_modal import HelpModal
 from src.ui.components.toast import ToastNotification
 from src.ui.components.icon_provider import IconProvider
 
-from src.engines.pdf_structural import PDFStructuralEngine
+from src.engines.pdf_structural import PDFStructuralEngine, PdfAccessStatus
 from src.engines.ocr_engine import OCREngine
 from src.engines.table_extractor import TableExtractor
 from src.engines.excel_exporter import ExcelExporter
@@ -264,16 +265,59 @@ class MainWindow(QMainWindow):
             logger.exception("Erro ao selecionar arquivo:")
             QMessageBox.critical(self, "Erro", f"Não foi possível selecionar o arquivo:\n{e}")
 
-    def load_pdf_file(self, file_path: str) -> None:
+    def load_pdf_file(self, file_path: str, password: Optional[str] = None) -> None:
         """Carrega e indexa um arquivo PDF localmente de forma responsiva (RNF01 / RF04)."""
         p = Path(file_path)
         if not p.is_file():
             QMessageBox.warning(self, "Arquivo Não Encontrado", f"O arquivo {file_path} não existe.")
             return
 
+        # 1. Validação estrutural de integridade e acesso (RNF04 / RF06)
+        status, details = PDFStructuralEngine.validate_pdf_access(file_path, password=password)
+
+        if status == PdfAccessStatus.PASSWORD_REQUIRED:
+            pwd, ok = QInputDialog.getText(
+                self,
+                "PDF Protegido por Senha",
+                "O documento selecionado exige senha de abertura:\nInforme a senha para continuar:",
+                QLineEdit.EchoMode.Password,
+            )
+            if ok and pwd:
+                self.load_pdf_file(file_path, password=pwd)
+            else:
+                self.toast.show_message(
+                    "Abertura cancelada: documento protegido por senha.",
+                    severity="warning",
+                )
+            return
+
+        if status == PdfAccessStatus.CORRUPTED:
+            QMessageBox.warning(
+                self,
+                "Documento Corrompido",
+                "Não foi possível ler o arquivo selecionado porque ele está corrompido, truncado ou inválido.\n"
+                "Recomendamos reexportar o processo original no SEI-Rio.",
+            )
+            return
+
+        if status == PdfAccessStatus.EMPTY_DOCUMENT:
+            QMessageBox.warning(
+                self,
+                "Documento Vazio",
+                "O arquivo PDF selecionado não contém páginas (documento de tamanho zero).",
+            )
+            return
+
+        if status == PdfAccessStatus.RESTRICTED_PERMISSIONS:
+            self.toast.show_message(
+                "Documento com restrições de permissão detectado. O AuditPDF opera em modo de auditoria.",
+                severity="info",
+            )
+
+        # 2. Carregamento e renderização com cursor de espera
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            info = PDFStructuralEngine.get_document_info(file_path)
+            info = PDFStructuralEngine.get_document_info(file_path, password=password)
             self.current_file_path = str(p)
             self.current_page_count = info["page_count"]
             self.current_page_num = 1
@@ -347,25 +391,28 @@ class MainWindow(QMainWindow):
             logger.error(f"Erro ao renderizar folha {self.current_page_num}: {e}")
 
     def _load_grid_thumbnails_async(self, file_path: str, page_count: int) -> None:
-        """Carrega miniaturas leves em 72 DPI em background via QImage (thread-safe)."""
+        """Carrega miniaturas leves em 72 DPI em background via QImage com streaming de alta performance."""
         if self._thumb_worker is not None:
             self._thumb_worker.cancel()
 
-        limit = min(page_count, 100)
-
         def thumb_task(worker: JobWorker):
             batch: Dict[int, QImage] = {}
-            for i in range(1, limit + 1):
-                if worker.is_cancelled:
-                    return
-                try:
-                    qimg = PDFStructuralEngine.render_thumbnail_qimage(file_path, i, dpi=72)
-                    batch[i] = qimg
-                    if len(batch) >= 8 or i == limit:
-                        worker.signals.result_ready.emit({"file_path": file_path, "batch": dict(batch)})
-                        batch.clear()
-                except Exception as ex:
-                    logger.debug(f"Falha ao gerar miniatura da página {i}: {ex}")
+            try:
+                with fitz.open(file_path) as doc:
+                    total = min(len(doc), page_count)
+                    for i in range(1, total + 1):
+                        if worker.is_cancelled:
+                            return
+                        try:
+                            qimg = PDFStructuralEngine.render_thumbnail_from_doc(doc, i, dpi=72)
+                            batch[i] = qimg
+                            if len(batch) >= 10 or i == total:
+                                worker.signals.result_ready.emit({"file_path": file_path, "batch": dict(batch)})
+                                batch.clear()
+                        except Exception as ex:
+                            logger.debug(f"Falha ao gerar miniatura da página {i}: {ex}")
+            except Exception as e:
+                logger.error(f"Erro no worker de miniaturas para {file_path}: {e}")
 
         worker = JobWorker(thumb_task)
         worker.signals.result_ready.connect(self._on_thumbnails_batch_ready)
@@ -1147,6 +1194,20 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         """Garante encerramento limpo de threads, modelos locais e conexões SQLite."""
+        if JobController.is_running():
+            reply = QMessageBox.question(
+                self,
+                "Processamento em Andamento",
+                "Existe uma tarefa em execução no AuditPDF.\n"
+                "Deseja interromper o processamento e fechar a aplicação com segurança?\n"
+                "(O progresso realizado será preservado em checkpoint para retomada posterior)",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+
         try:
             if self._thumb_worker is not None:
                 self._thumb_worker.cancel()

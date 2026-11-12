@@ -8,6 +8,7 @@ AuditPDF - CGM-Rio.
 import os
 import fitz
 import logging
+from enum import Enum
 from typing import Dict, Optional, Any, List, Tuple
 from pathlib import Path
 from PySide6.QtGui import QPixmap, QImage
@@ -16,6 +17,16 @@ from src.utils.image_helpers import pixmap_to_qpixmap, pixmap_to_qimage
 from src.config.constants import DEFAULT_THUMBNAIL_DPI
 
 logger = logging.getLogger("AuditPDF.PDFStructural")
+
+
+class PdfAccessStatus(str, Enum):
+    """Estados de acessibilidade e integridade estrutural de um arquivo PDF."""
+    OK = "OK"
+    PASSWORD_REQUIRED = "PASSWORD_REQUIRED"
+    RESTRICTED_PERMISSIONS = "RESTRICTED_PERMISSIONS"
+    CORRUPTED = "CORRUPTED"
+    EMPTY_DOCUMENT = "EMPTY_DOCUMENT"
+
 
 class PDFStructuralEngine:
     """Operações estruturais de alta performance na árvore de objetos de documentos PDF."""
@@ -28,13 +39,90 @@ class PDFStructuralEngine:
         return str(final_path)
 
     @staticmethod
-    def get_document_info(file_path: str) -> Dict[str, Any]:
-        """Extrai metadados essenciais de um documento PDF."""
+    def validate_pdf_access(
+        file_path: str, password: Optional[str] = None
+    ) -> Tuple[PdfAccessStatus, Dict[str, Any]]:
+        """
+        Valida a integridade física, encriptação e permissões de acesso ao PDF via MuPDF.
+        Levanta FileNotFoundError se o caminho não existir fisicamente.
+        """
         p = Path(file_path)
         if not p.is_file():
             raise FileNotFoundError(f"Arquivo não encontrado: {file_path}")
 
+        try:
+            doc = fitz.open(str(p))
+        except Exception as e:
+            return (PdfAccessStatus.CORRUPTED, {"error": str(e)})
+
+        try:
+            # 1. Checagem de proteção por senha
+            if doc.needs_pass:
+                if password:
+                    auth_result = doc.authenticate(password)
+                    if auth_result <= 0:
+                        return (
+                            PdfAccessStatus.PASSWORD_REQUIRED,
+                            {"needs_auth": True, "auth_failed": True},
+                        )
+                else:
+                    return (
+                        PdfAccessStatus.PASSWORD_REQUIRED,
+                        {"needs_auth": True},
+                    )
+
+            # 2. Checagem de documento sem páginas
+            if len(doc) == 0:
+                return (PdfAccessStatus.EMPTY_DOCUMENT, {"page_count": 0})
+
+            # 3. Checagem de encriptação / restrições de permissões
+            if doc.is_encrypted:
+                status = (
+                    PdfAccessStatus.RESTRICTED_PERMISSIONS
+                    if not doc.permissions
+                    else PdfAccessStatus.OK
+                )
+                return (
+                    status,
+                    {
+                        "is_encrypted": True,
+                        "permissions": doc.permissions,
+                        "page_count": len(doc),
+                        "is_repaired": getattr(doc, "is_repaired", False),
+                    },
+                )
+
+            # 4. Documento íntegro e desbloqueado
+            return (
+                PdfAccessStatus.OK,
+                {
+                    "page_count": len(doc),
+                    "is_repaired": getattr(doc, "is_repaired", False),
+                },
+            )
+        except Exception as e:
+            return (PdfAccessStatus.CORRUPTED, {"error": str(e)})
+        finally:
+            try:
+                doc.close()
+            except Exception:
+                pass
+
+    @staticmethod
+    def get_document_info(file_path: str, password: Optional[str] = None) -> Dict[str, Any]:
+        """Extrai metadados essenciais de um documento PDF validando previamente seu acesso."""
+        status, details = PDFStructuralEngine.validate_pdf_access(file_path, password=password)
+        if status == PdfAccessStatus.CORRUPTED:
+            raise ValueError(f"Documento corrompido ou ilegível: {details.get('error', 'desconhecido')}")
+        if status == PdfAccessStatus.PASSWORD_REQUIRED:
+            raise PermissionError("Documento protegido por senha.")
+        if status == PdfAccessStatus.EMPTY_DOCUMENT:
+            raise ValueError("Documento PDF está vazio (0 páginas).")
+
+        p = Path(file_path)
         with fitz.open(str(p)) as doc:
+            if password:
+                doc.authenticate(password)
             return {
                 "file_name": p.name,
                 "file_path": str(p),
@@ -42,8 +130,19 @@ class PDFStructuralEngine:
                 "file_size_bytes": p.stat().st_size,
                 "file_size_mb": round(p.stat().st_size / (1024 * 1024), 2),
                 "is_encrypted": doc.is_encrypted,
+                "access_status": status.value,
                 "metadata": doc.metadata or {},
             }
+
+    @staticmethod
+    def render_thumbnail_from_doc(doc: fitz.Document, page_number: int, dpi: int = DEFAULT_THUMBNAIL_DPI) -> QImage:
+        """Renderiza miniatura de página a partir de documento pré-aberto (alta performance em loops)."""
+        idx = page_number - 1
+        if idx < 0 or idx >= len(doc):
+            raise IndexError(f"Página {page_number} fora do intervalo (1 a {len(doc)})")
+        page = doc[idx]
+        pix = page.get_pixmap(dpi=dpi, alpha=False)
+        return pixmap_to_qimage(pix)
 
     @staticmethod
     def render_thumbnail_qimage(file_path: str, page_number: int, dpi: int = DEFAULT_THUMBNAIL_DPI) -> QImage:
