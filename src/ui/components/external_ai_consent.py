@@ -119,3 +119,15 @@ def ensure_external_ai_consent(target_url: str, model_name: str, parent=None) ->
 
     logger.info("Usuário rejeitou o consentimento de saída de dados para IA externa.")
     return False
+
+
+class ExternalAIConsentModal(ExternalAIConsentDialog):
+    """Alias e helper estático para conformidade de chamadas modais."""
+    @classmethod
+    def request_consent_if_needed(cls, parent=None) -> bool:
+        from src.config.settings import settings
+        return ensure_external_ai_consent(
+            target_url=getattr(settings, "api_base_url", "https://generativelanguage.googleapis.com"),
+            model_name=getattr(settings, "api_model_name", "gemini-2.5-flash"),
+            parent=parent,
+        )

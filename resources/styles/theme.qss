@@ -1340,9 +1340,15 @@ QLabel.EngineMemoryValue {
 /* ETAPA 4: ÁREA CENTRAL MODULAR BENTO (CenterWorkspace, Dropzone e Histórico)*/
 /* ========================================================================= */
 
+/* Container Central */
+QWidget#CenterWorkspace, QStackedWidget#CenterWorkspaceStack, QScrollArea#EmptyStageScrollArea, QWidget#EmptyStageContent, QWidget#CenterViewerStage {
+    background-color: @bg-app@;
+    border: none;
+}
+
 /* Cards Bento */
 QFrame#DropzoneCard, QFrame#CardHistorySection, QFrame.BentoCard {
-    background-color: #ffffff;
+    background-color: @bg-surface@;
     border: 1px solid @border@;
     border-radius: 10px;
 }
@@ -1368,7 +1374,7 @@ QFrame.SectionHeadlineStripe {
 QFrame#DropzoneBox, QFrame.DropzoneBox {
     border: 2px dashed @border-strong@;
     border-radius: 8px;
-    background-color: #fafbfd;
+    background-color: @bg-elevated@;
     padding: 0px;
 }
 
@@ -1459,15 +1465,16 @@ QPushButton.FilterTab:hover {
 }
 
 QPushButton.FilterTab:checked {
-    background-color: #ffffff;
-    color: @grafite@;
+    background-color: @bg-surface@;
+    color: @text-primary@;
     font-weight: 700;
     border: 1px solid @border@;
 }
 
 /* Tabela de Histórico */
 QTableWidget#HistoryTableWidget, QTableWidget.HistoryTable {
-    background-color: #ffffff;
+    background-color: @bg-surface@;
+    color: @text-primary@;
     border: 1px solid @border@;
     border-radius: 8px;
     outline: none;
@@ -1482,10 +1489,11 @@ QTableWidget#HistoryTableWidget QHeaderView::section, QTableWidget.HistoryTable 
     letter-spacing: 0.3px;
     padding: 9px 12px;
     border: none;
-    border-right: 1px solid rgba(255, 255, 255, 0.4);
+    border-right: 1px solid @border@;
 }
 
 QTableWidget#HistoryTableWidget::item, QTableWidget.HistoryTable::item {
+    color: @text-primary@;
     padding: 6px 10px;
     border-bottom: 1px solid @border@;
 }
@@ -1575,7 +1583,7 @@ QPushButton.TableActionBtn:pressed {
 
 /* Empty State do Histórico */
 QFrame#HistoryEmptyState, QFrame.HistoryEmptyContainer {
-    background-color: #fafbfd;
+    background-color: @bg-elevated@;
     border: 1px dashed @border@;
     border-radius: 8px;
 }
@@ -1595,14 +1603,15 @@ QLabel#HistoryEmptySubtitle, QLabel.EmptyStateSubtitle {
 
 /* Toolbar e Status Bar do Visualizador no CenterWorkspace */
 QWidget#ViewerToolbar {
-    background-color: #fafbfd;
+    background-color: @bg-surface@;
+    color: @text-primary@;
     border-bottom: 1px solid @border@;
 }
 
 QFrame#ViewerStatusBar, QFrame.ViewerStatusBar {
-    background-color: #fafbfd;
+    background-color: @bg-surface@;
     border-top: 1px solid @border@;
-    color: @text-muted@;
+    color: @text-primary@;
 }
 
 /* Container do Grid Bento de 3 Colunas (AppWorkspaceGrid) */
@@ -1612,13 +1621,52 @@ QWidget#AppWorkspaceGrid {
 }
 
 QLabel.SearchMatchBadge, QLabel#ViewerSearchMatches {
-    background: #eef3f9;
-    color: @navy@;
+    background: @primary-soft@;
+    color: @text-primary@;
     border: 1px solid @border@;
     border-radius: 4px;
     padding: 2px 7px;
     font-size: 11px;
     font-weight: 700;
+}
+
+/* Configurações Bento Cards e Modais */
+QFrame#SettingsBentoCard, QFrame#BatchHeaderBox, QFrame#BatchConfigBox {
+    background-color: @bg-surface@;
+    border: 1px solid @border@;
+    border-radius: 8px;
+    padding: 14px;
+}
+
+QFrame#SettingsApiFormBox {
+    background-color: @bg-elevated@;
+    border-radius: 6px;
+    padding: 8px;
+}
+
+QLabel#ApiPrivacyWarning {
+    background-color: @warning-soft@;
+    color: @text-primary@;
+    border: 1px solid @warning@;
+    border-radius: 6px;
+    padding: 6px;
+    font-size: 11px;
+}
+
+QPushButton#BtnSaveSettings, QPushButton#BtnStartBatch {
+    background-color: @primary@;
+    color: #ffffff;
+    font-weight: bold;
+    border-radius: 6px;
+    padding: 8px 16px;
+}
+
+QPushButton#BtnSaveSettings:hover, QPushButton#BtnStartBatch:hover {
+    background-color: @primary-hover@;
+}
+
+QPushButton#BtnSaveSettings:pressed, QPushButton#BtnStartBatch:pressed {
+    background-color: @primary-pressed@;
 }
 
 

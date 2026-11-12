@@ -135,11 +135,36 @@ class BatchProcessor:
                     pdfa=opts.get("pdfa", True),
                 )
             elif tool_id == "local-ai":
-                LocalAIEngine.transcribe_document(
-                    input_path=str(file_path),
-                    output_md_path=str(output_file),
-                    thinking_mode=opts.get("thinking_mode", True),
-                )
+                if opts.get("ai_engine") == "api":
+                    from src.config.settings import settings
+                    from src.config.secrets import get_api_key
+                    from src.engines.providers.api_provider import ExternalAPIProvider
+                    import fitz
+
+                    p_type = opts.get("api_provider") or settings.api_provider_type or "gemini"
+                    m_name = opts.get("api_model") or settings.api_model_name or "gemini-2.5-flash"
+                    key = get_api_key(f"api_key_{p_type}") or get_api_key() or ""
+                    prov = ExternalAPIProvider(
+                        base_url=settings.api_base_url,
+                        model=m_name,
+                        api_key=key,
+                        provider_type=p_type,
+                    )
+                    sections = []
+                    with fitz.open(str(file_path)) as doc:
+                        for page_idx in range(len(doc)):
+                            if cancel_check and cancel_check():
+                                return {"file_path": str(file_path), "status": "CANCELLED", "details": "Cancelado", "duration_ms": 0}
+                            pix = doc[page_idx].get_pixmap(dpi=150)
+                            txt = prov.transcribe_page(pix.tobytes("png"))
+                            sections.append(f"## Folha {page_idx + 1}\n\n{txt}\n")
+                    Path(output_file).write_text("\n---\n\n".join(sections), encoding="utf-8")
+                else:
+                    LocalAIEngine.transcribe_document(
+                        input_path=str(file_path),
+                        output_md_path=str(output_file),
+                        thinking_mode=opts.get("thinking_mode", True),
+                    )
             elif tool_id == "tables":
                 tables_result = TableExtractor.extract_tables_from_pdf(
                     pdf_path=str(file_path),

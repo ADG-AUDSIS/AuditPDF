@@ -35,6 +35,8 @@ from src.config.settings import settings
 from src.ui.theme import apply_theme
 from src.ui.components.icon_provider import IconProvider
 from src.core.checkpoint_manager import JOBS_DIR
+from src.config.secrets import get_api_key, set_api_key
+from src.engines.providers.api_provider import ExternalAPIProvider
 
 logger = logging.getLogger("AuditPDF.SettingsWorkspace")
 
@@ -61,9 +63,9 @@ class SettingsWorkspace(QWidget):
 
         title_col = QVBoxLayout()
         title_lbl = QLabel(f"⚙️ Configurações Locais — {APP_NAME} v{APP_VERSION}", header_box)
-        title_lbl.setStyleSheet("font-size: 18px; font-weight: bold; color: @text-primary@;")
+        title_lbl.setStyleSheet("font-size: 18px; font-weight: bold;")
         subtitle_lbl = QLabel("Preferências de estação de trabalho, parâmetros de IA e governança de dados", header_box)
-        subtitle_lbl.setStyleSheet("font-size: 12px; color: @text-muted@;")
+        subtitle_lbl.setStyleSheet("font-size: 12px; opacity: 0.8;")
         title_col.addWidget(title_lbl)
         title_col.addWidget(subtitle_lbl)
         header_layout.addLayout(title_col)
@@ -72,7 +74,6 @@ class SettingsWorkspace(QWidget):
         btn_save = QPushButton(" Salvar Configurações", header_box)
         btn_save.setObjectName("BtnSaveSettings")
         btn_save.setIcon(IconProvider.get_icon("check-white", color="#ffffff", size=14))
-        btn_save.setStyleSheet("background: @primary@; color: white; padding: 8px 16px; border-radius: 6px; font-weight: bold;")
         btn_save.setCursor(Qt.PointingHandCursor)
         btn_save.clicked.connect(self._save_all_settings)
         header_layout.addWidget(btn_save)
@@ -112,14 +113,6 @@ class SettingsWorkspace(QWidget):
         """Cria container Bento Card padrão."""
         box = QFrame()
         box.setObjectName("SettingsBentoCard")
-        box.setStyleSheet(
-            "QFrame#SettingsBentoCard {"
-            "  background: @bg-surface@;"
-            "  border: 1px solid @border-subtle@;"
-            "  border-radius: 8px;"
-            "  padding: 14px;"
-            "}"
-        )
         layout = QVBoxLayout(box)
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
@@ -128,7 +121,7 @@ class SettingsWorkspace(QWidget):
         icon_lbl = QLabel(box)
         icon_lbl.setPixmap(IconProvider.get_icon(icon_name, color="#3d5a80", size=18).pixmap(18, 18))
         lbl = QLabel(f"<b>{title}</b>", box)
-        lbl.setStyleSheet("font-size: 14px; color: @text-primary@;")
+        lbl.setStyleSheet("font-size: 14px;")
         header.addWidget(icon_lbl)
         header.addWidget(lbl)
         header.addStretch()
@@ -175,7 +168,12 @@ class SettingsWorkspace(QWidget):
         self.ai_mode_group = QButtonGroup(card)
         self.ai_mode_group.addButton(self.rb_mode_local)
         self.ai_mode_group.addButton(self.rb_mode_api)
-        self.rb_mode_local.setChecked(True)
+
+        current_engine = getattr(settings, "ai_engine_type", "local")
+        if current_engine == "api":
+            self.rb_mode_api.setChecked(True)
+        else:
+            self.rb_mode_local.setChecked(True)
 
         prov_layout.addWidget(self.rb_mode_local)
         prov_layout.addWidget(self.rb_mode_api)
@@ -184,41 +182,87 @@ class SettingsWorkspace(QWidget):
 
         # Campos de API (Habilitados dinamicamente)
         api_form = QFrame(card)
-        api_form.setStyleSheet("background: @bg-elevated@; border-radius: 6px; padding: 8px;")
+        api_form.setObjectName("SettingsApiFormBox")
         api_layout = QVBoxLayout(api_form)
+
+        # 1. Seletor de Ecossistema / Provedor
+        provider_row = QHBoxLayout()
+        provider_row.addWidget(QLabel("Provedor de Nuvem:", api_form))
+        self.combo_api_provider = QComboBox(api_form)
+        self.combo_api_provider.addItem("Google Gemini (Recomendado)", "gemini")
+        self.combo_api_provider.addItem("OpenAI (GPT-4o)", "openai")
+        self.combo_api_provider.addItem("Anthropic (Claude 3.5)", "anthropic")
+        self.combo_api_provider.addItem("Ollama Local (vLLM)", "ollama")
+        self.combo_api_provider.addItem("Personalizado / Compatível OpenAI", "custom")
+
+        # Define valor salvo
+        saved_provider = getattr(settings, "api_provider_type", "gemini")
+        for idx in range(self.combo_api_provider.count()):
+            if self.combo_api_provider.itemData(idx) == saved_provider:
+                self.combo_api_provider.setCurrentIndex(idx)
+                break
+        provider_row.addWidget(self.combo_api_provider)
+        api_layout.addLayout(provider_row)
 
         url_row = QHBoxLayout()
         url_row.addWidget(QLabel("URL Base da API:", api_form))
-        self.txt_api_url = QLineEdit("https://api.openai.com/v1", api_form)
+        saved_url = getattr(settings, "api_base_url", "https://generativelanguage.googleapis.com")
+        self.txt_api_url = QLineEdit(saved_url, api_form)
         url_row.addWidget(self.txt_api_url)
+        api_layout.addLayout(url_row)
 
         model_row = QHBoxLayout()
-        model_row.addWidget(QLabel("Modelo Remoto:", api_form))
-        self.txt_api_model = QLineEdit("gpt-4o", api_form)
+        model_row.addWidget(QLabel("Modelo de IA:", api_form))
+        saved_model = getattr(settings, "api_model_name", "gemini-2.5-flash")
+        self.txt_api_model = QLineEdit(saved_model, api_form)
         model_row.addWidget(self.txt_api_model)
+        api_layout.addLayout(model_row)
 
         key_row = QHBoxLayout()
         key_row.addWidget(QLabel("Chave de API:", api_form))
         self.txt_api_key = QLineEdit(api_form)
         self.txt_api_key.setEchoMode(QLineEdit.EchoMode.Password)
         self.txt_api_key.setPlaceholderText("Armazenada com segurança no Windows Credential Manager")
+        saved_key = get_api_key(f"api_key_{saved_provider}") or get_api_key() or ""
+        if saved_key:
+            self.txt_api_key.setText(saved_key)
         key_row.addWidget(self.txt_api_key)
 
         btn_test_conn = QPushButton(" Testar Conexão", api_form)
         btn_test_conn.setCursor(Qt.PointingHandCursor)
         btn_test_conn.clicked.connect(self._test_api_connection)
         key_row.addWidget(btn_test_conn)
-
-        api_layout.addLayout(url_row)
-        api_layout.addLayout(model_row)
         api_layout.addLayout(key_row)
+
         layout.addWidget(api_form)
+
+        # Alterna visibilidade conforme o modo
+        self.rb_mode_api.toggled.connect(lambda checked: api_form.setEnabled(checked))
+        api_form.setEnabled(self.rb_mode_api.isChecked())
+        self.combo_api_provider.currentIndexChanged.connect(self._on_provider_changed)
 
         # Trava institucional
         self.chk_offline_lock = QCheckBox("Travar modo 100% Offline (Oculta e desativa qualquer saída para a nuvem)", card)
         layout.addWidget(self.chk_offline_lock)
 
         return card
+
+    def _on_provider_changed(self, index: int) -> None:
+        """Atualiza URL, modelo e chave ao alternar o provedor de IA externa."""
+        provider = self.combo_api_provider.currentData()
+        endpoints = {
+            "gemini": ("https://generativelanguage.googleapis.com", "gemini-2.5-flash"),
+            "openai": ("https://api.openai.com/v1", "gpt-4o-mini"),
+            "anthropic": ("https://api.anthropic.com/v1", "claude-3-5-sonnet-20241022"),
+            "ollama": ("http://localhost:11434/v1", "llama3.2-vision"),
+            "custom": ("https://api.openai.com/v1", "gpt-4o-mini"),
+        }
+        if provider in endpoints:
+            default_url, default_model = endpoints[provider]
+            self.txt_api_url.setText(default_url)
+            self.txt_api_model.setText(default_model)
+            key = get_api_key(f"api_key_{provider}") or get_api_key() or ""
+            self.txt_api_key.setText(key)
 
     def _build_local_models_card(self) -> QWidget:
         card, layout = self._create_bento_box("Parâmetros dos Modelos Locais (VLM / OCR)", "sliders")
@@ -357,18 +401,43 @@ class SettingsWorkspace(QWidget):
     def _test_api_connection(self) -> None:
         url = self.txt_api_url.text().strip()
         key = self.txt_api_key.text().strip()
+        provider = self.combo_api_provider.currentData() or "gemini"
+        model = self.txt_api_model.text().strip() or "gemini-2.5-flash"
+
         if not url:
             QMessageBox.warning(self, "Aviso", "Informe a URL da API.")
             return
-        if not key:
-            QMessageBox.warning(self, "Aviso", "Informe a chave de API para testar.")
+        if not key and provider != "ollama":
+            QMessageBox.warning(self, "Aviso", f"Informe a chave de API para testar a conexão com {provider.upper()}.")
             return
-        # Teste leve sem vazar dados
-        QMessageBox.information(
-            self,
-            "Teste de Conexão",
-            f"Configuração pronta para envio ao endpoint:\n{url}\n(Modelo: {self.txt_api_model.text()})"
-        )
+
+        try:
+            prov = ExternalAPIProvider(
+                base_url=url,
+                model=model,
+                api_key=key,
+                provider_type=provider,
+                timeout_seconds=15,
+            )
+            ok, msg = prov.test_connection()
+            if ok:
+                QMessageBox.information(
+                    self,
+                    "Teste de Conexão Bem-Sucedido",
+                    f"✅ Comunicação estabelecida com sucesso!\n\n"
+                    f"• Provedor: {provider.upper()}\n"
+                    f"• Modelo: {model}\n"
+                    f"• Detalhes: {msg}",
+                )
+            else:
+                QMessageBox.warning(
+                    self,
+                    "Falha na Conexão",
+                    f"❌ Não foi possível validar o endpoint:\n\n{msg}\n\n"
+                    f"Verifique sua chave de API, conexão de internet ou disponibilidade do serviço.",
+                )
+        except Exception as ex:
+            QMessageBox.critical(self, "Erro de Conexão", f"Ocorreu um erro ao conectar:\n{ex}")
 
     def _clear_temporary_files(self) -> None:
         count = 0
@@ -390,11 +459,30 @@ class SettingsWorkspace(QWidget):
         QMessageBox.information(self, "Histórico Limpo", "O histórico de processos recentes foi esvaziado.")
 
     def _save_all_settings(self) -> None:
+        # Aparência
         settings.theme = "dark" if self.rb_dark.isChecked() else "light"
+
+        # IA e Provedores
+        provider = self.combo_api_provider.currentData() or "gemini"
+        settings.ai_engine_type = "api" if self.rb_mode_api.isChecked() else "local"
+        settings.api_provider_type = provider
+        settings.api_base_url = self.txt_api_url.text().strip()
+        settings.api_model_name = self.txt_api_model.text().strip()
+
+        # Salva chave com segurança no Windows Credential Manager (Keyring)
+        key_val = self.txt_api_key.text().strip()
+        if key_val:
+            set_api_key(key_val, f"api_key_{provider}")
+            set_api_key(key_val, "external_ai_api_key")
+
+        # Excel
         settings.excel_auto_sum = self.chk_excel_sum.isChecked()
+
+        # Modelo VLM Local
         model_path = self.combo_default_model.currentData()
         if model_path:
             settings.selected_model_path = str(model_path)
+
         settings.save()
         QMessageBox.information(self, "Configurações Salvas", "As configurações foram aplicadas com sucesso.")
         self.settings_saved.emit()

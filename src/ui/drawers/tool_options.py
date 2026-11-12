@@ -659,21 +659,94 @@ class NEROptionsWidget(BaseToolOptionsWidget):
         self.chk_data.setChecked(True)
 
 
-# 4. IA Local
+# 4. IA (Local e API Externa)
 class AIOptionsWidget(BaseToolOptionsWidget):
-    """Formulário da IA Local Especialista (NuExtract3 / Qwen3-VL) com 8 Diretrizes CGM-Rio."""
+    """Formulário da IA Especialista (Local NuExtract3/Qwen ou API Externa Gemini/GPT/Claude) com 8 Diretrizes CGM-Rio."""
+    open_settings_requested = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
 
-        # 1. Status da IA Local + Seletor de Modelo (.gguf) + Thinking Mode no topo (visível sem rolagem)
-        self._init_vlm_model_and_status(layout, include_fallback_note=False)
+        # 0. Seletor de Motor de IA (Local vs API Externa)
+        layout.addWidget(QLabel("<b>Motor de Inteligência Artificial:</b>"))
+        engine_row = QHBoxLayout()
+        self.engine_group = QButtonGroup(self)
+        self.rb_engine_local = QRadioButton("IA Local (100% Offline)")
+        self.rb_engine_api = QRadioButton("API Externa (Nuvem / Servidor)")
+        self.engine_group.addButton(self.rb_engine_local)
+        self.engine_group.addButton(self.rb_engine_api)
 
+        current_engine = getattr(settings, "ai_engine_type", "local")
+        if current_engine == "api":
+            self.rb_engine_api.setChecked(True)
+        else:
+            self.rb_engine_local.setChecked(True)
+
+        engine_row.addWidget(self.rb_engine_local)
+        engine_row.addWidget(self.rb_engine_api)
+        layout.addLayout(engine_row)
+
+        # Container 1: IA Local (Status + Modelo .gguf + Thinking Mode)
+        self.local_box = QWidget(self)
+        local_layout = QVBoxLayout(self.local_box)
+        local_layout.setContentsMargins(0, 0, 0, 0)
+        local_layout.setSpacing(6)
+        self._init_vlm_model_and_status(local_layout, include_fallback_note=False)
+        layout.addWidget(self.local_box)
+
+        # Container 2: API Externa (Provedores Gemini, GPT, Claude)
+        self.api_box = QWidget(self)
+        api_layout = QVBoxLayout(self.api_box)
+        api_layout.setContentsMargins(0, 4, 0, 4)
+        api_layout.setSpacing(6)
+
+        api_prov_row = QHBoxLayout()
+        api_prov_row.addWidget(QLabel("<b>Provedor de Nuvem:</b>"))
+        self.combo_tool_provider = QComboBox()
+        self.combo_tool_provider.addItem("Google Gemini (Recomendado)", "gemini")
+        self.combo_tool_provider.addItem("OpenAI (GPT-4o)", "openai")
+        self.combo_tool_provider.addItem("Anthropic (Claude 3.5)", "anthropic")
+        self.combo_tool_provider.addItem("Ollama Local (vLLM)", "ollama")
+        self.combo_tool_provider.addItem("Personalizado", "custom")
+
+        saved_prov = getattr(settings, "api_provider_type", "gemini")
+        for i in range(self.combo_tool_provider.count()):
+            if self.combo_tool_provider.itemData(i) == saved_prov:
+                self.combo_tool_provider.setCurrentIndex(i)
+                break
+        api_prov_row.addWidget(self.combo_tool_provider)
+        api_layout.addLayout(api_prov_row)
+
+        api_model_row = QHBoxLayout()
+        api_model_row.addWidget(QLabel("<b>Modelo Remoto:</b>"))
+        saved_model = getattr(settings, "api_model_name", "gemini-2.5-flash")
+        self.txt_tool_model = QLineEdit(saved_model)
+        api_model_row.addWidget(self.txt_tool_model)
+        api_layout.addLayout(api_model_row)
+
+        self.lbl_api_privacy = QLabel(
+            "⚠️ <b>Aviso de Soberania:</b> As páginas selecionadas serão enviadas via internet "
+            "para o provedor externo configurado. Requer consentimento na execução."
+        )
+        self.lbl_api_privacy.setObjectName("ApiPrivacyWarning")
+        self.lbl_api_privacy.setWordWrap(True)
+        api_layout.addWidget(self.lbl_api_privacy)
+
+        layout.addWidget(self.api_box)
+
+        # Alternância entre Local e API
+        self.rb_engine_local.toggled.connect(self._on_engine_toggled)
+        self.combo_tool_provider.currentIndexChanged.connect(self._on_tool_provider_changed)
+        self._on_engine_toggled()
+
+        # 2. Seleção de Páginas
         self._init_page_selector(layout, "<b>Páginas para Transcrever:</b>", include_export_only_toggle=False)
         self.combo_scope = self.combo_page_scope
 
+        # 3. Diretrizes Institucionais CGM-Rio
         layout.addWidget(QLabel("<b>Diretrizes Institucionais CGM-Rio (8 Regras):</b>"))
         self.rule_checkboxes = {}
         self.rule_defaults = {}
@@ -689,6 +762,7 @@ class AIOptionsWidget(BaseToolOptionsWidget):
             self.rule_checkboxes[r["code"]] = chk
             self.rule_defaults[r["code"]] = is_act
 
+        # 4. Prompt Customizado
         layout.addWidget(QLabel("<b>Prompt Customizado do Auditor:</b>"))
         self.prompt_edit = QTextEdit()
         self.prompt_edit.setMinimumHeight(68)
@@ -696,27 +770,51 @@ class AIOptionsWidget(BaseToolOptionsWidget):
         self.prompt_edit.setPlaceholderText("Ex: Extraia assinaturas dos fiscais e carimbos de protocolo...")
         layout.addWidget(self.prompt_edit)
 
+        # 5. Destino de Saída
         self._init_output_selector(layout, ".md", "Documento Markdown (*.md)", "_transcricao")
+
+    def _on_engine_toggled(self) -> None:
+        is_api = self.rb_engine_api.isChecked()
+        self.local_box.setVisible(not is_api)
+        self.api_box.setVisible(is_api)
+
+    def _on_tool_provider_changed(self, index: int) -> None:
+        prov = self.combo_tool_provider.currentData()
+        defaults = {
+            "gemini": "gemini-2.5-flash",
+            "openai": "gpt-4o-mini",
+            "anthropic": "claude-3-5-sonnet-20241022",
+            "ollama": "llama3.2-vision",
+            "custom": "gpt-4o-mini",
+        }
+        if prov in defaults:
+            self.txt_tool_model.setText(defaults[prov])
 
     def get_options(self) -> Dict[str, Any]:
         active_codes = [c for c, chk in self.rule_checkboxes.items() if chk.isChecked()]
         scope_val = self.combo_page_scope.currentData() or "all"
         model_val = self.combo_model.currentData() or settings.selected_model_path
+        is_api = self.rb_engine_api.isChecked()
         return {
             "scope": scope_val,
             "page_scope": scope_val,
             "page_range": self.pages_input.text().strip(),
+            "ai_engine": "api" if is_api else "local",
             "model_path": model_val,
+            "api_provider": self.combo_tool_provider.currentData() if is_api else "local",
+            "api_model": self.txt_tool_model.text().strip() if is_api else "",
             "active_rules": active_codes,
             "custom_prompt": self.prompt_edit.toPlainText().strip(),
-            "thinking_mode": self.chk_thinking.isChecked(),
+            "thinking_mode": self.chk_thinking.isChecked() if hasattr(self, "chk_thinking") else False,
             "output_path": self.output_path_edit.text().strip(),
         }
 
     def reset_options(self) -> None:
+        self.rb_engine_local.setChecked(True)
         self.combo_model.setCurrentIndex(0)
         self._on_vlm_model_changed(0)
-        self.chk_thinking.setChecked(False)
+        if hasattr(self, "chk_thinking"):
+            self.chk_thinking.setChecked(False)
         self.combo_page_scope.setCurrentIndex(0)
         self.pages_input.clear()
         for code, chk in self.rule_checkboxes.items():

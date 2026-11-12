@@ -47,20 +47,20 @@ class BatchModal(QDialog):
 
         # Cabeçalho Informativo
         top_box = QFrame(self)
-        top_box.setStyleSheet("background: @bg-surface@; border: 1px solid @border-subtle@; border-radius: 8px; padding: 12px;")
+        top_box.setObjectName("BatchHeaderBox")
         top_layout = QVBoxLayout(top_box)
 
         lbl_folder = QLabel(f"📁 <b>Pasta Selecionada:</b> {self.folder_path}", top_box)
-        lbl_folder.setStyleSheet("font-size: 13px; color: @text-primary@;")
+        lbl_folder.setStyleSheet("font-size: 13px;")
         lbl_count = QLabel(f"Foram localizados <b>{len(self.pdf_files)} arquivos PDF</b> prontos para processamento.", top_box)
-        lbl_count.setStyleSheet("font-size: 12px; color: @text-muted@;")
+        lbl_count.setStyleSheet("font-size: 12px; opacity: 0.8;")
         top_layout.addWidget(lbl_folder)
         top_layout.addWidget(lbl_count)
         layout.addWidget(top_box)
 
         # Configurações do Lote: Ferramenta e Destino
         cfg_box = QFrame(self)
-        cfg_box.setStyleSheet("background: @bg-surface@; border: 1px solid @border-subtle@; border-radius: 8px; padding: 12px;")
+        cfg_box.setObjectName("BatchConfigBox")
         cfg_layout = QVBoxLayout(cfg_box)
 
         row_tool = QHBoxLayout()
@@ -132,7 +132,7 @@ class BatchModal(QDialog):
         self.btn_cancel.clicked.connect(self._on_cancel_or_close)
 
         self.btn_start = QPushButton(" ▶ Iniciar Processamento em Lote", self)
-        self.btn_start.setStyleSheet("background: @primary@; color: white; padding: 8px 18px; border-radius: 6px; font-weight: bold;")
+        self.btn_start.setObjectName("BtnStartBatch")
         self.btn_start.setCursor(Qt.PointingHandCursor)
         self.btn_start.clicked.connect(self._start_batch_processing)
 

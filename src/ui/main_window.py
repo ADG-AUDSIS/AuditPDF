@@ -33,6 +33,10 @@ from src.ui.components.progress_modal import ProgressModal
 from src.ui.components.help_modal import HelpModal
 from src.ui.components.toast import ToastNotification
 from src.ui.components.icon_provider import IconProvider
+from src.ui.components.external_ai_consent import ExternalAIConsentModal
+from src.config.secrets import get_api_key
+from src.engines.providers.api_provider import ExternalAPIProvider
+from src.db.repository import get_all_prompt_rules
 
 from src.engines.pdf_structural import PDFStructuralEngine, PdfAccessStatus
 from src.engines.ocr_engine import OCREngine
@@ -1065,13 +1069,122 @@ class MainWindow(QMainWindow):
             )
             return
 
+        is_api = (options.get("ai_engine") == "api")
+
+        # Se o usuário escolheu API Externa: valida consentimento e credenciais
+        if is_api:
+            # 1. Consentimento explícito por sessão (LGPD / Soberania)
+            if not ExternalAIConsentModal.request_consent_if_needed(self):
+                return
+
+            provider_type = options.get("api_provider") or settings.api_provider_type or "gemini"
+            model_name = options.get("api_model") or settings.api_model_name or "gemini-2.5-flash"
+            base_url = settings.api_base_url
+            api_key = get_api_key(f"api_key_{provider_type}") or get_api_key()
+
+            if not api_key and provider_type != "ollama":
+                reply = QMessageBox.warning(
+                    self,
+                    "Chave de API Não Localizada",
+                    f"Não foi localizada uma chave de API cadastrada para o provedor {provider_type.upper()}.\n\n"
+                    f"Deseja abrir a Central de Configurações para cadastrar sua chave no cofre seguro?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes,
+                )
+                if reply == QMessageBox.StandardButton.Yes:
+                    self._on_nav_view_changed("settings")
+                return
+
+            # Atualiza telemetria superior indicando uso de API externa
+            if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_offline_mode"):
+                self.top_bar.set_offline_mode(False)
+
+            suffix = "_transcricao_api.md" if len(selected_pages) > 1 else f"_folha_{selected_pages[0]}_api.md"
+            out_md = self._resolve_output_path(options, f"{p.stem}{suffix}", ".md")
+            modal = ProgressModal(f"Transcrição via {provider_type.upper()} ({model_name})", len(selected_pages), self)
+
+            # Compila regras institucionais ativas
+            active_rule_codes = options.get("active_rules", [])
+            rules_all = get_all_prompt_rules()
+            active_rules_list = [r["instruction"] for r in rules_all if r["code"] in active_rule_codes]
+            rules_prompt_str = "\n".join(active_rules_list)
+
+            def task(worker: JobWorker):
+                start_t = time.time()
+                provider = ExternalAPIProvider(
+                    base_url=base_url,
+                    model=model_name,
+                    api_key=api_key,
+                    provider_type=provider_type,
+                    timeout_seconds=settings.api_timeout_seconds,
+                )
+                all_sections = []
+                with fitz.open(input_path) as doc:
+                    total_p = len(selected_pages)
+                    for step_idx, p_num in enumerate(selected_pages, start=1):
+                        if worker.is_cancelled:
+                            worker.emit_finished(False, "Cancelado pelo usuário.")
+                            return
+                        worker.check_pause()
+                        worker.emit_progress(step_idx - 1, total_p, f"Enviando folha {p_num} para {provider_type.upper()} ({step_idx}/{total_p})...")
+                        pix = doc[p_num - 1].get_pixmap(dpi=200)
+                        img_bytes = pix.tobytes("png")
+
+                        page_text = provider.transcribe_page(
+                            image_bytes=img_bytes,
+                            prompt=custom_prompt,
+                            rules_prompt=rules_prompt_str,
+                        )
+                        all_sections.append(f"## Folha {p_num}\n\n{page_text}\n")
+                        worker.emit_progress(step_idx, total_p, f"Folha {p_num} transcrita.")
+
+                final_content = (
+                    f"# Transcrição Documental — {file_name}\n"
+                    f"*Motor:* {provider_type.upper()} ({model_name}) • *Data/Hora:* {time.strftime('%d/%m/%Y %H:%M:%S')}\n\n"
+                    + "\n---\n\n".join(all_sections)
+                )
+                try:
+                    Path(out_md).write_text(final_content, encoding="utf-8")
+                except Exception as ex:
+                    logger.warning(f"Erro ao salvar arquivo de transcrição da API: {ex}")
+
+                duration_ms = int((time.time() - start_t) * 1000)
+                record_audit_log(
+                    action="EXTERNAL_AI_TRANSCRIPTION",
+                    file_name=file_name,
+                    file_hash=file_hash,
+                    pages_affected=len(selected_pages),
+                    duration_ms=duration_ms,
+                    status="SUCCESS" if not worker.is_cancelled else "CANCELLED",
+                    details=f"Provedor: {provider_type.upper()} | Modelo: {model_name} | Saída: {out_md}",
+                )
+                worker.emit_finished(not worker.is_cancelled, out_md)
+
+            worker = JobController.submit_task(task, start_immediately=False)
+
+            def on_api_done(m: ProgressModal, ok: bool, md_file: str):
+                m.accept()
+                if ok and md_file and Path(md_file).is_file():
+                    self.toast.show_message(
+                        f"Transcrição via {provider_type.upper()} concluída com sucesso!",
+                        action_label="Abrir Markdown",
+                        action_fn=lambda: self._safe_open_external(md_file),
+                    )
+
+            self._bind_modal_worker(modal, worker, out_md, on_success_custom=on_api_done)
+            return
+
+        # Modo Local (Offline — NuExtract3 / Qwen3-VL)
         thinking_mode = bool(options.get("thinking_mode", False))
         model_path = options.get("model_path") or settings.selected_model_path
+
+        if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_offline_mode"):
+            self.top_bar.set_offline_mode(True)
 
         if page_scope in ("all", "custom") or len(selected_pages) > 1 or bool(page_range.strip()):
             suffix = "_transcricao_completa.md" if (page_scope == "all" and len(selected_pages) == page_count) else "_transcricao_selecao.md"
             out_md = self._resolve_output_path(options, f"{p.stem}{suffix}", ".md")
-            modal = ProgressModal("Transcrição com IA (VLM)", len(selected_pages), self)
+            modal = ProgressModal("Transcrição com IA Local (VLM)", len(selected_pages), self)
 
             def task(worker: JobWorker):
                 start_t = time.time()

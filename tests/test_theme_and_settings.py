@@ -50,3 +50,18 @@ def test_main_window_navigates_to_settings(qapp):
     win._on_nav_view_changed("settings")
     assert win.center_workspace.stack.currentIndex() == 2
     win.close()
+
+
+def test_dark_mode_center_workspace_and_contrast(qapp):
+    """Valida contraste do tema escuro no centro da aplicação."""
+    assert DARK_DESIGN_TOKENS["@grafite@"] == "#f1f5f9"
+    assert DARK_DESIGN_TOKENS["@navy@"] == "#f1f5f9"
+    assert DARK_DESIGN_TOKENS["@bg-app@"] == "#13161c"
+    assert DARK_DESIGN_TOKENS["@bg-surface@"] == "#1c202a"
+    assert DARK_DESIGN_TOKENS["@bg-elevated@"] == "#242936"
+
+    dark_ss = get_theme_stylesheet("dark")
+    # Não deve existir background hardcoded branco no CenterWorkspace e Dropzone
+    assert "QFrame#DropzoneCard, QFrame#CardHistorySection, QFrame.BentoCard {\n    background-color: #ffffff;" not in dark_ss
+    assert "QFrame#DropzoneBox, QFrame.DropzoneBox {\n    border: 2px dashed #475569;\n    border-radius: 8px;\n    background-color: #fafbfd;" not in dark_ss
+    assert "QWidget#CenterWorkspace" in dark_ss
