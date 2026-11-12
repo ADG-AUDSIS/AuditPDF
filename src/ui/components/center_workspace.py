@@ -27,6 +27,7 @@ from src.ui.components.a4_viewer import A4DocumentViewer
 from src.ui.components.history_table import HistorySectionCard, SectionHeadline
 from src.ui.components.icon_provider import IconProvider
 from src.ui.components.page_grid import PageGridWorkspace
+from src.ui.components.settings_workspace import SettingsWorkspace
 
 logger = logging.getLogger("AuditPDF.CenterWorkspace")
 
@@ -236,6 +237,10 @@ class CenterWorkspace(QWidget):
         # Página 1: ViewerStage (Visualizador Completo)
         self.viewer_stage = self._create_viewer_stage()
         self.stack.addWidget(self.viewer_stage)
+
+        # Página 2: SettingsStage (Central de Configurações Locais)
+        self.settings_workspace = SettingsWorkspace(self)
+        self.stack.addWidget(self.settings_workspace)
 
         main_layout.addWidget(self.stack)
 
@@ -459,6 +464,10 @@ class CenterWorkspace(QWidget):
         self.total_pages = 0
         self.current_page = 1
         self.refresh_history()
+
+    def show_settings(self) -> None:
+        """Exibe a central de configurações locais no palco central."""
+        self.stack.setCurrentIndex(2)
 
     def show_document(self, file_path: str, page_count: int, initial_page: int = 1) -> None:
         """Carrega e exibe um documento no ViewerStage (A4)."""

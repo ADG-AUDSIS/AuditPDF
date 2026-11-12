@@ -132,6 +132,9 @@ class MainWindow(QMainWindow):
                 lambda txt: self.toast.show_message("Texto copiado para a área de transferência.")
             )
 
+        if hasattr(self.center_workspace, "settings_workspace"):
+            self.center_workspace.settings_workspace.view_history_requested.connect(self._show_history_dialog)
+
         # Para máxima compatibilidade com testes e métodos legados
         self.stage_viewport = self.center_workspace
         self.center_workspace.search_input = self.top_bar.search_input
@@ -637,7 +640,8 @@ class MainWindow(QMainWindow):
                 else:
                     self.toast.show_message("Nenhuma tarefa em execução na fila.")
             elif view_name == "settings":
-                self.toast.show_message("Configurações Locais: motor 100% offline ativo.")
+                self.center_workspace.show_settings()
+                self.toast.show_message("Central de Configurações Locais.")
             elif view_name == "guidelines":
                 modal = HelpModal(self)
                 modal.exec()

@@ -168,6 +168,46 @@ DESIGN_TOKENS: Dict[str, str] = {
 
 THEME_TOKENS = DESIGN_TOKENS
 
+DARK_DESIGN_TOKENS: Dict[str, str] = dict(DESIGN_TOKENS)
+DARK_DESIGN_TOKENS.update({
+    "@bg-app@": "#13161c",
+    "@bg_app@": "#13161c",
+    "@bg-surface@": "#1c202a",
+    "@bg_surface@": "#1c202a",
+    "@bg-elevated@": "#242936",
+    "@bg_elevated@": "#242936",
+    "@bg_sunken@": "#0f1117",
+    "@bg-sunken@": "#0f1117",
+    "@white@": "#1c202a",
+    "@surface@": "#1c202a",
+    "$surface": "#1c202a",
+    "@text-primary@": "#f1f5f9",
+    "@text-secondary@": "#aab9cf",
+    "@text-muted@": "#94a3b8",
+    "$text_primary": "#f1f5f9",
+    "$text_secondary": "#aab9cf",
+    "$text_muted": "#94a3b8",
+    "@primary@": "#4a6fa5",
+    "@primary-hover@": "#5b81b8",
+    "@primary-pressed@": "#3d5a80",
+    "@primary-soft@": "#1e293b",
+    "@primary-border@": "#334155",
+    "@navy@": "#1e2430",
+    "@navy-hover@": "#2b3445",
+    "@border-subtle@": "#2c3340",
+    "@border-hover@": "#3f495c",
+    "@border_subtle@": "#2c3340",
+    "@border_hover@": "#3f495c",
+    "@success-soft@": "#16281c",
+    "@warning-soft@": "#282613",
+    "@danger-soft@": "#2e1817",
+    "@danger-border@": "#542120",
+    "@scroll-thumb@": "#334155",
+    "@scroll-thumb-hover@": "#475569",
+    "@control-border@": "#475569",
+    "@control-border-hover@": "#64748b",
+})
+
 
 def load_application_fonts() -> Dict[str, Any]:
     """
@@ -212,9 +252,10 @@ def load_application_fonts() -> Dict[str, Any]:
     }
 
 
-def get_theme_stylesheet() -> str:
+def get_theme_stylesheet(theme_name: str = "light") -> str:
     """
     Carrega resources/styles/theme.qss e resolve seus tokens de design para valores Qt.
+    Suporta temas 'light' e 'dark'.
     Substitui @icons-dir@ por ICONS_DIR.as_posix() para caminhos compatíveis.
     Retorna a string do stylesheet.
     """
@@ -224,7 +265,8 @@ def get_theme_stylesheet() -> str:
             with open(qss_path, "r", encoding="utf-8") as f:
                 stylesheet = f.read()
 
-            for token, value in DESIGN_TOKENS.items():
+            tokens = DARK_DESIGN_TOKENS if theme_name == "dark" else DESIGN_TOKENS
+            for token, value in tokens.items():
                 stylesheet = stylesheet.replace(token, str(value))
 
             stylesheet = stylesheet.replace("@icons-dir@", ICONS_DIR.as_posix())
@@ -232,3 +274,14 @@ def get_theme_stylesheet() -> str:
         except Exception as e:
             logger.warning(f"Não foi possível carregar theme.qss: {e}")
     return ""
+
+
+def apply_theme(theme_name: str = "light") -> None:
+    """Aplica o stylesheet do tema selecionado dinamicamente na aplicação Qt ativa."""
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance()
+    if app is not None:
+        ss = get_theme_stylesheet(theme_name)
+        if ss:
+            app.setStyleSheet(ss)
+            logger.info(f"Tema visual '{theme_name}' aplicado com sucesso.")
