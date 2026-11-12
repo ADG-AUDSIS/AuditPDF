@@ -79,6 +79,7 @@ class OCREngine:
         export_only_selected_pages: bool = False,
         model_path: Optional[Union[str, Path]] = None,
         thinking_mode: bool = False,
+        resume_state: Optional[Dict[str, Any]] = None,
     ) -> str:
         """
         Gera PDF pesquisável utilizando streaming por lotes de 50 páginas (RNF03),
@@ -140,4 +141,5 @@ class OCREngine:
             checkpoint_frequency=current_chk_freq,
             pages=pages,
             export_only_selected_pages=export_only_selected_pages,
+            resume_state=resume_state,
         )

@@ -5,7 +5,7 @@ Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 import os
 import shutil
 from pathlib import Path
-from typing import Optional, Union
+from typing import Optional, Union, List, Tuple
 
 # --- Informações Institucionais e da Aplicação ---
 APP_NAME = "AuditPDF"
@@ -121,6 +121,16 @@ AVAILABLE_VLM_MODELS = [
     ("NuExtract3 Q5_K_M (Recomendado)", "models/NuExtract3-Q5_K_M.gguf"),
     ("Qwen3-VL 4B (Alternativo)", "models/4B.gguf"),
 ]
+
+
+def get_available_vlm_models() -> List[Tuple[str, str]]:
+    """Retorna dinamicamente os modelos VLM disponíveis na pasta models/ (Auto-Discovery)."""
+    try:
+        from src.engines.model_discovery import discover_vlm_models
+        models = discover_vlm_models(MODELS_DIR)
+        return models if models else AVAILABLE_VLM_MODELS
+    except Exception:
+        return AVAILABLE_VLM_MODELS
 
 
 def resolve_model_path(model_path: Optional[Union[str, Path]] = None) -> Path:

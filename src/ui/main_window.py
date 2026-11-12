@@ -42,6 +42,7 @@ from src.engines.audit_ner import AuditNER
 from src.engines.local_ai_engine import LocalAIEngine
 
 from src.core.job_controller import JobController, JobWorker
+from src.core.checkpoint_manager import CheckpointManager
 from src.core.memory_governor import MemoryGovernor
 from src.utils.hasher import compute_file_sha256
 from src.db.repository import (
@@ -819,6 +820,26 @@ class MainWindow(QMainWindow):
         input_path = self.current_file_path
         file_hash = self.current_file_hash
 
+        # Verificação e confirmação de retomada de processamento anterior
+        resume_state = None
+        resumable = CheckpointManager.find_resumable_job(input_path, file_hash)
+        if resumable:
+            completed_count = len(resumable.get("completed_pages", []))
+            total_saved = resumable.get("total_pages", len(selected_pages))
+            reply = QMessageBox.question(
+                self,
+                "Retomar Processamento Anterior?",
+                f"Foi detectado um processamento anterior interrompido para este documento.\n\n"
+                f"• Folhas já concluídas: {completed_count} de {total_saved}\n\n"
+                f"Deseja continuar de onde parou?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if reply == QMessageBox.StandardButton.Yes:
+                resume_state = resumable
+            else:
+                CheckpointManager.clear_job(file_hash)
+
         modal = ProgressModal("Geração de PDF/A Pesquisável", len(selected_pages), self)
 
         def task(worker: JobWorker):
@@ -840,6 +861,7 @@ class MainWindow(QMainWindow):
                 "export_only_selected_pages": bool(options.get("export_only_selected_pages", False)),
                 "model_path": options.get("model_path") or settings.selected_model_path,
                 "thinking_mode": bool(options.get("thinking_mode", False)),
+                "resume_state": resume_state,
                 "worker": worker,
             }
             # Repassa parâmetros completos com suporte reflexivo a variações de assinatura

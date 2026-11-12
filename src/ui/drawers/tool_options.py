@@ -14,6 +14,7 @@ from PySide6.QtCore import Qt, QSize, Signal
 
 from src.config.constants import (
     AVAILABLE_VLM_MODELS,
+    get_available_vlm_models,
     get_model_display_name,
     resolve_model_path,
 )
@@ -173,9 +174,9 @@ class BaseToolOptionsWidget(QWidget):
         self.combo_model = QComboBox()
         self.combo_model.setMinimumContentsLength(12)
         self.combo_model.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        for label_txt, rel_path in AVAILABLE_VLM_MODELS:
-            clean_label = "Nuextract3" if "nuextract3" in label_txt.lower() else label_txt
-            self.combo_model.addItem(clean_label, rel_path)
+        available_models = get_available_vlm_models()
+        for label_txt, rel_path in available_models:
+            self.combo_model.addItem(label_txt, rel_path)
 
         # Seleciona o modelo salvo nas configurações (ou NuExtract3 por padrão)
         saved_model = (settings.selected_model_path or "").strip()
