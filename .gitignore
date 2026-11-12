@@ -3,6 +3,7 @@ Fiel_Conversor/
 OCR-IA/
 Pack CGM/
 Stirling-PDF-3.1.0/
+docs/
 
 # Modelos pesados de IA (GGUF, binários e checkpoints)
 models/*.gguf
@@ -63,15 +64,21 @@ local_cache/
 tmp/
 temp/
 
-# IDEs e editores
+# IDEs, editores e arquivos temporários de desenvolvimento
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
+*.backup
 .DS_Store
 Thumbs.db
 Desktop.ini
+bento_*.png
+reference*.png
+referencia_painel*.jpg
+doc_teste_preview.pdf
+test_wireframes_suite.py
 
 # Variáveis de ambiente e segredos
 .env

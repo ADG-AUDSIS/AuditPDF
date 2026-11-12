@@ -7,11 +7,13 @@ import os
 import logging
 from pathlib import Path
 
+from typing import Optional
 from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontDatabase
 
 from src.config.constants import APP_NAME, APP_VERSION, FONTS_DIR, ICONS_DIR, LOGS_DIR, PACK_CGM_DIR, STYLES_DIR
+from src.core.single_instance import SingleInstanceGuard
 from src.db.schema import initialize_database
 from src.db.seed import seed_database
 from src.ui.main_window import MainWindow
@@ -58,6 +60,30 @@ def excepthook(exc_type, exc_value, exc_traceback):
 def main():
     sys.excepthook = excepthook
 
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setApplicationVersion(APP_VERSION)
+
+    window: Optional[MainWindow] = None
+
+    def handle_instance_message(message: str) -> None:
+        """Callback acionado quando outra instância tenta ser aberta."""
+        if window is not None:
+            window.showNormal()
+            window.activateWindow()
+            window.raise_()
+            if message and message != "ACTIVATE":
+                p = Path(message)
+                if p.is_file() and p.suffix.lower() == ".pdf":
+                    window.load_pdf_file(str(p.resolve()))
+
+    guard = SingleInstanceGuard()
+    if not guard.try_acquire(handle_instance_message):
+        logger.info("Outra instância já está em execução. Trazendo para o foco.")
+        sys.exit(0)
+
+    app.aboutToQuit.connect(guard.release)
+
     logger.info(f"Iniciando {APP_NAME} v{APP_VERSION}...")
 
     # Inicializa banco SQLite local e sementes das 8 regras institucionais
@@ -68,10 +94,6 @@ def main():
         logger.exception("Falha crítica ao inicializar banco de dados local:")
         print(f"Erro fatal ao abrir banco SQLite: {e}")
         sys.exit(1)
-
-    app = QApplication(sys.argv)
-    app.setApplicationName(APP_NAME)
-    app.setApplicationVersion(APP_VERSION)
 
     # 1. Carrega fontes corporativas da CGM (Barlow Semi Condensed e Hepta Slab)
     load_cgm_fonts()
@@ -88,6 +110,14 @@ def main():
     window = MainWindow()
     window.setWindowIcon(app_icon)
     window.show()
+
+    # Carrega arquivo PDF se passado como argumento na primeira execução
+    for arg in sys.argv[1:]:
+        if not arg.startswith("-"):
+            arg_p = Path(arg)
+            if arg_p.is_file() and arg_p.suffix.lower() == ".pdf":
+                window.load_pdf_file(str(arg_p.resolve()))
+                break
 
     sys.exit(app.exec())
 
