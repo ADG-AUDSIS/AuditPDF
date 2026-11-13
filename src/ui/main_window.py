@@ -138,6 +138,7 @@ class MainWindow(QMainWindow):
 
         if hasattr(self.center_workspace, "settings_workspace"):
             self.center_workspace.settings_workspace.view_history_requested.connect(self._show_history_dialog)
+            self.center_workspace.settings_workspace.settings_saved.connect(self._on_settings_saved)
 
         # Para máxima compatibilidade com testes e métodos legados
         self.stage_viewport = self.center_workspace
@@ -646,6 +647,17 @@ class MainWindow(QMainWindow):
             logger.exception("Erro na navegação lateral:")
             QMessageBox.warning(self, "Erro de Navegação", str(e))
 
+    def _on_settings_saved(self) -> None:
+        """Sincroniza painéis de opções abertos com as novas credenciais e configurações."""
+        try:
+            opt_widget = getattr(self.drawer_manager.details, "options_widget", None)
+            if opt_widget is not None and hasattr(opt_widget, "sync_from_settings"):
+                opt_widget.sync_from_settings()
+            if hasattr(self, "left_sidebar") and hasattr(self.left_sidebar, "refresh_engine_status"):
+                self.left_sidebar.refresh_engine_status()
+        except Exception as e:
+            logger.debug(f"Falha ao sincronizar gaveta após salvar configurações: {e}")
+
     def _show_history_dialog(self) -> None:
         """Exibe os registros imutáveis da trilha de auditoria local."""
         try:
@@ -842,6 +854,46 @@ class MainWindow(QMainWindow):
 
         modal = ProgressModal("Geração de PDF/A Pesquisável", len(selected_pages), self)
 
+        is_api = (options.get("ai_engine") == "api" and options.get("mode") != "fast")
+        external_vlm = None
+        if is_api:
+            from src.ui.components.external_ai_consent import ExternalAIConsentModal
+            if not ExternalAIConsentModal.request_consent_if_needed(self):
+                return
+
+            from src.config.secrets import get_api_key, set_api_key
+            p_type = options.get("api_provider") or getattr(settings, "api_provider_type", "gemini")
+            m_name = options.get("api_model") or getattr(settings, "api_model_name", "gemini-2.5-flash")
+            opt_key = (options.get("api_key") or "").strip()
+            api_key = opt_key or get_api_key(f"api_key_{p_type}") or get_api_key() or ""
+            if opt_key:
+                set_api_key(opt_key, f"api_key_{p_type}")
+
+            if not api_key and p_type != "ollama":
+                reply = QMessageBox.warning(
+                    self,
+                    "Chave de API Não Localizada",
+                    f"Não foi localizada uma chave de API cadastrada para o provedor {p_type.upper()}.\n\n"
+                    f"Deseja abrir a Central de Configurações para cadastrar sua chave no cofre seguro?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes,
+                )
+                if reply == QMessageBox.StandardButton.Yes:
+                    self._on_nav_view_changed("settings")
+                return
+
+            from src.engines.ocr.external_vlm_adapter import ExternalAPIOCRAdapter
+            external_vlm = ExternalAPIOCRAdapter(
+                provider_type=p_type,
+                model_name=m_name,
+                api_key=api_key,
+            )
+            if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_offline_mode"):
+                self.top_bar.set_offline_mode(False)
+        else:
+            if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_offline_mode"):
+                self.top_bar.set_offline_mode(True)
+
         def task(worker: JobWorker):
             start_t = time.time()
             ocr_kwargs = {
@@ -864,6 +916,8 @@ class MainWindow(QMainWindow):
                 "resume_state": resume_state,
                 "worker": worker,
             }
+            if external_vlm is not None:
+                ocr_kwargs["vlm"] = external_vlm
             # Repassa parâmetros completos com suporte reflexivo a variações de assinatura
             import inspect
             sig = inspect.signature(OCREngine.generate_searchable_pdf)
@@ -1077,10 +1131,14 @@ class MainWindow(QMainWindow):
             if not ExternalAIConsentModal.request_consent_if_needed(self):
                 return
 
+            from src.config.secrets import get_api_key, set_api_key
             provider_type = options.get("api_provider") or settings.api_provider_type or "gemini"
             model_name = options.get("api_model") or settings.api_model_name or "gemini-2.5-flash"
-            base_url = settings.api_base_url
-            api_key = get_api_key(f"api_key_{provider_type}") or get_api_key()
+            base_url = settings.api_base_url if provider_type == getattr(settings, "api_provider_type", "gemini") else None
+            opt_key = (options.get("api_key") or "").strip()
+            api_key = opt_key or get_api_key(f"api_key_{provider_type}") or get_api_key() or ""
+            if opt_key:
+                set_api_key(opt_key, f"api_key_{provider_type}")
 
             if not api_key and provider_type != "ollama":
                 reply = QMessageBox.warning(

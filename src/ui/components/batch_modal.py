@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import List, Optional, Dict, Any
 
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox,
+    QDialog, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox,
     QRadioButton, QButtonGroup, QLineEdit, QTableWidget, QTableWidgetItem,
     QProgressBar, QFileDialog, QMessageBox, QFrame, QHeaderView
 )
@@ -20,6 +20,9 @@ from src.core.batch_processor import BatchProcessor, scan_pdf_folder
 from src.core.job_controller import JobWorker, JobController
 from src.ui.components.icon_provider import IconProvider
 from src.config.constants import TOOLS_CATALOG
+from src.config.settings import settings
+from src.config.secrets import get_api_key
+from src.ui.components.external_ai_consent import ExternalAIConsentModal
 
 logger = logging.getLogger("AuditPDF.BatchModal")
 
@@ -71,6 +74,28 @@ class BatchModal(QDialog):
         row_tool.addWidget(self.combo_tool)
         row_tool.addStretch()
         cfg_layout.addLayout(row_tool)
+
+        # Motor de IA para ferramentas baseadas em IA (OCR / Local-AI)
+        self.ai_engine_box = QWidget(cfg_box)
+        ai_row = QHBoxLayout(self.ai_engine_box)
+        ai_row.setContentsMargins(0, 2, 0, 2)
+        ai_row.addWidget(QLabel("<b>Motor de IA:</b>", self.ai_engine_box))
+        self.batch_engine_group = QButtonGroup(self.ai_engine_box)
+        self.rb_batch_local = QRadioButton("IA Local (100% Offline)", self.ai_engine_box)
+        self.rb_batch_api = QRadioButton("API Externa (Gemini/GPT/Claude)", self.ai_engine_box)
+        self.batch_engine_group.addButton(self.rb_batch_local)
+        self.batch_engine_group.addButton(self.rb_batch_api)
+        if getattr(settings, "ai_engine_type", "local") == "api":
+            self.rb_batch_api.setChecked(True)
+        else:
+            self.rb_batch_local.setChecked(True)
+        ai_row.addWidget(self.rb_batch_local)
+        ai_row.addWidget(self.rb_batch_api)
+        ai_row.addStretch()
+        cfg_layout.addWidget(self.ai_engine_box)
+
+        self.combo_tool.currentIndexChanged.connect(self._on_batch_tool_changed)
+        self._on_batch_tool_changed()
 
         # Destino de Saída
         cfg_layout.addWidget(QLabel("<b>Destino dos Arquivos Processados:</b>", cfg_box))
@@ -141,6 +166,10 @@ class BatchModal(QDialog):
         btn_box.addWidget(self.btn_start)
         layout.addLayout(btn_box)
 
+    def _on_batch_tool_changed(self) -> None:
+        tool_id = self.combo_tool.currentData()
+        self.ai_engine_box.setVisible(tool_id in ("ocr", "local-ai"))
+
     def _browse_custom_dest(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Selecionar Diretório de Destino para Resultados do Lote")
         if folder:
@@ -159,10 +188,33 @@ class BatchModal(QDialog):
             QMessageBox.warning(self, "Aviso", "Por favor, selecione a pasta de destino unificada.")
             return
 
+        batch_options: Dict[str, Any] = {}
+        if tool_id in ("ocr", "local-ai") and self.rb_batch_api.isChecked():
+            if not ExternalAIConsentModal.request_consent_if_needed(self):
+                return
+            p_type = getattr(settings, "api_provider_type", "gemini") or "gemini"
+            m_name = getattr(settings, "api_model_name", "gemini-2.5-flash") or "gemini-2.5-flash"
+            api_key = get_api_key(f"api_key_{p_type}") or get_api_key() or ""
+            if not api_key and p_type != "ollama":
+                QMessageBox.warning(
+                    self,
+                    "Chave de API Não Localizada",
+                    f"Não foi localizada uma chave de API cadastrada para o provedor {p_type.upper()}.\n\n"
+                    f"Cadastre sua chave em 'Configurações Locais' antes de executar o lote com API externa.",
+                )
+                return
+            batch_options = {
+                "ai_engine": "api",
+                "api_provider": p_type,
+                "api_model": m_name,
+                "api_key": api_key,
+            }
+
         self.is_running = True
         self.btn_start.setEnabled(False)
         self.btn_cancel.setText(" Interromper Lote")
         self.combo_tool.setEnabled(False)
+        self.ai_engine_box.setEnabled(False)
         self.rb_dest_same.setEnabled(False)
         self.rb_dest_custom.setEnabled(False)
 
@@ -185,6 +237,7 @@ class BatchModal(QDialog):
                     file_path=pdf_file,
                     tool_id=tool_id,
                     output_file=out_file,
+                    options=batch_options,
                     is_cancelled_fn=lambda: worker.is_cancelled,
                 )
 
@@ -244,6 +297,10 @@ class BatchModal(QDialog):
         self.progress_bar.setValue(len(self.pdf_files))
         self.btn_cancel.setText(" Fechar")
         self.btn_start.setEnabled(True)
+        self.combo_tool.setEnabled(True)
+        self.ai_engine_box.setEnabled(True)
+        self.rb_dest_same.setEnabled(True)
+        self.rb_dest_custom.setEnabled(True)
         QMessageBox.information(
             self,
             "Lote Concluído",

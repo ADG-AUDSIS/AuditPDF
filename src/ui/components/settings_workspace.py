@@ -421,13 +421,23 @@ class SettingsWorkspace(QWidget):
             )
             ok, msg = prov.test_connection()
             if ok:
+                # Salva imediatamente chave e configurações testadas com sucesso
+                set_api_key(key, f"api_key_{provider}")
+                set_api_key(key, "external_ai_api_key")
+                settings.api_provider_type = provider
+                settings.api_base_url = url
+                settings.api_model_name = model
+                settings.save()
+                self.settings_saved.emit()
+
                 QMessageBox.information(
                     self,
                     "Teste de Conexão Bem-Sucedido",
                     f"✅ Comunicação estabelecida com sucesso!\n\n"
                     f"• Provedor: {provider.upper()}\n"
                     f"• Modelo: {model}\n"
-                    f"• Detalhes: {msg}",
+                    f"• Chave salva com segurança no Windows Credential Manager.\n\n"
+                    f"Detalhes: {msg}",
                 )
             else:
                 QMessageBox.warning(

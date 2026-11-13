@@ -19,6 +19,7 @@ from src.config.constants import (
     resolve_model_path,
 )
 from src.config.settings import settings
+from src.config.secrets import get_api_key, set_api_key
 from src.ui.components.icon_provider import IconProvider
 from src.db.repository import get_all_prompt_rules, toggle_prompt_rule
 from src.engines.local_ai_engine import VLMSession
@@ -146,6 +147,38 @@ class BaseToolOptionsWidget(QWidget):
     def reset_options(self) -> None:
         """Restaura os valores padrão dos controles da ferramenta."""
         pass
+
+    def sync_from_settings(self) -> None:
+        """Sincroniza os controles do formulário com as configurações e chaves salvas."""
+        pass
+
+    def _sync_api_controls(
+        self,
+        rb_local: QRadioButton,
+        rb_api: QRadioButton,
+        combo_provider: QComboBox,
+        txt_model: QLineEdit,
+        txt_key: QLineEdit,
+        toggle_cb,
+    ) -> None:
+        """Sincroniza seletores de motor, provedor, modelo e chave com as configurações globais."""
+        current_engine = getattr(settings, "ai_engine_type", "local")
+        rb_api.setChecked(current_engine == "api")
+        rb_local.setChecked(current_engine != "api")
+
+        saved_prov = getattr(settings, "api_provider_type", "gemini")
+        combo_provider.blockSignals(True)
+        for i in range(combo_provider.count()):
+            if combo_provider.itemData(i) == saved_prov:
+                combo_provider.setCurrentIndex(i)
+                break
+        combo_provider.blockSignals(False)
+
+        saved_model = getattr(settings, "api_model_name", "")
+        if saved_model:
+            txt_model.setText(saved_model)
+        txt_key.setText(get_api_key(f"api_key_{saved_prov}") or get_api_key() or "")
+        toggle_cb()
 
     def _init_vlm_model_and_status(
         self,
@@ -351,22 +384,99 @@ class BaseToolOptionsWidget(QWidget):
             settings.save()
 
 
-# 1. OCR & PDF/A Híbrido com IA Local
+# 1. OCR & PDF/A Híbrido com IA Local ou API Externa
 class OCROptionsWidget(BaseToolOptionsWidget):
     """
     Formulário do pipeline unificado de OCR e geração de PDF/A pesquisável.
     Integra seleção de motor (Híbrido IA / Rápido Tesseract / Máxima Precisão VLM),
-    seletor de modelo VLM (NuExtract3 / Qwen3-VL), Thinking Mode,
-    telemetria de prontidão do modelo local e opções de pós-processamento.
+    opção entre IA Local (NuExtract3/Qwen) ou API Externa (Gemini/GPT/Claude),
+    seletor de modelo VLM, Thinking Mode e opções de pós-processamento.
     """
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout.setSpacing(8)
 
-        # 1. Painel informativo de status da IA Local + Seletor de Modelo + Thinking Mode
-        self._init_vlm_model_and_status(layout, include_fallback_note=True)
+        # 0. Seletor de Motor de IA do OCR Híbrido
+        layout.addWidget(QLabel("<b>Motor de IA para Trechos Complexos (OCR):</b>"))
+        engine_row = QHBoxLayout()
+        self.ocr_engine_group = QButtonGroup(self)
+        self.rb_ocr_engine_local = QRadioButton("IA Local (100% Offline)")
+        self.rb_ocr_engine_api = QRadioButton("API Externa (Gemini/GPT/Claude)")
+        self.ocr_engine_group.addButton(self.rb_ocr_engine_local)
+        self.ocr_engine_group.addButton(self.rb_ocr_engine_api)
+
+        current_engine = getattr(settings, "ai_engine_type", "local")
+        if current_engine == "api":
+            self.rb_ocr_engine_api.setChecked(True)
+        else:
+            self.rb_ocr_engine_local.setChecked(True)
+
+        engine_row.addWidget(self.rb_ocr_engine_local)
+        engine_row.addWidget(self.rb_ocr_engine_api)
+        layout.addLayout(engine_row)
+
+        # Container Local: Status + Modelo GGUF + Thinking Mode
+        self.ocr_local_box = QWidget(self)
+        local_layout = QVBoxLayout(self.ocr_local_box)
+        local_layout.setContentsMargins(0, 0, 0, 0)
+        local_layout.setSpacing(6)
+        self._init_vlm_model_and_status(local_layout, include_fallback_note=True)
+        layout.addWidget(self.ocr_local_box)
+
+        # Container API Externa: Provedor + Modelo
+        self.ocr_api_box = QWidget(self)
+        api_layout = QVBoxLayout(self.ocr_api_box)
+        api_layout.setContentsMargins(0, 2, 0, 2)
+        api_layout.setSpacing(6)
+
+        ocr_prov_row = QHBoxLayout()
+        ocr_prov_row.addWidget(QLabel("<b>Provedor do OCR:</b>"))
+        self.combo_ocr_provider = QComboBox()
+        self.combo_ocr_provider.addItem("Google Gemini (Recomendado)", "gemini")
+        self.combo_ocr_provider.addItem("OpenAI (GPT-4o)", "openai")
+        self.combo_ocr_provider.addItem("Anthropic (Claude 3.5)", "anthropic")
+        self.combo_ocr_provider.addItem("Ollama Local (vLLM)", "ollama")
+        self.combo_ocr_provider.addItem("Personalizado", "custom")
+
+        saved_prov = getattr(settings, "api_provider_type", "gemini")
+        for i in range(self.combo_ocr_provider.count()):
+            if self.combo_ocr_provider.itemData(i) == saved_prov:
+                self.combo_ocr_provider.setCurrentIndex(i)
+                break
+        ocr_prov_row.addWidget(self.combo_ocr_provider)
+        api_layout.addLayout(ocr_prov_row)
+
+        ocr_model_row = QHBoxLayout()
+        ocr_model_row.addWidget(QLabel("<b>Modelo de Visão:</b>"))
+        saved_model = getattr(settings, "api_model_name", "gemini-2.5-flash")
+        self.txt_ocr_model = QLineEdit(saved_model)
+        ocr_model_row.addWidget(self.txt_ocr_model)
+        api_layout.addLayout(ocr_model_row)
+
+        ocr_key_row = QHBoxLayout()
+        ocr_key_row.addWidget(QLabel("<b>Chave de API:</b>"))
+        self.txt_ocr_api_key = QLineEdit()
+        self.txt_ocr_api_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.txt_ocr_api_key.setPlaceholderText("Cole sua chave aqui (salva de forma criptografada)")
+        self.txt_ocr_api_key.setClearButtonEnabled(True)
+        self.txt_ocr_api_key.setText(get_api_key(f"api_key_{saved_prov}") or get_api_key() or "")
+        ocr_key_row.addWidget(self.txt_ocr_api_key)
+        api_layout.addLayout(ocr_key_row)
+
+        self.lbl_ocr_api_privacy = QLabel(
+            "⚠️ <b>Aviso:</b> Blocos degradados e manuscritos serão enviados para a API externa configurada via internet."
+        )
+        self.lbl_ocr_api_privacy.setObjectName("ApiPrivacyWarning")
+        self.lbl_ocr_api_privacy.setWordWrap(True)
+        api_layout.addWidget(self.lbl_ocr_api_privacy)
+
+        layout.addWidget(self.ocr_api_box)
+
+        self.rb_ocr_engine_local.toggled.connect(self._on_ocr_engine_toggled)
+        self.combo_ocr_provider.currentIndexChanged.connect(self._on_ocr_provider_changed)
+        self._on_ocr_engine_toggled()
 
         # Seletor de Páginas
         self._init_page_selector(layout, "<b>Páginas a Processar:</b>", include_export_only_toggle=True)
@@ -442,6 +552,36 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         # 5. Seletor de Destino
         self._init_output_selector(layout, ".pdf", "Arquivo PDF (*.pdf)", "_pesquisavel")
 
+    def _on_ocr_engine_toggled(self) -> None:
+        is_api = self.rb_ocr_engine_api.isChecked()
+        self.ocr_local_box.setVisible(not is_api)
+        self.ocr_api_box.setVisible(is_api)
+
+    def sync_from_settings(self) -> None:
+        self._sync_api_controls(
+            self.rb_ocr_engine_local,
+            self.rb_ocr_engine_api,
+            self.combo_ocr_provider,
+            self.txt_ocr_model,
+            self.txt_ocr_api_key,
+            self._on_ocr_engine_toggled,
+        )
+
+    def _on_ocr_provider_changed(self, index: int) -> None:
+        prov = self.combo_ocr_provider.currentData()
+        defaults = {
+            "gemini": "gemini-2.5-flash",
+            "openai": "gpt-4o-mini",
+            "anthropic": "claude-3-5-sonnet-20241022",
+            "ollama": "llama3.2-vision",
+            "custom": "gpt-4o-mini",
+        }
+        if prov in defaults:
+            self.txt_ocr_model.setText(defaults[prov])
+        if hasattr(self, "txt_ocr_api_key"):
+            saved_key = get_api_key(f"api_key_{prov}") or get_api_key() or ""
+            self.txt_ocr_api_key.setText(saved_key)
+
     def _on_seg_mode_selected(self, key: str) -> None:
         idx_map = {"hybrid": 0, "fast": 1, "accurate": 2}
         idx = idx_map.get(key, 0)
@@ -470,6 +610,14 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         force_ocr_bool = (self.combo_existing_text.currentData() is True) or (self.combo_existing_text.currentIndex() == 1) or self.chk_force_ocr.isChecked()
         model_val = self.combo_model.currentData() or settings.selected_model_path
 
+        is_api = self.rb_ocr_engine_api.isChecked()
+        prov = self.combo_ocr_provider.currentData() if is_api else "local"
+        api_model = self.txt_ocr_model.text().strip() if is_api else ""
+        api_key = self.txt_ocr_api_key.text().strip() if (is_api and hasattr(self, "txt_ocr_api_key")) else ""
+
+        if is_api and api_key and prov != "local":
+            set_api_key(api_key, f"api_key_{prov}")
+
         return {
             "page_scope": self.combo_page_scope.currentData() or "all",
             "page_range": self.pages_input.text().strip(),
@@ -488,9 +636,15 @@ class OCROptionsWidget(BaseToolOptionsWidget):
             "export_markdown": self.chk_export_md.isChecked(),
             "acceleration": accel_val,
             "output_path": self.output_path_edit.text().strip(),
+            "ai_engine": "api" if is_api else "local",
+            "api_provider": prov,
+            "api_model": api_model,
+            "api_key": api_key,
         }
 
     def reset_options(self) -> None:
+        self.rb_ocr_engine_local.setChecked(True)
+        self._on_ocr_engine_toggled()
         self.combo_model.setCurrentIndex(0)
         self._on_vlm_model_changed(0)
         self.chk_thinking.setChecked(True)
@@ -727,6 +881,16 @@ class AIOptionsWidget(BaseToolOptionsWidget):
         api_model_row.addWidget(self.txt_tool_model)
         api_layout.addLayout(api_model_row)
 
+        api_key_row = QHBoxLayout()
+        api_key_row.addWidget(QLabel("<b>Chave de API:</b>"))
+        self.txt_tool_api_key = QLineEdit()
+        self.txt_tool_api_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.txt_tool_api_key.setPlaceholderText("Cole sua chave aqui (salva de forma criptografada)")
+        self.txt_tool_api_key.setClearButtonEnabled(True)
+        self.txt_tool_api_key.setText(get_api_key(f"api_key_{saved_prov}") or get_api_key() or "")
+        api_key_row.addWidget(self.txt_tool_api_key)
+        api_layout.addLayout(api_key_row)
+
         self.lbl_api_privacy = QLabel(
             "⚠️ <b>Aviso de Soberania:</b> As páginas selecionadas serão enviadas via internet "
             "para o provedor externo configurado. Requer consentimento na execução."
@@ -778,6 +942,16 @@ class AIOptionsWidget(BaseToolOptionsWidget):
         self.local_box.setVisible(not is_api)
         self.api_box.setVisible(is_api)
 
+    def sync_from_settings(self) -> None:
+        self._sync_api_controls(
+            self.rb_engine_local,
+            self.rb_engine_api,
+            self.combo_tool_provider,
+            self.txt_tool_model,
+            self.txt_tool_api_key,
+            self._on_engine_toggled,
+        )
+
     def _on_tool_provider_changed(self, index: int) -> None:
         prov = self.combo_tool_provider.currentData()
         defaults = {
@@ -789,20 +963,30 @@ class AIOptionsWidget(BaseToolOptionsWidget):
         }
         if prov in defaults:
             self.txt_tool_model.setText(defaults[prov])
+        if hasattr(self, "txt_tool_api_key"):
+            saved_key = get_api_key(f"api_key_{prov}") or get_api_key() or ""
+            self.txt_tool_api_key.setText(saved_key)
 
     def get_options(self) -> Dict[str, Any]:
         active_codes = [c for c, chk in self.rule_checkboxes.items() if chk.isChecked()]
         scope_val = self.combo_page_scope.currentData() or "all"
         model_val = self.combo_model.currentData() or settings.selected_model_path
         is_api = self.rb_engine_api.isChecked()
+        prov = self.combo_tool_provider.currentData() if is_api else "local"
+        api_key = self.txt_tool_api_key.text().strip() if (is_api and hasattr(self, "txt_tool_api_key")) else ""
+
+        if is_api and api_key and prov != "local":
+            set_api_key(api_key, f"api_key_{prov}")
+
         return {
             "scope": scope_val,
             "page_scope": scope_val,
             "page_range": self.pages_input.text().strip(),
             "ai_engine": "api" if is_api else "local",
             "model_path": model_val,
-            "api_provider": self.combo_tool_provider.currentData() if is_api else "local",
+            "api_provider": prov,
             "api_model": self.txt_tool_model.text().strip() if is_api else "",
+            "api_key": api_key,
             "active_rules": active_codes,
             "custom_prompt": self.prompt_edit.toPlainText().strip(),
             "thinking_mode": self.chk_thinking.isChecked() if hasattr(self, "chk_thinking") else False,
@@ -811,12 +995,15 @@ class AIOptionsWidget(BaseToolOptionsWidget):
 
     def reset_options(self) -> None:
         self.rb_engine_local.setChecked(True)
+        self._on_engine_toggled()
         self.combo_model.setCurrentIndex(0)
         self._on_vlm_model_changed(0)
         if hasattr(self, "chk_thinking"):
             self.chk_thinking.setChecked(False)
         self.combo_page_scope.setCurrentIndex(0)
         self.pages_input.clear()
+        if hasattr(self, "txt_tool_api_key"):
+            self.txt_tool_api_key.clear()
         for code, chk in self.rule_checkboxes.items():
             chk.setChecked(self.rule_defaults.get(code, True))
         self.prompt_edit.clear()

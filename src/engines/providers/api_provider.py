@@ -95,9 +95,14 @@ class ExternalAPIProvider(BaseAIProvider):
         if not self.api_key and self.provider_type not in ("ollama",):
             return False, f"Chave de API não informada para o provedor {self.provider_type}."
 
+        clean_base = self.base_url.rstrip("/")
+
         try:
             if self.provider_type == "gemini":
-                endpoint = f"{self.base_url}/v1beta/models"
+                if "/v1beta" in clean_base or "/v1" in clean_base:
+                    endpoint = f"{clean_base}/models"
+                else:
+                    endpoint = f"{clean_base}/v1beta/models"
                 if self.api_key:
                     endpoint += f"?key={self.api_key}"
                 headers = {"Content-Type": "application/json", "User-Agent": "AuditPDF-Desktop/1.0"}
@@ -110,7 +115,10 @@ class ExternalAPIProvider(BaseAIProvider):
                     return False, f"Resposta inesperada do Google Gemini: HTTP {resp.status}"
 
             elif self.provider_type == "anthropic":
-                endpoint = f"{self.base_url}/messages"
+                if "/v1" in clean_base:
+                    endpoint = f"{clean_base}/messages"
+                else:
+                    endpoint = f"{clean_base}/v1/messages"
                 headers = {
                     "Content-Type": "application/json",
                     "User-Agent": "AuditPDF-Desktop/1.0",
@@ -130,7 +138,10 @@ class ExternalAPIProvider(BaseAIProvider):
 
             else:
                 # OpenAI / Ollama / Custom
-                endpoint = f"{self.base_url}/models"
+                if "/v1" in clean_base:
+                    endpoint = f"{clean_base}/models"
+                else:
+                    endpoint = f"{clean_base}/v1/models"
                 headers = {
                     "Content-Type": "application/json",
                     "User-Agent": "AuditPDF-Desktop/1.0",
@@ -236,8 +247,10 @@ class ExternalAPIProvider(BaseAIProvider):
         clean_base = self.base_url.rstrip("/")
         if clean_base.endswith("/chat/completions"):
             endpoint = clean_base
-        else:
+        elif "/v1" in clean_base:
             endpoint = f"{clean_base}/chat/completions"
+        else:
+            endpoint = f"{clean_base}/v1/chat/completions"
 
         headers = {
             "Content-Type": "application/json",
@@ -274,8 +287,10 @@ class ExternalAPIProvider(BaseAIProvider):
         clean_base = self.base_url.rstrip("/")
         if clean_base.endswith("/messages"):
             endpoint = clean_base
-        else:
+        elif "/v1" in clean_base:
             endpoint = f"{clean_base}/messages"
+        else:
+            endpoint = f"{clean_base}/v1/messages"
 
         headers = {
             "Content-Type": "application/json",

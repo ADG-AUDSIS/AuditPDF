@@ -127,12 +127,25 @@ class BatchProcessor:
         # 2. Execução da ferramenta correspondente
         try:
             if tool_id == "ocr":
+                vlm_adapter = None
+                if opts.get("ai_engine") == "api" and opts.get("mode") != "fast":
+                    from src.engines.ocr.external_vlm_adapter import ExternalAPIOCRAdapter
+                    from src.config.secrets import get_api_key
+                    p_type = opts.get("api_provider")
+                    m_name = opts.get("api_model")
+                    k_val = opts.get("api_key") or (get_api_key(f"api_key_{p_type}") if p_type else None) or get_api_key() or ""
+                    vlm_adapter = ExternalAPIOCRAdapter(
+                        provider_type=p_type,
+                        model_name=m_name,
+                        api_key=k_val,
+                    )
                 OCREngine.generate_searchable_pdf(
                     input_path=str(file_path),
                     output_path=str(output_file),
                     mode=opts.get("mode", "hybrid"),
                     lang=opts.get("lang", "por"),
                     pdfa=opts.get("pdfa", True),
+                    vlm=vlm_adapter,
                 )
             elif tool_id == "local-ai":
                 if opts.get("ai_engine") == "api":
@@ -143,9 +156,10 @@ class BatchProcessor:
 
                     p_type = opts.get("api_provider") or settings.api_provider_type or "gemini"
                     m_name = opts.get("api_model") or settings.api_model_name or "gemini-2.5-flash"
-                    key = get_api_key(f"api_key_{p_type}") or get_api_key() or ""
+                    key = opts.get("api_key") or get_api_key(f"api_key_{p_type}") or get_api_key() or ""
+                    base_url = settings.api_base_url if p_type == getattr(settings, "api_provider_type", "gemini") else None
                     prov = ExternalAPIProvider(
-                        base_url=settings.api_base_url,
+                        base_url=base_url,
                         model=m_name,
                         api_key=key,
                         provider_type=p_type,
@@ -153,7 +167,7 @@ class BatchProcessor:
                     sections = []
                     with fitz.open(str(file_path)) as doc:
                         for page_idx in range(len(doc)):
-                            if cancel_check and cancel_check():
+                            if is_cancelled_fn and is_cancelled_fn():
                                 return {"file_path": str(file_path), "status": "CANCELLED", "details": "Cancelado", "duration_ms": 0}
                             pix = doc[page_idx].get_pixmap(dpi=150)
                             txt = prov.transcribe_page(pix.tobytes("png"))
@@ -166,14 +180,16 @@ class BatchProcessor:
                         thinking_mode=opts.get("thinking_mode", True),
                     )
             elif tool_id == "tables":
+                table_method = opts.get("method") or opts.get("table_method", "lattice")
                 tables_result = TableExtractor.extract_tables_from_pdf(
                     pdf_path=str(file_path),
-                    method=opts.get("table_method", "lattice"),
+                    method=table_method,
                 )
+                auto_sum = opts.get("add_total_sum") if "add_total_sum" in opts else opts.get("excel_auto_sum", True)
                 ExcelExporter.export_tables_to_excel(
                     tables_result=tables_result,
                     output_path=str(output_file),
-                    auto_sum=opts.get("excel_auto_sum", True),
+                    auto_sum=auto_sum,
                 )
             elif tool_id == "auditner":
                 entities = AuditNER.scan_document(
