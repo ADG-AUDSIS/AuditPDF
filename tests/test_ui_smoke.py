@@ -265,7 +265,7 @@ def test_empty_stage_no_logo_overlap_and_no_inst_label(qapp):
         dropzone = win.center_workspace.dropzone_card
         history = win.center_workspace.history_card
         assert dropzone.isVisible()
-        assert history.isVisible()
+        assert not history.isVisible()
     finally:
         JobController.shutdown(wait_ms=1000)
         win.close()
@@ -840,9 +840,9 @@ def test_nuextract3_ui_controls_settings_migration_and_e2e_wiring(tmp_path, qapp
     saved_disk = json.loads(fake_settings_file.read_text(encoding="utf-8"))
     assert saved_disk["selected_model_path"] == "models/NuExtract3-Q5_K_M.gguf"
 
-    # 2. Catálogo e HelpModal exibem NuExtract3
-    assert "NuExtract3" in TOOLS_CATALOG["ocr"]["desc"]
-    assert "NuExtract3" in TOOLS_CATALOG["local-ai"]["desc"]
+    # 2. Catálogo utiliza termo genérico VLM e HelpModal exibe NuExtract3
+    assert "VLM" in TOOLS_CATALOG["ocr"]["desc"]
+    assert "VLM" in TOOLS_CATALOG["local-ai"]["desc"]
 
     help_dlg = HelpModal()
     try:
@@ -1020,8 +1020,7 @@ def test_topbar_and_institutional_footer(qapp):
     assert footer.objectName() == "InstitutionalFooter"
     assert "CGM-Rio" in footer.left_label.text()
     assert "SUBAC" in footer.left_label.text()
-    assert f"v{APP_VERSION}" in footer.right_label.text()
-    assert "100% Offline" in footer.right_label.text()
+    assert footer.right_label.text() == "AuditPDF • Processamento 100% Offline"
 
     # 2. Teste da AppTopBar
     topbar = AppTopBar()
@@ -1541,7 +1540,7 @@ def test_ui_ux_refinements(qapp):
         assert tbl.columnWidth(tbl.COL_ACTIONS) >= 150
 
         # 3. DrawerManager largura
-        assert win.drawer_manager.width() == 365
+        assert win.drawer_manager.width() == 380
 
         # 4. Transcrição com IA - Diretrizes sem código de variável
         ai_w = AIOptionsWidget()
@@ -1561,6 +1560,106 @@ def test_ui_ux_refinements(qapp):
     finally:
         JobController.shutdown(wait_ms=1000)
         win.close()
+
+
+def test_image_open_ocr_workflow_and_auditlog_time_unit(tmp_path, qapp, monkeypatch):
+    """
+    19. Valida:
+    - Formatação de duração sem 'ms' (segundos e minutos) na Trilha de Auditoria (AuditLog);
+    - Abertura de imagem avulsa (.png) na MainWindow e execução de OCR gerando *_pesquisavel.pdf
+      sem sobrescrever a imagem original.
+    """
+    from PIL import Image, ImageDraw
+    from src.db.repository import record_audit_log
+    from src.utils.formatters import format_duration
+    from src.utils.hasher import compute_file_sha256
+
+    initialize_database()
+    seed_database()
+
+    # 1. Valida format_duration (segundos e minutos, nunca ms)
+    assert format_duration(0) == "0.00 s"
+    assert format_duration(150) == "0.15 s"
+    assert format_duration(12500) == "12.5 s"
+    assert format_duration(60000) == "1 min"
+    assert format_duration(85000) == "1 min 25 s"
+    for sample in (0, 150, 4500, 12500, 85000, 3665000):
+        assert "ms" not in format_duration(sample).lower()
+
+    # 2. Cria imagem avulsa e valida abertura + OCR transparente via UI
+    img_path = tmp_path / "recibo_avulso.png"
+    img = Image.new("RGB", (400, 200), "white")
+    ImageDraw.Draw(img).text((20, 40), "Recibo CGM-Rio", fill="black")
+    img.save(img_path)
+    orig_hash = compute_file_sha256(str(img_path))
+
+    win = MainWindow()
+    try:
+        win.show()
+        qapp.processEvents()
+
+        win.load_pdf_file(str(img_path))
+        qapp.processEvents()
+        assert win.current_file_path == str(img_path)
+        assert win.current_page_count == 1
+
+        monkeypatch.setattr("src.engines.ocr.text_layer.GLYPHLESS_FONT_PATH", Path("nonexistent_font.ttf"))
+        monkeypatch.setattr("src.engines.ocr.pipeline.extract_tesseract_layout", lambda rgb, lang="por": [])
+        monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: None)
+        monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: None)
+
+        orig_exec = ProgressModal.exec
+
+        def auto_exec(modal_self):
+            w = JobController._current_worker
+            t0 = QTimer(modal_self)
+            t0.setSingleShot(True)
+            t0.timeout.connect(modal_self.reject)
+            t0.start(4000)
+            try:
+                return orig_exec(modal_self)
+            finally:
+                t0.stop()
+
+        monkeypatch.setattr(ProgressModal, "exec", auto_exec)
+
+        win._run_ocr_task({"mode": "fast", "lang": "por", "auto_deskew": False, "page_scope": "all"})
+        qapp.processEvents()
+
+        expected_pdf = tmp_path / "recibo_avulso_pesquisavel.pdf"
+        assert expected_pdf.is_file()
+        assert compute_file_sha256(str(img_path)) == orig_hash
+        with fitz.open(str(expected_pdf)) as out_doc:
+            assert out_doc.is_pdf
+            assert len(out_doc) == 1
+
+        # 3. Valida exibição da Trilha de Auditoria sem 'ms'
+        record_audit_log(
+            action="TEST_AUDIT_DURATION",
+            file_name="recibo_avulso.png",
+            file_hash=orig_hash,
+            pages_affected=1,
+            duration_ms=2350,
+            status="SUCCESS",
+        )
+
+        captured_html = []
+
+        def fake_msg_exec(msg_self):
+            captured_html.append(msg_self.text())
+            return 0
+
+        monkeypatch.setattr(QMessageBox, "exec", fake_msg_exec)
+        win._show_history_dialog()
+        assert captured_html
+        html = captured_html[0]
+        assert "2.35 s" in html
+        assert "2350ms" not in html
+        assert "<td>" in html and "ms</td>" not in html
+    finally:
+        JobController.shutdown(wait_ms=1000)
+        win.close()
+
 
 
 

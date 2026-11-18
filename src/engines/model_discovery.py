@@ -82,16 +82,16 @@ def get_model_pretty_label(model_name: str, has_mmproj: bool) -> str:
     suffix = "" if has_mmproj else " (Sem Visão / mmproj ausente)"
 
     if "nuextract3" in name_lower:
-        return f"NuExtract3 Q5_K_M (Oficial CGM-Rio){suffix}"
+        return f"NuExtract3 Q5_K_M{suffix}"
     if "4b" in name_lower or "qwen" in name_lower:
-        return f"Qwen3-VL 4B (Alternativo){suffix}"
+        return f"Qwen3-VL 4B{suffix}"
     if "ministral" in name_lower:
         return f"Ministral Local{suffix}"
     if "llama" in name_lower:
         return f"Llama Vision Local{suffix}"
 
     clean_name = model_name.replace(".gguf", "").replace("-", " ").title()
-    return f"{clean_name} (Personalizado){suffix}"
+    return f"{clean_name}{suffix}"
 
 
 def discover_vlm_models(models_dir: Optional[Path] = None) -> List[Tuple[str, str]]:
@@ -105,8 +105,8 @@ def discover_vlm_models(models_dir: Optional[Path] = None) -> List[Tuple[str, st
     if not target_dir.is_dir():
         logger.warning(f"Diretório de modelos não localizado: {target_dir}")
         return [
-            ("NuExtract3 Q5_K_M (Recomendado)", "models/NuExtract3-Q5_K_M.gguf"),
-            ("Qwen3-VL 4B (Alternativo)", "models/4B.gguf"),
+            ("NuExtract3 Q5_K_M", "models/NuExtract3-Q5_K_M.gguf"),
+            ("Qwen3-VL 4B", "models/4B.gguf"),
         ]
 
     # Lista todos os arquivos .gguf
@@ -132,8 +132,8 @@ def discover_vlm_models(models_dir: Optional[Path] = None) -> List[Tuple[str, st
     # Se nenhum foi encontrado (ex: pasta models/ vazia), provê os nomes de referência
     if not discovered:
         discovered = [
-            ("NuExtract3 Q5_K_M (Recomendado)", "models/NuExtract3-Q5_K_M.gguf"),
-            ("Qwen3-VL 4B (Alternativo)", "models/4B.gguf"),
+            ("NuExtract3 Q5_K_M", "models/NuExtract3-Q5_K_M.gguf"),
+            ("Qwen3-VL 4B", "models/4B.gguf"),
         ]
     else:
         # Garante NuExtract3 no topo se presente

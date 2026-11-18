@@ -421,13 +421,13 @@ def detect_unmapped_ink_regions(
             crop_unmapped = unmapped_ink[cy : cy + ch, cx : cx + cw]
             ink_pixels = int(np.count_nonzero((crop_unmapped > 0) & comp_mask))
 
-            # Filtro 1: Área mínima de tinta
-            if ink_pixels < 1500:
+            # Filtro 1: Área mínima de tinta (reduzida para captar despachos curtos e rubricas)
+            if ink_pixels < 650:
                 continue
 
-            # Filtro 2: Densidade de tinta [0.015, 0.55]
+            # Filtro 2: Densidade de tinta [0.012, 0.75] (inclui carimbos densos)
             density = float(ink_pixels) / float(c_area)
-            if not (0.015 <= density <= 0.55):
+            if not (0.012 <= density <= 0.75):
                 continue
 
             # Filtro 3: Cobertura por blocos confiáveis < 0.35

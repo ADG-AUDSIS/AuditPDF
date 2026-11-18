@@ -60,6 +60,7 @@ class ExternalAPIOCRAdapter:
         label: str = "",
         rules_prompt: str = "",
         thinking_mode: bool = False,
+        lang: str = "por",
         **kwargs,
     ) -> str:
         """Converte o recorte de imagem e envia para a API externa transcrever com máxima acurácia."""
@@ -67,6 +68,9 @@ class ExternalAPIOCRAdapter:
             return ""
 
         try:
+            from src.engines.local_ai_engine import get_document_language_spec
+            lang_name, _ = get_document_language_spec(lang)
+
             # Converte RGB numpy array para PNG bytes
             crop_bgr = cv2.cvtColor(crop_rgb, cv2.COLOR_RGB2BGR)
             success, encoded_img = cv2.imencode(".png", crop_bgr)
@@ -75,15 +79,16 @@ class ExternalAPIOCRAdapter:
 
             img_bytes = encoded_img.tobytes()
             prompt = (
-                "Transcreva com máxima precisão o texto visível nesta imagem.\n"
-                f"Dica de OCR prévio: '{tesseract_hint}'\n"
-                "Retorne estritamente o texto transcrito, sem comentários."
+                f"Transcribe with maximum accuracy the visible text in this image in {lang_name} (do NOT translate).\n"
+                f"Preliminary OCR draft: '{tesseract_hint}'\n"
+                "Return strictly the raw transcribed text, without comments."
             )
             transcription = self.provider.transcribe_page(
                 image_bytes=img_bytes,
                 prompt=prompt,
-                rules_prompt=rules_prompt or "Preserve a acentuação e numerais com exatidão.",
+                rules_prompt=rules_prompt or f"Preserve {lang_name} accents and numerals with exact fidelity.",
                 thinking_mode=thinking_mode,
+                lang=lang,
             )
             return transcription.strip() or tesseract_hint
         except Exception as e:

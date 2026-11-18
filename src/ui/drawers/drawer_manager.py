@@ -11,17 +11,18 @@ from PySide6.QtCore import Qt, Signal, QPropertyAnimation, QEasingCurve
 
 from src.ui.drawers.drawer_catalogue import DrawerCatalogue
 from src.ui.drawers.drawer_details import DrawerDetails
+from src.ui.drawers.drawer_library import DrawerLibrary
 
 
 class DrawerManager(QWidget):
-    """Container da gaveta lateral de 360px com padrão de substituição de painéis e animação suave."""
+    """Container da gaveta lateral de 380px com padrão de substituição de painéis e animação suave."""
     execute_task_requested = Signal(str, dict)  # tool_id, options
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setObjectName("RightSidebar")
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setFixedWidth(365)
+        self.setFixedWidth(380)
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
 
         layout = QVBoxLayout(self)
@@ -40,6 +41,10 @@ class DrawerManager(QWidget):
         self.details.back_clicked.connect(self.show_catalogue)
         self.details.execute_clicked.connect(self.execute_task_requested.emit)
         self.stack.addWidget(self.details)
+
+        # Painel 2: Biblioteca de Processos e Documentos Abertos
+        self.drawer_library = DrawerLibrary(self)
+        self.stack.addWidget(self.drawer_library)
 
         layout.addWidget(self.stack)
 
@@ -93,3 +98,19 @@ class DrawerManager(QWidget):
     def set_executing_state(self, is_running: bool) -> None:
         """Atualiza o estado de bloqueio dos botões de execução."""
         self.details.set_executing_state(is_running)
+
+    def show_library(self) -> None:
+        """Exibe o painel retrátil da biblioteca de processos na gaveta direita."""
+        self.setVisible(True)
+        if hasattr(self, "drawer_library") and hasattr(self.drawer_library, "refresh_files"):
+            self.drawer_library.refresh_files()
+        self.stack.setCurrentIndex(2)
+        self._animate_panel(self.drawer_library)
+
+    def hide_library(self) -> None:
+        """Oculta o painel da biblioteca ou fecha a gaveta lateral."""
+        self.setVisible(False)
+
+    def hide_drawer(self) -> None:
+        """Oculta a gaveta lateral direita."""
+        self.setVisible(False)

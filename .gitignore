@@ -6,12 +6,16 @@ Stirling-PDF-3.1.0/
 docs/
 
 # Modelos pesados de IA (GGUF, binários e checkpoints)
-models/*.gguf
-models/*.bin
-models/*.onnx
-models/*.pt
-models/*.safetensors
-models/*.pth
+models/**/*.gguf
+models/**/*.ggml
+models/**/*.bin
+models/**/*.onnx
+models/**/*.pt
+models/**/*.safetensors
+models/**/*.pth
+*.gguf
+*.ggml
+*.safetensors
 
 # Python: Bytecode, cache e ambientes virtuais
 __pycache__/
@@ -19,10 +23,14 @@ __pycache__/
 *$py.class
 *.so
 .Python
+.python-version
 env/
 venv/
+venv*/
 .venv/
+.venv*/
 ENV/
+pyvenv.cfg
 build/
 develop-eggs/
 dist/
@@ -37,12 +45,24 @@ var/
 wheels/
 !resources/wheels/
 !resources/wheels/*.whl
+pip-wheel-metadata/
 *.egg-info/
 .installed.cfg
 *.egg
 
-# Testes, cobertura e relatórios
+# Empacotamento / PyInstaller (build portátil standalone)
+_internal/
+*.spec
+*.manifest
+
+# Testes, cobertura, linters e relatórios
 .pytest_cache/
+pytestdebug.log
+.mypy_cache/
+.ruff_cache/
+.pytype/
+.dmypy.json
+dmypy.json
 .coverage
 .coverage.*
 htmlcov/
@@ -54,23 +74,41 @@ coverage.xml
 *.cover
 .hypothesis/
 
-# Dados locais de execução, checkpoints e auditoria
+# Dados locais de execução, checkpoints, saídas e auditoria
 .audit_job/
 *.log
 *.db
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.dpapi
+settings.json
 local_cache/
 tmp/
 temp/
+output/
+outputs/
+exports/
+~$*
 
-# IDEs, editores e arquivos temporários de desenvolvimento
+# IDEs, editores, agentes locais e arquivos temporários de desenvolvimento
 .vscode/
 .idea/
+.claude/
+.cursor/
+.windsurf/
+.gemini/
 *.swp
 *.swo
 *~
+*.bak
 *.backup
+*.orig
+*.rej
+*.tmp
 .DS_Store
 Thumbs.db
 Desktop.ini
@@ -84,3 +122,5 @@ test_wireframes_suite.py
 .env
 .env.*
 !.env.example
+*.key
+*.pem

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal, QSize
 
 from src.config.constants import TOOLS_CATALOG
+from src.config.settings import settings
 from src.ui.drawers.tool_options import create_tool_options_widget, BaseToolOptionsWidget
 from src.ui.components.icon_provider import IconProvider
 
@@ -30,7 +31,7 @@ class DrawerDetails(QWidget):
 
     def _init_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 14, 14, 0)
+        layout.setContentsMargins(10, 10, 10, 0)
         layout.setSpacing(10)
 
         # 1. Barra Superior de Ação com Botão Voltar (estilo Image 1)
@@ -92,7 +93,7 @@ class DrawerDetails(QWidget):
         self.options_container = QWidget()
         self.options_container.setObjectName("DrawerOptionsContainer")
         self.options_layout = QVBoxLayout(self.options_container)
-        self.options_layout.setContentsMargins(0, 0, 10, 0)
+        self.options_layout.setContentsMargins(0, 0, 6, 0)
         self.options_layout.setSpacing(10)
 
         # Seletor de saída fallback (exibido caso a ferramenta não possua seletor próprio)
@@ -134,7 +135,7 @@ class DrawerDetails(QWidget):
         footer_frame = QFrame(self)
         footer_frame.setObjectName("DrawerFooterFrame")
         f_layout = QHBoxLayout(footer_frame)
-        f_layout.setContentsMargins(14, 12, 14, 12)
+        f_layout.setContentsMargins(10, 12, 10, 12)
         f_layout.setSpacing(10)
 
         self.btn_cancel = QPushButton("Cancelar", footer_frame)
@@ -146,7 +147,7 @@ class DrawerDetails(QWidget):
         self.btn_execute = QPushButton(" Executar Tarefa", footer_frame)
         self.btn_execute.setObjectName("BtnDrawerExecute")
         self.btn_execute.setProperty("class", "btn-apply-config")
-        self.btn_execute.setIcon(IconProvider.get_icon("play", color="#293241", size=13))
+        self.btn_execute.setIcon(IconProvider.get_icon("play", color="#ffffff", size=13))
         self.btn_execute.setIconSize(QSize(13, 13))
         self.btn_execute.setCursor(Qt.PointingHandCursor)
         self.btn_execute.setMinimumHeight(36)
@@ -219,6 +220,17 @@ class DrawerDetails(QWidget):
                 self.fallback_output_frame.setVisible(False)
 
         self.options_layout.addStretch(1)
+        self.update_theme_icons(getattr(settings, "theme", "light"))
+
+    def update_theme_icons(self, theme_name: str = "light") -> None:
+        """Atualiza cores dos ícones de pasta da gaveta conforme o tema ativo."""
+        folder_color = "#f1f5f9" if theme_name == "dark" else "#293241"
+        if hasattr(self, "btn_fallback_browse"):
+            self.btn_fallback_browse.setIcon(IconProvider.get_icon("folder-open", color=folder_color, size=16))
+        if self.options_widget is not None and hasattr(self.options_widget, "btn_browse_output"):
+            self.options_widget.btn_browse_output.setIcon(
+                IconProvider.get_icon("folder-open", color=folder_color, size=16)
+            )
 
     def set_executing_state(self, is_running: bool) -> None:
         """Desabilita temporariamente os botões durante operações para prevenir múltiplos cliques."""

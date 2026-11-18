@@ -10,6 +10,8 @@ from contextlib import contextmanager
 from src.config.constants import DB_PATH
 
 _thread_local = threading.local()
+_schema_lock = threading.Lock()
+_initialized_db_paths = set()
 
 def configure_pragmas(conn: sqlite3.Connection) -> None:
     """Configura PRAGMAs de alto rendimento para concorrência e integridade sem locks."""
@@ -22,16 +24,30 @@ def configure_pragmas(conn: sqlite3.Connection) -> None:
     cursor.execute("PRAGMA busy_timeout = 30000;") # 30 segundos antes de timeout
     cursor.close()
 
+def _ensure_schema_initialized(conn: sqlite3.Connection, db_path_str: str) -> None:
+    """Garante criação idempotente do esquema DDL na primeira conexão ao banco."""
+    if db_path_str in _initialized_db_paths:
+        return
+    with _schema_lock:
+        if db_path_str in _initialized_db_paths:
+            return
+        from src.db.schema import SCHEMA_SQL
+        conn.executescript(SCHEMA_SQL)
+        conn.commit()
+        _initialized_db_paths.add(db_path_str)
+
 def get_connection() -> sqlite3.Connection:
     """Retorna ou cria uma conexão SQLite dedicada à thread atual."""
     if not hasattr(_thread_local, "connection") or _thread_local.connection is None:
+        db_str = str(DB_PATH)
         conn = sqlite3.connect(
-            str(DB_PATH),
+            db_str,
             timeout=30.0,
             check_same_thread=False
         )
         conn.row_factory = sqlite3.Row
         configure_pragmas(conn)
+        _ensure_schema_initialized(conn, db_str)
         _thread_local.connection = conn
     return _thread_local.connection
 

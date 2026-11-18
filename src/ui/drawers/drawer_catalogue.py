@@ -70,10 +70,10 @@ class ToolItemWidget(QFrame):
 
         # 2. Descrição concisa uniforme de 2 linhas conforme Image 2
         desc_map = {
-            "ocr": "Tesseract 5 + NuExtract3 / Qwen3-VL com camada invisível lossless (PDF/A).",
-            "local-ai": "Reconhecimento de manuscritos, carimbos e rubricas sob as 8 regras institucionais CGM.",
+            "ocr": "Tesseract 5 + VLM com camada invisível lossless (PDF/A).",
+            "local-ai": "Reconhecimento de manuscritos, carimbos e rubricas via VLM em Markdown.",
             "tables": "Detecção morfológica Lattice/Stream com valores em float IEEE-754 e fórmula =SOMA().",
-            "auditner": "Validação Módulo 11 (CPF/CNPJ), detecção de valores monetários e tarjamento digital.",
+            "auditner": "Validação CPF/CNPJ, detecção de valores monetários e tarjamento digital.",
         }
         short_desc = desc_map.get(self.tool_id, tool_data.get("desc", ""))
         desc = QLabel(short_desc, self)

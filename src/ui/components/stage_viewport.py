@@ -464,9 +464,9 @@ class StageViewport(QWidget):
     def _browse_file(self) -> None:
         file_path, _ = QFileDialog.getOpenFileName(
             self,
-            "Selecionar Documento PDF",
+            "Selecionar Documento PDF ou Imagem",
             "",
-            "Arquivos Suportados (*.pdf *.png *.jpg *.jpeg *.tiff);;Todos os Arquivos (*.*)"
+            "Arquivos Suportados (*.pdf *.png *.jpg *.jpeg *.tif *.tiff *.bmp *.webp);;Todos os Arquivos (*.*)"
         )
         if file_path:
             self.file_dropped.emit(file_path)

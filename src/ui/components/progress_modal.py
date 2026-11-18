@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal, QSize
 
+from src.config.settings import settings
 from src.ui.components.icon_provider import IconProvider
 
 class ProgressModal(QDialog):
@@ -78,27 +79,31 @@ class ProgressModal(QDialog):
         layout.addLayout(metrics_layout)
         layout.addStretch()
 
-        # 5. Botões de Controle (Pausar e Cancelar com Segurança)
+        # 5. Botões de Controle (Pausar e Parar com Segurança)
         btn_layout = QHBoxLayout()
         btn_layout.setSpacing(10)
 
+        is_dark = getattr(settings, "theme", "light") == "dark"
+        fg_color = "#f1f5f9" if is_dark else "#293241"
+        danger_color = "#f87171" if is_dark else "#b91c1c"
+
         self.btn_pause = QPushButton(" Pausar")
-        self.btn_pause.setIcon(IconProvider.get_icon("pause", color="#293241", size=14))
+        self.btn_pause.setIcon(IconProvider.get_icon("pause", color=fg_color, size=14))
         self.btn_pause.setIconSize(QSize(14, 14))
         self.btn_pause.setMinimumHeight(34)
         self.btn_pause.setCursor(Qt.PointingHandCursor)
         self.btn_pause.clicked.connect(self._on_pause_clicked)
-        btn_layout.addWidget(self.btn_pause)
+        btn_layout.addWidget(self.btn_pause, 1)
 
-        self.btn_cancel = QPushButton(" Cancelar Tarefa com Segurança (Manter Checkpoint)")
+        self.btn_cancel = QPushButton(" Parar")
         self.btn_cancel.setObjectName("btn-telemetry-cancel")
-        self.btn_cancel.setProperty("class", "ViewerBtnDanger")
-        self.btn_cancel.setIcon(IconProvider.get_icon("square", color="#b91c1c", size=13))
+        self.btn_cancel.setProperty("class", "ModalBtnDanger")
+        self.btn_cancel.setIcon(IconProvider.get_icon("square", color=danger_color, size=13))
         self.btn_cancel.setIconSize(QSize(13, 13))
         self.btn_cancel.setMinimumHeight(34)
         self.btn_cancel.setCursor(Qt.PointingHandCursor)
         self.btn_cancel.clicked.connect(self._on_cancel_clicked)
-        btn_layout.addWidget(self.btn_cancel, stretch=1)
+        btn_layout.addWidget(self.btn_cancel, 1)
 
         layout.addLayout(btn_layout)
 
@@ -125,12 +130,13 @@ class ProgressModal(QDialog):
 
     def _on_pause_clicked(self) -> None:
         self.is_paused = not self.is_paused
+        fg_color = "#f1f5f9" if getattr(settings, "theme", "light") == "dark" else "#293241"
         if self.is_paused:
             self.btn_pause.setText(" Retomar")
-            self.btn_pause.setIcon(IconProvider.get_icon("play", color="#293241", size=14))
+            self.btn_pause.setIcon(IconProvider.get_icon("play", color=fg_color, size=14))
         else:
             self.btn_pause.setText(" Pausar")
-            self.btn_pause.setIcon(IconProvider.get_icon("pause", color="#293241", size=14))
+            self.btn_pause.setIcon(IconProvider.get_icon("pause", color=fg_color, size=14))
         self.pause_toggled.emit()
 
     def _on_cancel_clicked(self) -> None:

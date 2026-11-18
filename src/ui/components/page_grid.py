@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal, QSize
 from PySide6.QtGui import QPixmap, QImage, QMouseEvent
 
+from src.config.settings import settings
 from src.ui.components.icon_provider import IconProvider
 
 
@@ -62,7 +63,8 @@ class PageThumbnailCard(QFrame):
         self.btn_view = QPushButton()
         self.btn_view.setProperty("class", "ThumbActionBtn")
         self.btn_view.setFixedSize(26, 26)
-        self.btn_view.setIcon(IconProvider.get_icon("maximize-2", color="#293241", size=13))
+        view_icon_color = "#f1f5f9" if getattr(settings, "theme", "light") == "dark" else "#293241"
+        self.btn_view.setIcon(IconProvider.get_icon("maximize-2", color=view_icon_color, size=13))
         self.btn_view.setIconSize(QSize(13, 13))
         self.btn_view.setToolTip("Ampliar folha no visualizador central (duplo clique)")
         self.btn_view.setCursor(Qt.PointingHandCursor)

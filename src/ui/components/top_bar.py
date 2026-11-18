@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src.config.settings import settings
 from src.ui.components.icon_provider import BrandMark, IconProvider
 
 
@@ -52,14 +53,11 @@ class AppTopBar(QFrame):
         self.logo = BrandMark(size=32, parent=left_container)
         left_layout.addWidget(self.logo)
 
-        # Título institucional "Audit" em grafite e "PDF" em laranja
+        # Título institucional "Audit" em grafite (adaptativo ao tema) e "PDF" em laranja
         self.title_label = QLabel(left_container)
         self.title_label.setObjectName("TopBarBrandTitle")
-        self.title_label.setText(
-            '<span style="color: #293241; font-family: \'Barlow Semi Condensed\', \'Segoe UI\', sans-serif; font-weight: 800; font-size: 19px; letter-spacing: -0.3px;">Audit</span>'
-            '<span style="color: #fc814a; font-family: \'Barlow Semi Condensed\', \'Segoe UI\', sans-serif; font-weight: 800; font-size: 19px; letter-spacing: -0.3px;">PDF</span>'
-        )
         self.title_label.setTextFormat(Qt.TextFormat.RichText)
+        self.update_theme_colors(getattr(settings, "theme", "light"))
         left_layout.addWidget(self.title_label)
 
         main_layout.addWidget(left_container, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -181,6 +179,18 @@ class AppTopBar(QFrame):
         right_layout.addWidget(self.btn_open)
 
         main_layout.addWidget(right_container, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def update_theme_colors(self, theme_name: str = "light") -> None:
+        """Atualiza cores do título e ícones da barra superior conforme o tema ativo."""
+        is_dark = (theme_name == "dark")
+        audit_color = "#f1f5f9" if is_dark else "#293241"
+        search_icon_color = "#94a3b8" if is_dark else "#5b6678"
+        self.title_label.setText(
+            f'<span style="color: {audit_color}; font-family: \'Barlow Semi Condensed\', \'Segoe UI\', sans-serif; font-weight: 800; font-size: 19px; letter-spacing: -0.3px;">Audit</span>'
+            f'<span style="color: #fc814a; font-family: \'Barlow Semi Condensed\', \'Segoe UI\', sans-serif; font-weight: 800; font-size: 19px; letter-spacing: -0.3px;">PDF</span>'
+        )
+        if hasattr(self, "search_icon_label"):
+            self.search_icon_label.setPixmap(IconProvider.get_pixmap("search", color=search_icon_color, size=14))
 
     def _focus_search(self) -> None:
         """Foca no campo de busca e seleciona todo o texto existente."""

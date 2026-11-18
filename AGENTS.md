@@ -1,40 +1,40 @@
-# AGENTS.md — Instruções do projeto AuditPDF (carregadas automaticamente)
+# AGENTS.md — Instruções do projeto AuditPDF
 
-> As diretrizes técnicas completas do projeto estão em [`AGENT.md`](AGENT.md).
-> Leia `AGENT.md` antes de planejar ou implementar qualquer tarefa de código.
+> As diretrizes técnicas completas, mapa do repositório e especificações de
+> arquitetura estão em [`AGENT.md`](AGENT.md). Leia `AGENT.md` antes de
+> planejar ou implementar mudanças no código.
 
 ---
 
-## Orquestração de subagentes
+## 1. Mandamentos Arquiteturais (Resumo Obrigatório)
 
-O agente principal atua como **orquestrador**: planeja, delega e revisa. A
-execução é feita pelos subagentes definidos em `.agents/agents/`:
+Qualquer alteração deve preservar integralmente os requisitos de [`AGENT.md`](AGENT.md):
 
-| Papel | Arquivo | Modelo | Função |
-|---|---|---|---|
-| `implementador` | `.agents/agents/implementador/agent.md` | `flash` | Implementa uma tarefa pequena, só nos arquivos indicados |
-| `testador` | `.agents/agents/testador/agent.md` | `flash` | Escreve e roda testes; não altera código de produção |
-| `revisor` | `.agents/agents/revisor/agent.md` | `inherit` | Revisa o diff contra a especificação; somente leitura |
+1. **100% Offline (Zero Rede):** nenhuma requisição HTTP/HTTPS, socket remoto ou telemetria.
+2. **Teto de RAM do Pipeline (< 2,0 GB):** streaming em lotes de 50 páginas (`ChunkStreamer`), fechamento explícito de `fitz.Document` (blocos `with`) e `gc.collect()` via `MemoryGovernor`.
+3. **Excel Calculável:** valores monetários/contábeis no `openpyxl` devem ser gravados como `float` IEEE-754 puro (nunca texto), compatíveis com `=SOMA()`.
+4. **OCR Lossless (PDF/A):** camada de texto invisível (`GlyphLessFont`, `render_mode=3`) sobre a página original, sem rasterizar nem recomprimir imagens.
+5. **Thread-Safety Qt (PySide6):** nunca manipular widgets fora da thread principal; toda comunicação entre workers e UI deve usar `Signal` / `Slot`.
 
-### Regras
+---
 
-1. **Planeje antes de executar.** Para qualquer tarefa que envolva mais de um
-   arquivo ou mais de uma etapa, escreva primeiro um plano curto e uma
-   especificação com: **objetivo**, **arquivos envolvidos** e **critério de
-   aceite**.
-2. **Delegue com `invoke_subagent`** aos subagentes definidos nos arquivos do
-   projeto (`TypeName` = `implementador`, `testador` ou `revisor`). É
-   **PROIBIDO** criar subagentes dinâmicos com `define_subagent` quando já
-   existir uma definição estática para o papel.
-3. **Use o modelo definido no arquivo de cada subagente.** Não use `inherit`
-   por padrão para os papéis que declaram outro modelo: `implementador` e
-   `testador` usam `flash`; `revisor` usa `inherit`.
-4. **Anuncie cada delegação.** Ao lançar cada subagente, informe na mensagem:
-   o papel, o modelo escolhido e a tarefa delegada.
-5. **Uma tarefa por subagente**, com os arquivos explicitamente listados.
-   Nunca deixe dois subagentes editarem o mesmo arquivo ao mesmo tempo.
-6. **Verifique cada entrega.** Depois de cada entrega, revise o diff e rode os
-   testes antes de dar a tarefa por concluída. Use o `revisor` em mudanças
-   maiores.
-7. **Tarefas triviais** (uma linha, renomear, corrigir typo) podem ser feitas
-   diretamente pelo orquestrador, sem delegar.
+## 2. Fluxo de Trabalho (Compatível com Orchestrator / Argon)
+
+O agente principal conduz o ciclo completo diretamente (**planejar → implementar → testar → revisar**), sem necessidade de delegar tarefas comuns a subagentes:
+
+1. **Planejar antes de editar (tarefas médias/grandes):** para alterações em mais de um arquivo ou com impacto arquitetural, defina primeiro um plano curto com **objetivo**, **arquivos envolvidos** e **critério de aceite**.
+2. **Execução direta e cirúrgica:** leia os arquivos-alvo antes de editar, faça mudanças mínimas e preserve comentários/docstrings existentes não relacionados à tarefa.
+3. **Verificação real obrigatória:** após a última edição, execute os testes automatizados pertinentes e verifique o diff antes de concluir:
+   - Testes específicos: `python -m pytest tests/<arquivo>.py -q`
+   - Suíte rápida (sem carregar o VLM real): `python -m pytest -m "not slow" -q`
+   - Nunca relate testes como aprovados sem tê-los executado após a edição final.
+
+---
+
+## 3. Uso Opcional de Subagentes (`.agents/agents/`)
+
+Os subagentes definidos em `.agents/agents/` (`implementador`, `testador` e `revisor`) ficam disponíveis **sob demanda**, não como regra obrigatória:
+
+- **Quando usar:** apenas em tarefas extensas que se beneficiem de paralelismo em arquivos disjuntos, isolamento de contexto ou revisão independente do diff (por exemplo, chamar o `revisor` em mudanças críticas de `src/core/`, `src/engines/` ou refatorações amplas).
+- **Cuidado com concorrência:** nunca coloque dois subagentes editando o mesmo arquivo simultaneamente.
+- **UI/QSS:** ao atuar na interface gráfica, consulte também a skill `.agents/skills/auditpdf-ui-refactor/SKILL.md`.

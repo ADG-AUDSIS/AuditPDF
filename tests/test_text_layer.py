@@ -386,3 +386,28 @@ class TestPdfaMetadataApplication:
         assert "Processo Administrativo" in extracted
         assert "ProcessoAdministrativo" not in extracted
         doc.close()
+
+    def test_write_invisible_text_layer_full_word_selection_coverage(self):
+        """Valida que a seleção visual do usuário cobre >= 95% da largura da palavra e possui alinhamento vertical estrito (R3)."""
+        doc = fitz.open()
+        page = doc.new_page(width=600.0, height=800.0)
+
+        words = [
+            PlacedWord(text="AUDITORIA", rect_pdf=(100.0, 150.0, 260.0, 180.0)),
+            PlacedWord(text="01/2026", rect_pdf=(270.0, 150.0, 420.0, 180.0)),
+            PlacedWord(text="CGM-RIO", rect_pdf=(100.0, 200.0, 350.0, 230.0)),
+        ]
+        count = write_invisible_text_layer(page, words)
+        assert count == 3
+
+        extracted_words = page.get_text("words")
+        assert len(extracted_words) == 3
+        for ew, pw in zip(extracted_words, words):
+            target_w = pw.rect_pdf[2] - pw.rect_pdf[0]
+            actual_w = ew[2] - ew[0]
+            coverage = actual_w / target_w
+            assert coverage >= 0.95, f"Palavra {pw.text} teve cobertura de seleção {coverage:.1%} (< 95%)"
+            # Validação vertical estrita
+            assert abs(ew[1] - pw.rect_pdf[1]) <= 0.5, f"Desalinhamento vertical y0 em {pw.text}: {ew[1]} vs {pw.rect_pdf[1]}"
+            assert abs(ew[3] - pw.rect_pdf[3]) <= 0.5, f"Desalinhamento vertical y1 em {pw.text}: {ew[3]} vs {pw.rect_pdf[3]}"
+        doc.close()

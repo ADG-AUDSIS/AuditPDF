@@ -48,6 +48,7 @@ from src.engines.local_ai_engine import LocalAIEngine
 from src.core.job_controller import JobController, JobWorker
 from src.core.checkpoint_manager import CheckpointManager
 from src.core.memory_governor import MemoryGovernor
+from src.utils.formatters import format_duration
 from src.utils.hasher import compute_file_sha256
 from src.db.repository import (
     create_session, save_pages_metadata, record_audit_log, get_recent_audit_logs, get_session_metrics
@@ -73,6 +74,8 @@ class MainWindow(QMainWindow):
         self.current_page_count: int = 0
         self.current_page_num: int = 1
         self.active_ner_types: Optional[Set[str]] = None
+        self.ner_strict_mod11: bool = False
+        self._ner_entities_cache: Dict[int, List[Any]] = {}
 
         self._pdf_search_query: str = ""
         self._pdf_search_matches: List[Dict[str, Any]] = []
@@ -135,10 +138,16 @@ class MainWindow(QMainWindow):
             self.center_workspace.a4_viewer.text_copied.connect(
                 lambda txt: self.toast.show_message("Texto copiado para a área de transferência.")
             )
+        if hasattr(self.center_workspace, "md_viewer") and hasattr(self.center_workspace.md_viewer, "text_copied"):
+            self.center_workspace.md_viewer.text_copied.connect(
+                lambda txt: self.toast.show_message("Texto copiado para a área de transferência.")
+            )
 
         if hasattr(self.center_workspace, "settings_workspace"):
             self.center_workspace.settings_workspace.view_history_requested.connect(self._show_history_dialog)
             self.center_workspace.settings_workspace.settings_saved.connect(self._on_settings_saved)
+            self.center_workspace.settings_workspace.theme_changed.connect(self._on_theme_changed)
+            self.center_workspace.settings_workspace.recent_files_cleared.connect(self._on_recent_files_cleared)
 
         # Para máxima compatibilidade com testes e métodos legados
         self.stage_viewport = self.center_workspace
@@ -150,6 +159,11 @@ class MainWindow(QMainWindow):
         # 3. Gaveta Lateral Direita (DrawerManager)
         self.drawer_manager = DrawerManager(self.workspace_grid)
         self.drawer_manager.execute_task_requested.connect(self._execute_tool_task)
+        if hasattr(self.drawer_manager, "drawer_library"):
+            self.drawer_manager.drawer_library.close_requested.connect(self.drawer_manager.hide_drawer)
+            self.drawer_manager.drawer_library.home_requested.connect(self._on_library_home_requested)
+            self.drawer_manager.drawer_library.document_selected.connect(self.open_pdf_document)
+            self.drawer_manager.drawer_library.files_changed.connect(self._refresh_library_badge)
         self.drawer_manager.setVisible(True)
         grid_layout.addWidget(self.drawer_manager)
 
@@ -188,7 +202,7 @@ class MainWindow(QMainWindow):
 
         def _on_escape():
             if self.drawer_manager.isVisible():
-                if self.drawer_manager.stack.currentIndex() == 1:
+                if self.drawer_manager.stack.currentIndex() in (1, 2):
                     self.drawer_manager.show_catalogue()
 
         QShortcut(QKeySequence("Escape"), self, _on_escape)
@@ -202,11 +216,24 @@ class MainWindow(QMainWindow):
 
     def _refresh_library_badge(self) -> None:
         try:
-            metrics = get_session_metrics()
-            count = metrics.get("documents_count", 0)
+            files = getattr(settings, "recent_files", []) or []
+            count = sum(1 for f in files if Path(f).is_file())
             self.left_sidebar.set_library_count(count)
         except Exception as e:
             logger.debug(f"Erro ao atualizar badge da biblioteca: {e}")
+
+    def _on_recent_files_cleared(self) -> None:
+        self._refresh_library_badge()
+        if hasattr(self.drawer_manager, "drawer_library"):
+            self.drawer_manager.drawer_library.refresh_files()
+
+    def _on_theme_changed(self, theme_name: str) -> None:
+        if hasattr(self, "top_bar") and hasattr(self.top_bar, "update_theme_colors"):
+            self.top_bar.update_theme_colors(theme_name)
+        if hasattr(self.center_workspace, "update_theme_icons"):
+            self.center_workspace.update_theme_icons(theme_name)
+        if hasattr(self.drawer_manager, "details") and hasattr(self.drawer_manager.details, "update_theme_icons"):
+            self.drawer_manager.details.update_theme_icons(theme_name)
 
     def _on_folder_selected(self, folder_path: str) -> None:
         """Abre o diálogo modal de processamento em lote para a pasta selecionada."""
@@ -252,13 +279,13 @@ class MainWindow(QMainWindow):
             self.toast.show_message(f"Erro ao localizar arquivo: {e}", severity="warning")
 
     def _prompt_open_file(self) -> None:
-        """Abre diálogo do sistema operacional para seleção de arquivos PDF."""
+        """Abre diálogo do sistema operacional para seleção de documentos PDF, imagens ou Markdown."""
         try:
             file_path, _ = QFileDialog.getOpenFileName(
                 self,
-                "Selecionar Documento PDF ou Autos do SEI-Rio",
+                "Selecionar Documento PDF, Imagem ou Markdown",
                 "",
-                "Arquivos PDF (*.pdf);;Todos os Arquivos (*.*)"
+                "Documentos Suportados (*.pdf *.png *.jpg *.jpeg *.tif *.tiff *.bmp *.webp *.md *.markdown);;Arquivos PDF (*.pdf);;Imagens (*.png *.jpg *.jpeg *.tif *.tiff *.bmp *.webp);;Arquivos Markdown (*.md *.markdown);;Todos os Arquivos (*.*)"
             )
             if file_path:
                 self.load_pdf_file(file_path)
@@ -266,11 +293,66 @@ class MainWindow(QMainWindow):
             logger.exception("Erro ao selecionar arquivo:")
             QMessageBox.critical(self, "Erro", f"Não foi possível selecionar o arquivo:\n{e}")
 
-    def load_pdf_file(self, file_path: str, password: Optional[str] = None) -> None:
-        """Carrega e indexa um arquivo PDF localmente de forma responsiva (RNF01 / RF04)."""
+    def open_pdf_document(self, path: str) -> None:
+        """Abre o documento (PDF ou Markdown) selecionado na biblioteca ou interface."""
+        self.load_pdf_file(path)
+
+    def _is_markdown_active(self) -> bool:
+        """Indica se o arquivo atualmente aberto no palco central é Markdown."""
+        return bool(
+            self.current_file_path
+            and Path(self.current_file_path).suffix.lower() in (".md", ".markdown")
+        )
+
+    def load_markdown_file(self, file_path: str) -> None:
+        """Carrega e exibe um arquivo Markdown (.md) no visualizador integrado."""
         p = Path(file_path)
         if not p.is_file():
             QMessageBox.warning(self, "Arquivo Não Encontrado", f"O arquivo {file_path} não existe.")
+            return
+        try:
+            content = p.read_text(encoding="utf-8", errors="replace")
+            if self._thumb_worker is not None:
+                self._thumb_worker.cancel()
+            self.current_file_path = str(p)
+            self.current_page_count = 1
+            self.current_page_num = 1
+            self.current_file_hash = compute_file_sha256(file_path)
+            self.active_ner_types = None
+            self._pdf_search_query = ""
+            self._pdf_search_matches = []
+            self._pdf_search_idx = -1
+
+            settings.add_recent_file(str(p.resolve()))
+            self.center_workspace.show_markdown_document(str(p), content)
+            self.left_sidebar.set_active_view("home")
+            self._refresh_library_badge()
+            if hasattr(self.drawer_manager, "drawer_library"):
+                self.drawer_manager.drawer_library.refresh_files()
+            self.toast.show_message(f"Arquivo Markdown carregado: {p.name}")
+            logger.info(f"Documento Markdown carregado: {file_path}")
+        except Exception as e:
+            logger.exception("Falha ao abrir arquivo Markdown:")
+            QMessageBox.critical(self, "Erro ao Abrir Markdown", f"Não foi possível ler o arquivo:\n{e}")
+
+    def _on_library_home_requested(self) -> None:
+        """Retorna à tela inicial (dropzone) e fecha a gaveta da biblioteca."""
+        self.center_workspace.stack.setCurrentIndex(0)
+        self.drawer_manager.hide_drawer()
+        if hasattr(self, "left_sidebar"):
+            self.left_sidebar.blockSignals(True)
+            self.left_sidebar.set_active_view("home")
+            self.left_sidebar.blockSignals(False)
+
+    def load_pdf_file(self, file_path: str, password: Optional[str] = None) -> None:
+        """Carrega e indexa um arquivo PDF (ou redireciona .md para o visualizador Markdown)."""
+        p = Path(file_path)
+        if not p.is_file():
+            QMessageBox.warning(self, "Arquivo Não Encontrado", f"O arquivo {file_path} não existe.")
+            return
+
+        if p.suffix.lower() in (".md", ".markdown"):
+            self.load_markdown_file(file_path)
             return
 
         # 1. Validação estrutural de integridade e acesso (RNF04 / RF06)
@@ -323,6 +405,8 @@ class MainWindow(QMainWindow):
             self.current_page_count = info["page_count"]
             self.current_page_num = 1
             self.current_file_hash = compute_file_sha256(file_path)
+            self.active_ner_types = None
+            self._ner_entities_cache.clear()
             self._pdf_search_matches = []
             self._pdf_search_idx = -1
 
@@ -339,6 +423,8 @@ class MainWindow(QMainWindow):
             self.center_workspace.show_document(str(p), self.current_page_count, initial_page=1)
             self.center_workspace.refresh_history()
             self.drawer_manager.refresh_session_metrics()
+            if hasattr(self.drawer_manager, "drawer_library"):
+                self.drawer_manager.drawer_library.refresh_files()
             self.left_sidebar.set_active_view("home")
             self._refresh_library_badge()
 
@@ -367,15 +453,18 @@ class MainWindow(QMainWindow):
             qimg = PDFStructuralEngine.render_page_qimage(
                 self.current_file_path, self.current_page_num, zoom=1.0
             )
-            entities = (
-                AuditNER.scan_document(
-                    self.current_file_path,
-                    pages=[self.current_page_num],
-                    allowed_types=self.active_ner_types,
-                )
-                if self.active_ner_types
-                else []
-            )
+            entities: List[Any] = []
+            if self.active_ner_types:
+                if self.current_page_num in self._ner_entities_cache:
+                    entities = self._ner_entities_cache[self.current_page_num]
+                else:
+                    entities = AuditNER.scan_document(
+                        self.current_file_path,
+                        pages=[self.current_page_num],
+                        allowed_types=self.active_ner_types,
+                        strict_mod11=self.ner_strict_mod11,
+                        use_ocr_fallback=False,
+                    )
             words = []
             if hasattr(PDFStructuralEngine, "extract_page_words"):
                 try:
@@ -399,7 +488,7 @@ class MainWindow(QMainWindow):
         def thumb_task(worker: JobWorker):
             batch: Dict[int, QImage] = {}
             try:
-                with fitz.open(file_path) as doc:
+                with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
                     total = min(len(doc), page_count)
                     for i in range(1, total + 1):
                         if worker.is_cancelled:
@@ -505,6 +594,14 @@ class MainWindow(QMainWindow):
         if self.current_file_path:
             term = query.strip()
             self._pdf_search_query = term
+            if self._is_markdown_active():
+                if not term:
+                    self.center_workspace.md_viewer.clear_search()
+                    self.stage_viewport.set_search_match_status(0, 0, visible=False)
+                else:
+                    total_md = self.center_workspace.md_viewer.search_text(term)
+                    self.stage_viewport.set_search_match_status(1 if total_md > 0 else 0, total_md, visible=True)
+                return
             if not term:
                 self._pdf_search_matches = []
                 self._pdf_search_idx = -1
@@ -533,9 +630,23 @@ class MainWindow(QMainWindow):
                 self._update_current_page_search_highlights()
 
     def _on_global_search_submitted(self, query: str) -> None:
-        """Busca termo textual ou navega para a próxima ocorrência no documento PDF."""
+        """Busca termo textual ou navega para a próxima ocorrência no documento aberto."""
         term = query.strip()
         if not term or not self.current_file_path:
+            return
+
+        if self._is_markdown_active():
+            self._pdf_search_query = term
+            total_md = self.center_workspace.md_viewer.search_text(term)
+            if total_md > 0:
+                self.stage_viewport.set_search_match_status(1, total_md, visible=True)
+                self.toast.show_message(f"Termo '{term}' localizado ({total_md} ocorrência(s)) no Markdown.")
+            else:
+                self.stage_viewport.set_search_match_status(0, 0, visible=True)
+                self.toast.show_message(
+                    f"Nenhuma ocorrência de '{term}' localizada neste arquivo Markdown.",
+                    severity="warning",
+                )
             return
 
         if term == self._pdf_search_query and self._pdf_search_matches:
@@ -597,6 +708,11 @@ class MainWindow(QMainWindow):
     def _on_search_next_match(self) -> None:
         if not self.current_file_path:
             return
+        if self._is_markdown_active():
+            term = self._pdf_search_query or self.top_bar.search_input.text().strip()
+            if term:
+                self.center_workspace.md_viewer.find_next(term)
+            return
         if not self._pdf_search_matches and self.top_bar.search_input.text().strip():
             self._on_global_search_submitted(self.top_bar.search_input.text())
             return
@@ -607,6 +723,11 @@ class MainWindow(QMainWindow):
 
     def _on_search_prev_match(self) -> None:
         if not self.current_file_path:
+            return
+        if self._is_markdown_active():
+            term = self._pdf_search_query or self.top_bar.search_input.text().strip()
+            if term:
+                self.center_workspace.md_viewer.find_prev(term)
             return
         if not self._pdf_search_matches and self.top_bar.search_input.text().strip():
             self._on_global_search_submitted(self.top_bar.search_input.text())
@@ -626,11 +747,8 @@ class MainWindow(QMainWindow):
                     self.center_workspace.show_empty_stage()
                     self.drawer_manager.show_catalogue()
             elif view_name == "library":
-                self.center_workspace.stack.setCurrentIndex(0)
-                self.center_workspace.refresh_history()
-                if hasattr(self.center_workspace, "history_card"):
-                    self.center_workspace.history_card.table.setFocus()
-                self.toast.show_message("Biblioteca de Processos e Histórico Local.")
+                self.drawer_manager.show_library()
+                self.toast.show_message("Biblioteca.")
             elif view_name == "queue":
                 if JobController.is_running():
                     self.toast.show_message("Existe uma tarefa em processamento na fila assíncrona.")
@@ -655,6 +773,9 @@ class MainWindow(QMainWindow):
                 opt_widget.sync_from_settings()
             if hasattr(self, "left_sidebar") and hasattr(self.left_sidebar, "refresh_engine_status"):
                 self.left_sidebar.refresh_engine_status()
+            if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_offline_mode"):
+                is_offline = bool(getattr(settings, "strict_offline_lock", False)) or getattr(settings, "ai_engine_type", "local") != "api"
+                self.top_bar.set_offline_mode(is_offline)
         except Exception as e:
             logger.debug(f"Falha ao sincronizar gaveta após salvar configurações: {e}")
 
@@ -666,12 +787,15 @@ class MainWindow(QMainWindow):
             if not logs:
                 text_lines.append("<p>Nenhuma operação registrada ainda nesta estação.</p>")
             else:
+                is_dark = getattr(settings, "theme", "light") == "dark"
+                hdr_bg = "#242936" if is_dark else "#f1f5f9"
+                hdr_fg = "#f1f5f9" if is_dark else "#293241"
                 text_lines.append("<table border='1' cellpadding='4' style='border-collapse:collapse; width:100%; font-size:11px;'>")
-                text_lines.append("<tr style='background:#f1f5f9;'><th>Data/Hora (UTC)</th><th>Ação</th><th>Arquivo</th><th>Páginas</th><th>Duração</th><th>Status</th></tr>")
+                text_lines.append(f"<tr style='background:{hdr_bg}; color:{hdr_fg};'><th>Data/Hora (UTC)</th><th>Ação</th><th>Arquivo</th><th>Páginas</th><th>Duração</th><th>Status</th></tr>")
                 for log in logs:
                     text_lines.append(
                         f"<tr><td>{log['timestamp'][:19]}</td><td><b>{log['action']}</b></td><td>{log['file_name']}</td>"
-                        f"<td>{log['pages_affected']}</td><td>{log['duration_ms']}ms</td><td>{log['status']}</td></tr>"
+                        f"<td>{log['pages_affected']}</td><td>{format_duration(log['duration_ms'])}</td><td>{log['status']}</td></tr>"
                     )
                 text_lines.append("</table>")
 
@@ -739,6 +863,15 @@ class MainWindow(QMainWindow):
         if not self.current_file_path:
             QMessageBox.information(
                 self, "Atenção", "Por favor, abra um documento PDF antes de executar esta ferramenta."
+            )
+            return
+
+        if self._is_markdown_active():
+            QMessageBox.information(
+                self,
+                "Documento Markdown",
+                "As ferramentas de processamento (OCR, Tabelas, AuditNER e Transcrição) operam exclusivamente sobre documentos PDF.\n"
+                "Abra um arquivo PDF para executar esta ferramenta.",
             )
             return
 
@@ -854,7 +987,8 @@ class MainWindow(QMainWindow):
 
         modal = ProgressModal("Geração de PDF/A Pesquisável", len(selected_pages), self)
 
-        is_api = (options.get("ai_engine") == "api" and options.get("mode") != "fast")
+        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        is_api = (not is_locked) and (options.get("ai_engine") == "api" and options.get("mode") != "fast")
         external_vlm = None
         if is_api:
             from src.ui.components.external_ai_consent import ExternalAIConsentModal
@@ -936,8 +1070,20 @@ class MainWindow(QMainWindow):
                 details=f"Saída: {out_file} | Modo: {options.get('mode', 'hybrid')}",
             )
 
+        def on_ocr_done(m: ProgressModal, ok: bool, _msg: str):
+            if external_vlm is not None and hasattr(external_vlm, "provider"):
+                new_model = getattr(external_vlm.provider, "model", None)
+                new_models = list(getattr(external_vlm.provider, "detected_models", None) or [])
+                if new_model and (new_model != settings.api_model_name or new_models):
+                    settings.api_model_name = new_model
+                    if new_models:
+                        settings.api_detected_models = new_models
+                    settings.save()
+                    self._on_settings_saved()
+            self._on_task_finished(m, ok, out_file)
+
         worker = JobController.submit_task(task, start_immediately=False)
-        self._bind_modal_worker(modal, worker, out_file)
+        self._bind_modal_worker(modal, worker, out_file, on_success_custom=on_ocr_done)
 
     def _run_tables_task(self, options: Dict[str, Any]) -> None:
         selected_pages = parse_page_selection(
@@ -961,13 +1107,20 @@ class MainWindow(QMainWindow):
         file_hash = self.current_file_hash
         method = options.get("method", "lattice")
         add_sum = options.get("add_total_sum", True)
+        merge_spans = bool(options.get("merge_spans", True))
+        convert_float = bool(options.get("convert_float", True))
 
         modal = ProgressModal("Extração Tabular Contábil para Excel", len(selected_pages), self)
 
         def task(worker: JobWorker):
+            import inspect
             start_t = time.time()
             all_grids = []
-            with fitz.open(input_path) as doc:
+            sig = inspect.signature(TableExtractor.extract_tables)
+            supports_extra = (
+                "merge_spans" in sig.parameters and "convert_float" in sig.parameters
+            )
+            with PDFStructuralEngine.open_document_as_pdf(input_path) as doc:
                 total_sel = len(selected_pages)
                 for step_idx, p_num in enumerate(selected_pages, start=1):
                     if worker.is_cancelled:
@@ -975,7 +1128,16 @@ class MainWindow(QMainWindow):
                         return
                     worker.check_pause()
                     page = doc[p_num - 1]
-                    grids = TableExtractor.extract_tables(page, page_number=p_num, method=method)
+                    if supports_extra:
+                        grids = TableExtractor.extract_tables(
+                            page,
+                            page_number=p_num,
+                            method=method,
+                            merge_spans=merge_spans,
+                            convert_float=convert_float,
+                        )
+                    else:
+                        grids = TableExtractor.extract_tables(page, page_number=p_num, method=method)
                     all_grids.extend(grids)
                     worker.emit_progress(step_idx, total_sel, f"Analisando folha {p_num} ({step_idx} de {total_sel})...")
 
@@ -1031,14 +1193,25 @@ class MainWindow(QMainWindow):
             allowed.add("VALOR_BRL")
         if options.get("scan_data", True):
             allowed.add("DATA")
+        if options.get("scan_processo", False):
+            allowed.add("PROCESSO_SEI")
+        if options.get("scan_lgpd_extra", False):
+            allowed.update({"EMAIL", "TELEFONE", "PESSOA_LGPD"})
 
         if not allowed:
             QMessageBox.warning(self, "AuditNER", "Selecione ao menos uma classe de entidade para rastrear.")
             return
 
         self.active_ner_types = allowed
+        strict_mod11 = bool(options.get("strict_mod11", False))
+        self.ner_strict_mod11 = strict_mod11
+        self._ner_entities_cache.clear()
+
+        export_xlsx = bool(options.get("export_xlsx", False))
+        redact_pdf = bool(options.get("redact_pdf", False))
         input_path = self.current_file_path
-        file_name = Path(input_path).name
+        p = Path(input_path)
+        file_name = p.name
         file_hash = self.current_file_hash
         page_count = self.current_page_count
         session_id = self.current_session_id
@@ -1049,22 +1222,42 @@ class MainWindow(QMainWindow):
             start_t = time.time()
             all_entities = []
             page_records = []
-            for p_num in range(1, page_count + 1):
-                if worker.is_cancelled:
-                    worker.emit_finished(False, "Cancelado")
-                    return
-                worker.check_pause()
-                ents = AuditNER.scan_document(input_path, pages=[p_num], allowed_types=allowed)
-                all_entities.extend(ents)
-                page_records.append({
-                    "page_number": p_num,
-                    "has_native_text": True,
-                    "ocr_applied": False,
-                    "tables_count": 0,
-                    "entities_count": len(ents),
-                    "rotation": 0,
-                })
-                worker.emit_progress(p_num, page_count, f"Auditando entidades na folha {p_num}...")
+            page_cache: Dict[int, List[Any]] = {}
+            with PDFStructuralEngine.open_document_as_pdf(input_path) as doc:
+                for p_num in range(1, page_count + 1):
+                    if worker.is_cancelled:
+                        worker.emit_finished(False, "Cancelado")
+                        return
+                    worker.check_pause()
+                    ents = AuditNER.find_entities_in_page(
+                        doc[p_num - 1],
+                        page_number=p_num,
+                        allowed_types=allowed,
+                        strict_mod11=strict_mod11,
+                        use_ocr_fallback=True,
+                    )
+                    page_cache[p_num] = ents
+                    all_entities.extend(ents)
+                    page_records.append({
+                        "page_number": p_num,
+                        "has_native_text": True,
+                        "ocr_applied": False,
+                        "tables_count": 0,
+                        "entities_count": len(ents),
+                        "rotation": 0,
+                    })
+                    worker.emit_progress(p_num, page_count, f"Auditando entidades na folha {p_num}...")
+
+            generated_files: List[str] = []
+            if export_xlsx and all_entities:
+                xlsx_out = str(p.with_name(f"{p.stem}_entidades_ner.xlsx"))
+                AuditNER.export_entities_to_excel(all_entities, xlsx_out)
+                generated_files.append(xlsx_out)
+
+            if redact_pdf and all_entities:
+                redact_out = str(p.with_name(f"{p.stem}_tarjado_lgpd.pdf"))
+                AuditNER.apply_redactions_to_pdf(input_path, redact_out, all_entities)
+                generated_files.append(redact_out)
 
             if session_id is not None and page_records:
                 save_pages_metadata(session_id, page_records)
@@ -1079,27 +1272,40 @@ class MainWindow(QMainWindow):
                 status="SUCCESS",
                 details=f"Entidades: {len(all_entities)} ({', '.join(sorted(allowed))})",
             )
+            worker.signals.result_ready.emit({"cache": page_cache, "files": generated_files})
             worker.emit_finished(True, str(len(all_entities)))
 
         worker = JobController.submit_task(task, start_immediately=False)
+        generated_holder: Dict[str, Any] = {"files": []}
+
+        def on_ner_result(payload: Any):
+            if isinstance(payload, dict):
+                self._ner_entities_cache = payload.get("cache", {})
+                generated_holder["files"] = payload.get("files", [])
+
+        worker.signals.result_ready.connect(on_ner_result)
 
         def on_ner_done(m: ProgressModal, ok: bool, count_str: str):
             m.accept()
             if not ok:
                 return
             self._render_current_page()
+            extra_msg = ""
+            if generated_holder["files"]:
+                extra_msg = "\n\nArquivos gerados:\n" + "\n".join(generated_holder["files"])
             QMessageBox.information(
                 self,
                 "AuditNER Concluído",
                 f"Mapeamento finalizado em {page_count} folha(s)!\n"
                 f"Total de entidades identificadas: {count_str}\n\n"
-                f"As marcações visuais com validação Módulo 11 foram destacadas no palco A4.",
+                f"As marcações visuais foram destacadas no palco A4.{extra_msg}",
             )
 
         self._bind_modal_worker(modal, worker, input_path, on_success_custom=on_ner_done)
 
     def _run_ai_task(self, options: Dict[str, Any]) -> None:
         custom_prompt = options.get("custom_prompt", "")
+        doc_lang = options.get("lang") or getattr(settings, "ocr_language", "por") or "por"
         page_scope = options.get("page_scope") or options.get("scope", "current")
         page_range = options.get("page_range", "")
         input_path = self.current_file_path
@@ -1123,7 +1329,11 @@ class MainWindow(QMainWindow):
             )
             return
 
-        is_api = (options.get("ai_engine") == "api")
+        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        is_api = (not is_locked) and (
+            options.get("ai_engine") == "api"
+            or (options.get("ai_engine") is None and getattr(settings, "ai_engine_type", "local") == "api")
+        )
 
         # Se o usuário escolheu API Externa: valida consentimento e credenciais
         if is_api:
@@ -1132,9 +1342,15 @@ class MainWindow(QMainWindow):
                 return
 
             from src.config.secrets import get_api_key, set_api_key
+            from src.engines.providers.api_provider import normalize_model_name
             provider_type = options.get("api_provider") or settings.api_provider_type or "gemini"
-            model_name = options.get("api_model") or settings.api_model_name or "gemini-2.5-flash"
-            base_url = settings.api_base_url if provider_type == getattr(settings, "api_provider_type", "gemini") else None
+            raw_opt_model = (options.get("api_model") or settings.api_model_name or "auto").strip()
+            model_name = "auto" if raw_opt_model.lower() == "auto" else normalize_model_name(provider_type, raw_opt_model)
+            base_url = (
+                options.get("base_url")
+                or options.get("api_base_url")
+                or (settings.api_base_url if provider_type == getattr(settings, "api_provider_type", "gemini") else None)
+            )
             opt_key = (options.get("api_key") or "").strip()
             api_key = opt_key or get_api_key(f"api_key_{provider_type}") or get_api_key() or ""
             if opt_key:
@@ -1164,69 +1380,117 @@ class MainWindow(QMainWindow):
             # Compila regras institucionais ativas
             active_rule_codes = options.get("active_rules", [])
             rules_all = get_all_prompt_rules()
-            active_rules_list = [r["instruction"] for r in rules_all if r["code"] in active_rule_codes]
+            active_rules_list = [
+                r.get("system_prompt") or r.get("description") or r.get("instruction", "")
+                for r in rules_all
+                if r.get("code") in active_rule_codes
+            ]
             rules_prompt_str = "\n".join(active_rules_list)
+
+            detected_info: Dict[str, Any] = {"model": None, "models": []}
 
             def task(worker: JobWorker):
                 start_t = time.time()
-                provider = ExternalAPIProvider(
-                    base_url=base_url,
-                    model=model_name,
-                    api_key=api_key,
-                    provider_type=provider_type,
-                    timeout_seconds=settings.api_timeout_seconds,
-                )
-                all_sections = []
-                with fitz.open(input_path) as doc:
-                    total_p = len(selected_pages)
-                    for step_idx, p_num in enumerate(selected_pages, start=1):
-                        if worker.is_cancelled:
-                            worker.emit_finished(False, "Cancelado pelo usuário.")
-                            return
-                        worker.check_pause()
-                        worker.emit_progress(step_idx - 1, total_p, f"Enviando folha {p_num} para {provider_type.upper()} ({step_idx}/{total_p})...")
-                        pix = doc[p_num - 1].get_pixmap(dpi=200)
-                        img_bytes = pix.tobytes("png")
-
-                        page_text = provider.transcribe_page(
-                            image_bytes=img_bytes,
-                            prompt=custom_prompt,
-                            rules_prompt=rules_prompt_str,
-                        )
-                        all_sections.append(f"## Folha {p_num}\n\n{page_text}\n")
-                        worker.emit_progress(step_idx, total_p, f"Folha {p_num} transcrita.")
-
-                final_content = (
-                    f"# Transcrição Documental — {file_name}\n"
-                    f"*Motor:* {provider_type.upper()} ({model_name}) • *Data/Hora:* {time.strftime('%d/%m/%Y %H:%M:%S')}\n\n"
-                    + "\n---\n\n".join(all_sections)
-                )
                 try:
-                    Path(out_md).write_text(final_content, encoding="utf-8")
-                except Exception as ex:
-                    logger.warning(f"Erro ao salvar arquivo de transcrição da API: {ex}")
+                    provider = ExternalAPIProvider(
+                        base_url=base_url,
+                        model=model_name,
+                        api_key=api_key,
+                        provider_type=provider_type,
+                        timeout_seconds=settings.api_timeout_seconds,
+                    )
+                    all_sections = []
+                    with PDFStructuralEngine.open_document_as_pdf(input_path) as doc:
+                        total_p = len(selected_pages)
+                        for step_idx, p_num in enumerate(selected_pages, start=1):
+                            if worker.is_cancelled:
+                                duration_ms = int((time.time() - start_t) * 1000)
+                                record_audit_log(
+                                    action="EXTERNAL_AI_TRANSCRIPTION",
+                                    file_name=file_name,
+                                    file_hash=file_hash,
+                                    pages_affected=step_idx - 1,
+                                    duration_ms=duration_ms,
+                                    status="CANCELLED",
+                                    details=f"Provedor: {provider_type.upper()} | Modelo: {provider.model} | Cancelado pelo usuário.",
+                                )
+                                worker.emit_finished(False, "Cancelado pelo usuário.")
+                                return
+                            worker.check_pause()
+                            worker.emit_progress(step_idx - 1, total_p, f"Enviando folha {p_num} para {provider_type.upper()} ({step_idx}/{total_p})...")
+                            pix = doc[p_num - 1].get_pixmap(dpi=200)
+                            img_bytes = pix.tobytes("png")
 
-                duration_ms = int((time.time() - start_t) * 1000)
-                record_audit_log(
-                    action="EXTERNAL_AI_TRANSCRIPTION",
-                    file_name=file_name,
-                    file_hash=file_hash,
-                    pages_affected=len(selected_pages),
-                    duration_ms=duration_ms,
-                    status="SUCCESS" if not worker.is_cancelled else "CANCELLED",
-                    details=f"Provedor: {provider_type.upper()} | Modelo: {model_name} | Saída: {out_md}",
-                )
-                worker.emit_finished(not worker.is_cancelled, out_md)
+                            import inspect
+                            p_sig = inspect.signature(provider.transcribe_page)
+                            p_kwargs: Dict[str, Any] = {
+                                "image_bytes": img_bytes,
+                                "prompt": custom_prompt,
+                                "rules_prompt": rules_prompt_str,
+                            }
+                            if "lang" in p_sig.parameters:
+                                p_kwargs["lang"] = doc_lang
+                            page_text = provider.transcribe_page(**p_kwargs)
+                            all_sections.append(f"## Folha {p_num}\n\n{page_text}\n")
+                            worker.emit_progress(step_idx, total_p, f"Folha {p_num} transcrita.")
+
+                    used_model = provider.model
+                    detected_info["model"] = used_model
+                    detected_info["models"] = list(provider.detected_models or [])
+
+                    final_content = (
+                        f"# Transcrição Documental — {file_name}\n"
+                        f"*Motor:* {provider_type.upper()} ({used_model}) • *Data/Hora:* {time.strftime('%d/%m/%Y %H:%M:%S')}\n\n"
+                        + "\n---\n\n".join(all_sections)
+                    )
+                    try:
+                        Path(out_md).write_text(final_content, encoding="utf-8")
+                    except Exception as ex:
+                        logger.warning(f"Erro ao salvar arquivo de transcrição da API: {ex}")
+
+                    duration_ms = int((time.time() - start_t) * 1000)
+                    record_audit_log(
+                        action="EXTERNAL_AI_TRANSCRIPTION",
+                        file_name=file_name,
+                        file_hash=file_hash,
+                        pages_affected=len(selected_pages),
+                        duration_ms=duration_ms,
+                        status="SUCCESS" if not worker.is_cancelled else "CANCELLED",
+                        details=f"Provedor: {provider_type.upper()} | Modelo: {used_model} | Saída: {out_md}",
+                    )
+                    worker.emit_finished(not worker.is_cancelled, out_md)
+                except Exception as err:
+                    duration_ms = int((time.time() - start_t) * 1000)
+                    logger.exception(f"Falha na transcrição via API externa ({provider_type}): {err}")
+                    record_audit_log(
+                        action="EXTERNAL_AI_TRANSCRIPTION",
+                        file_name=file_name,
+                        file_hash=file_hash,
+                        pages_affected=len(selected_pages),
+                        duration_ms=duration_ms,
+                        status="ERROR",
+                        details=f"Falha na API ({provider_type}): {err}",
+                    )
+                    worker.signals.error.emit(f"Falha na API ({provider_type.upper()})", str(err))
+                    worker.emit_finished(False, str(err))
 
             worker = JobController.submit_task(task, start_immediately=False)
 
             def on_api_done(m: ProgressModal, ok: bool, md_file: str):
                 m.accept()
+                new_model = detected_info.get("model")
+                new_models = detected_info.get("models") or []
+                if new_model and (new_model != settings.api_model_name or new_models):
+                    settings.api_model_name = new_model
+                    if new_models:
+                        settings.api_detected_models = new_models
+                    settings.save()
+                    self._on_settings_saved()
                 if ok and md_file and Path(md_file).is_file():
                     self.toast.show_message(
                         f"Transcrição via {provider_type.upper()} concluída com sucesso!",
                         action_label="Abrir Markdown",
-                        action_fn=lambda: self._safe_open_external(md_file),
+                        action_fn=lambda: self.load_markdown_file(md_file),
                     )
 
             self._bind_modal_worker(modal, worker, out_md, on_success_custom=on_api_done)
@@ -1245,16 +1509,21 @@ class MainWindow(QMainWindow):
             modal = ProgressModal("Transcrição com IA Local (VLM)", len(selected_pages), self)
 
             def task(worker: JobWorker):
+                import inspect
                 start_t = time.time()
-                LocalAIEngine.transcribe_document(
-                    input_path=input_path,
-                    output_md_path=out_md,
-                    custom_prompt=custom_prompt,
-                    pages=selected_pages,
-                    worker=worker,
-                    model_path=model_path,
-                    thinking_mode=thinking_mode,
-                )
+                td_kwargs: Dict[str, Any] = {
+                    "input_path": input_path,
+                    "output_md_path": out_md,
+                    "custom_prompt": custom_prompt,
+                    "pages": selected_pages,
+                    "worker": worker,
+                    "model_path": model_path,
+                    "thinking_mode": thinking_mode,
+                }
+                td_sig = inspect.signature(LocalAIEngine.transcribe_document)
+                if "lang" in td_sig.parameters:
+                    td_kwargs["lang"] = doc_lang
+                LocalAIEngine.transcribe_document(**td_kwargs)
                 duration_ms = int((time.time() - start_t) * 1000)
                 record_audit_log(
                     action="LOCAL_AI_DOCUMENT_TRANSCRIPTION",
@@ -1275,7 +1544,7 @@ class MainWindow(QMainWindow):
                     self.toast.show_message(
                         "Transcrição com IA concluída com sucesso!",
                         action_label="Abrir Markdown",
-                        action_fn=lambda: self._safe_open_external(md_file),
+                        action_fn=lambda: self.load_markdown_file(md_file),
                     )
 
             self._bind_modal_worker(modal, worker, out_md, on_success_custom=on_ai_all_done)
@@ -1288,16 +1557,27 @@ class MainWindow(QMainWindow):
             def task(worker: JobWorker):
                 start_t = time.time()
                 worker.emit_progress(0, 1, f"Renderizando folha {target_page} em 200 DPI e aplicando IA...")
-                with fitz.open(input_path) as doc:
+                with PDFStructuralEngine.open_document_as_pdf(input_path) as doc:
                     pix = doc[target_page - 1].get_pixmap(dpi=200)
                     img_bytes = pix.tobytes("png")
 
-                res_text = LocalAIEngine.transcribe_with_rules(
-                    img_bytes,
-                    custom_prompt,
-                    model_path=model_path,
-                    thinking_mode=thinking_mode,
-                )
+                import inspect
+                tw_sig = inspect.signature(LocalAIEngine.transcribe_with_rules)
+                if "lang" in tw_sig.parameters:
+                    res_text = LocalAIEngine.transcribe_with_rules(
+                        img_bytes,
+                        custom_prompt,
+                        model_path=model_path,
+                        thinking_mode=thinking_mode,
+                        lang=doc_lang,
+                    )
+                else:
+                    res_text = LocalAIEngine.transcribe_with_rules(
+                        img_bytes,
+                        custom_prompt,
+                        model_path=model_path,
+                        thinking_mode=thinking_mode,
+                    )
 
                 # Grava transcrição em formato Markdown ao lado do PDF
                 try:

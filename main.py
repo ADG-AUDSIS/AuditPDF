@@ -39,7 +39,8 @@ def load_cgm_fonts() -> None:
 
 def load_stylesheet() -> str:
     """Carrega o QSS e resolve seus tokens de design para valores Qt."""
-    return get_theme_stylesheet()
+    from src.config.settings import settings
+    return get_theme_stylesheet(getattr(settings, "theme", "light"))
 
 def excepthook(exc_type, exc_value, exc_traceback):
     """Interceptador global de exceções para prevenir crash silencioso."""

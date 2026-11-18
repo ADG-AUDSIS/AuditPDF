@@ -35,23 +35,16 @@ class ExternalAIConsentDialog(QDialog):
 
         # Cabeçalho de Alerta
         alert_box = QFrame(self)
-        alert_box.setStyleSheet(
-            "QFrame {"
-            "  background: #fff7ed;"
-            "  border: 1px solid #fed7aa;"
-            "  border-radius: 8px;"
-            "  padding: 14px;"
-            "}"
-        )
+        alert_box.setObjectName("ConsentAlertBox")
         alert_layout = QHBoxLayout(alert_box)
 
         icon_lbl = QLabel(alert_box)
-        icon_lbl.setPixmap(IconProvider.get_icon("shield-alert", color="#ea580c", size=28).pixmap(28, 28))
+        icon_lbl.setPixmap(IconProvider.get_icon("shield-alert", color="#fc814a", size=28).pixmap(28, 28))
         alert_layout.addWidget(icon_lbl)
 
         header_text = QVBoxLayout()
         title = QLabel("<b>Atenção: A aplicação deixará de operar em modo 100% Offline</b>", alert_box)
-        title.setStyleSheet("color: #9a3412; font-size: 14px;")
+        title.setObjectName("ConsentAlertTitle")
         header_text.addWidget(title)
         alert_layout.addLayout(header_text)
         layout.addWidget(alert_box)
@@ -67,14 +60,14 @@ class ExternalAIConsentDialog(QDialog):
             f"3. Certifique-se de que o uso de nuvem externa para este documento possui autorização institucional.<br/>",
             self
         )
+        msg_label.setObjectName("ConsentMessageLabel")
         msg_label.setWordWrap(True)
         msg_label.setTextFormat(Qt.RichText)
-        msg_label.setStyleSheet("color: @text-primary@; font-size: 12px; line-height: 1.4;")
         layout.addWidget(msg_label)
 
         # Confirmação
         self.chk_confirm = QCheckBox("Estou ciente de que as informações do documento serão enviadas para fora da máquina local.", self)
-        self.chk_confirm.setStyleSheet("font-weight: bold; color: #9a3412; padding: 4px 0;")
+        self.chk_confirm.setObjectName("ConsentConfirmCheck")
         layout.addWidget(self.chk_confirm)
 
         # Botões de Ação
@@ -82,14 +75,14 @@ class ExternalAIConsentDialog(QDialog):
         btn_layout.setSpacing(12)
 
         self.btn_cancel = QPushButton(" Cancelar e Usar IA Local (Offline)", self)
-        self.btn_cancel.setStyleSheet("padding: 8px 16px; border-radius: 6px; font-weight: bold;")
+        self.btn_cancel.setObjectName("BtnConsentCancel")
+        self.btn_cancel.setProperty("class", "btn-cancel-config")
         self.btn_cancel.setCursor(Qt.PointingHandCursor)
         self.btn_cancel.clicked.connect(self.reject)
 
         self.btn_allow = QPushButton(" Autorizar Envio para Nuvem", self)
-        self.btn_allow.setStyleSheet(
-            "background: #ea580c; color: white; padding: 8px 16px; border-radius: 6px; font-weight: bold;"
-        )
+        self.btn_allow.setObjectName("BtnConsentAllow")
+        self.btn_allow.setProperty("class", "btn-apply-config")
         self.btn_allow.setCursor(Qt.PointingHandCursor)
         self.btn_allow.setEnabled(False)
         self.btn_allow.clicked.connect(self.accept)

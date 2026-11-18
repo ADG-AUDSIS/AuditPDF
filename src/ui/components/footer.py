@@ -32,7 +32,7 @@ class InstitutionalFooter(QFrame):
         self.left_label.setObjectName("FooterLeftLabel")
 
         self.right_label = QLabel(
-            f"AuditPDF v{APP_VERSION} • Processamento 100% Offline • Teto Rigoroso de Memória < 2,0 GB",
+            "AuditPDF • Processamento 100% Offline",
             self,
         )
         self.right_label.setObjectName("FooterRightLabel")

@@ -71,8 +71,8 @@ class LeftSidebar(QFrame):
         main_layout.addWidget(self.btn_home)
         main_layout.addSpacing(3)
 
-        # Botão Biblioteca de Processos (com Badge)
-        self.btn_library = QPushButton("  Biblioteca de Processos", self)
+        # Botão Biblioteca (com Badge)
+        self.btn_library = QPushButton("  Biblioteca", self)
         self.btn_library.setObjectName("BtnNavLibrary")
         self.btn_library.setProperty("class", "NavItem")
         self.btn_library.setCheckable(True)
@@ -94,7 +94,7 @@ class LeftSidebar(QFrame):
         main_layout.addWidget(self.btn_library)
         main_layout.addSpacing(3)
 
-        # Botão Fila de Execução (com Badge)
+        # Botão Fila de Execução (oculto conforme Opção A - fluxo modal)
         self.btn_queue = QPushButton("  Fila de Execução", self)
         self.btn_queue.setObjectName("BtnNavQueue")
         self.btn_queue.setProperty("class", "NavItem")
@@ -114,15 +114,17 @@ class LeftSidebar(QFrame):
         queue_badge_layout.addWidget(self.lbl_queue_badge, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.button_group.addButton(self.btn_queue)
+        self.btn_queue.setVisible(False)
+        self.btn_queue.hide()
         main_layout.addWidget(self.btn_queue)
 
         # Espaçamento entre Seção 1 e Seção 2
         main_layout.addSpacing(18)
 
         # -------------------------------------------------------------
-        # Seção 2: Administração & Diretrizes
+        # Seção 2: Administração & Ajuda
         # -------------------------------------------------------------
-        sec2_title = QLabel("ADMINISTRAÇÃO & DIRETRIZES", self)
+        sec2_title = QLabel("ADMINISTRAÇÃO & AJUDA", self)
         sec2_title.setObjectName("NavSectionTitleAdmin")
         sec2_title.setProperty("class", "NavSectionTitle")
         sec2_title.setProperty("role", "nav-title")
@@ -140,8 +142,8 @@ class LeftSidebar(QFrame):
         main_layout.addWidget(self.btn_settings)
         main_layout.addSpacing(3)
 
-        # Botão Diretrizes CGM-Rio
-        self.btn_guidelines = QPushButton("  Diretrizes CGM-Rio", self)
+        # Botão Ajuda
+        self.btn_guidelines = QPushButton("  Ajuda", self)
         self.btn_guidelines.setObjectName("BtnNavGuidelines")
         self.btn_guidelines.setProperty("class", "NavItem")
         self.btn_guidelines.setCheckable(True)

@@ -206,7 +206,7 @@ def evaluate_vlm_block_transcription(block: OcrBlock, vlm_text: str) -> GuardRes
 
     is_illegible_or_empty = (
         not cleaned_vlm
-        or cleaned_vlm.lower() in {"[ilegível]", "[ilegivel]", "ilegível", "ilegivel"}
+        or cleaned_vlm.lower() in {"[ilegível]", "[ilegivel]", "ilegível", "ilegivel", "[illegible]", "illegible"}
     )
 
     # Rejeição imediata e incondicional se o VLM produziu saída vazia ou declarou '[ilegível]',

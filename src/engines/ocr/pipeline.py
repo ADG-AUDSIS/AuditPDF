@@ -256,14 +256,24 @@ class HybridOcrPipeline:
                             label=b.label,
                             rules_prompt=rules_prompt,
                             thinking_mode=self.thinking_mode,
+                            lang=self.lang,
                         )
                     except TypeError:
-                        vlm_txt = active_vlm.transcribe_crop(
-                            crop_rgb=crop_rgb,
-                            tesseract_hint=b.text,
-                            label=b.label,
-                            rules_prompt=rules_prompt,
-                        )
+                        try:
+                            vlm_txt = active_vlm.transcribe_crop(
+                                crop_rgb=crop_rgb,
+                                tesseract_hint=b.text,
+                                label=b.label,
+                                rules_prompt=rules_prompt,
+                                thinking_mode=self.thinking_mode,
+                            )
+                        except TypeError:
+                            vlm_txt = active_vlm.transcribe_crop(
+                                crop_rgb=crop_rgb,
+                                tesseract_hint=b.text,
+                                label=b.label,
+                                rules_prompt=rules_prompt,
+                            )
                 except Exception as exc_trans:
                     logger.warning(
                         f"Folha {page_number}, bloco {b.block_id}: Falha ao transcrever com VLM ({exc_trans}). "
@@ -383,7 +393,9 @@ class HybridOcrPipeline:
                         pass
                     vlm_session_managed = None
 
-        src_doc = fitz.open(input_path)
+        from src.engines.pdf_structural import PDFStructuralEngine
+
+        src_doc = PDFStructuralEngine.open_document_as_pdf(input_path)
         total_pages = len(src_doc)
         if effective_pages is not None:
             selected_set = {p for p in effective_pages if 1 <= p <= total_pages}

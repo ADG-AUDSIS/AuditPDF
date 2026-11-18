@@ -8,6 +8,8 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
+from src.config.settings import settings
+
 
 class HelpModal(QDialog):
     """Diálogo de ajuda, conformidade LGPD e guia prático institucional."""
@@ -43,7 +45,7 @@ class HelpModal(QDialog):
         guide_browser.setHtml("""
             <h3>Como utilizar o AuditPDF:</h3>
             <ol>
-                <li><b>Abrir Processo:</b> Arraste um arquivo PDF para a prancha central ou clique em <i>Selecionar Arquivo</i> (Ctrl+O).</li>
+                <li><b>Abrir Processo:</b> Arraste um arquivo PDF ou imagem (PNG, JPG, TIFF, BMP, WEBP) para a prancha central ou clique em <i>Selecionar Arquivo</i> (Ctrl+O).</li>
                 <li><b>Escolher Ferramenta:</b> Selecione uma das ferramentas oficiais especializadas:
                     <ul>
                         <li><b>OCR Inteligente:</b> Reconhecimento óptico híbrido (Tesseract + NuExtract3 / Qwen3-VL) e geração de PDF/A pesquisável.</li>
@@ -59,16 +61,20 @@ class HelpModal(QDialog):
         self.tabs.addTab(guide_browser, "Guia Rápido")
 
         # Aba 2: Atalhos de Teclado
+        is_dark = getattr(settings, "theme", "light") == "dark"
+        tbl_border = "#2c3340" if is_dark else "#e2e8f0"
+        tbl_hdr_bg = "#242936" if is_dark else "#f1f5f9"
+        tbl_hdr_fg = "#f1f5f9" if is_dark else "#293241"
         shortcuts_browser = QTextBrowser()
-        shortcuts_browser.setHtml("""
+        shortcuts_browser.setHtml(f"""
             <h3>Atalhos Rápidos de Produtividade:</h3>
-            <table border="1" cellpadding="6" style="border-collapse: collapse; border-color: #e2e8f0; width: 100%;">
-                <tr style="background-color: #f1f5f9;"><th>Atalho</th><th>Ação</th></tr>
-                <tr><td><b>Ctrl + O</b></td><td>Abrir documento PDF ou autos de processo</td></tr>
+            <table border="1" cellpadding="6" style="border-collapse: collapse; border-color: {tbl_border}; width: 100%;">
+                <tr style="background-color: {tbl_hdr_bg}; color: {tbl_hdr_fg};"><th>Atalho</th><th>Ação</th></tr>
+                <tr><td><b>Ctrl + O</b></td><td>Abrir documento PDF, imagem ou Markdown</td></tr>
                 <tr><td><b>Ctrl + P</b></td><td>Abrir gaveta de OCR Inteligente</td></tr>
                 <tr><td><b>Ctrl + E</b></td><td>Abrir gaveta de Extração de Tabelas para Excel</td></tr>
                 <tr><td><b>Ctrl + K</b></td><td>Ativar barra de busca global de comandos e texto</td></tr>
-                <tr><td><b>+ / -</b></td><td>Aumentar / Diminuir zoom do visualizador A4</td></tr>
+                <tr><td><b>+ / -</b></td><td>Aumentar / Diminuir zoom do visualizador</td></tr>
                 <tr><td><b>Esc</b></td><td>Retornar ao catálogo de ferramentas / Fechar gaveta ativa</td></tr>
             </table>
         """)

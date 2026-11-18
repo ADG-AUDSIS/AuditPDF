@@ -55,3 +55,30 @@ def test_discover_vlm_models_auto_discovery(tmp_path):
     # NuExtract3 deve estar no topo
     assert "NuExtract3" in models[0][0]
     assert "Ministral" in models[1][0]
+
+
+def test_model_labels_have_no_role_parentheses_and_keep_mmproj_warning(tmp_path):
+    assert get_model_pretty_label("NuExtract3-Q5_K_M.gguf", True) == "NuExtract3 Q5_K_M"
+    assert get_model_pretty_label("4B.gguf", True) == "Qwen3-VL 4B"
+    assert get_model_pretty_label("meu-modelo-custom.gguf", True) == "Meu Modelo Custom"
+
+    # Aviso técnico deve ser mantido quando faltar mmproj
+    assert get_model_pretty_label("NuExtract3-Q5_K_M.gguf", False) == "NuExtract3 Q5_K_M (Sem Visão / mmproj ausente)"
+    assert get_model_pretty_label("meu-modelo-custom.gguf", False) == "Meu Modelo Custom (Sem Visão / mmproj ausente)"
+
+    for label in [
+        get_model_pretty_label("NuExtract3-Q5_K_M.gguf", True),
+        get_model_pretty_label("4B.gguf", True),
+        get_model_pretty_label("meu-modelo-custom.gguf", True),
+    ]:
+        for forbidden in ("Oficial CGM-Rio", "Alternativo", "Personalizado", "Recomendado", "("):
+            assert forbidden not in label
+
+    # Fallback de diretório vazio também não deve ter parênteses
+    empty_dir = tmp_path / "empty_models"
+    empty_dir.mkdir()
+    fallback_models = discover_vlm_models(empty_dir)
+    assert fallback_models == [
+        ("NuExtract3 Q5_K_M", "models/NuExtract3-Q5_K_M.gguf"),
+        ("Qwen3-VL 4B", "models/4B.gguf"),
+    ]

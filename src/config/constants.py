@@ -14,9 +14,13 @@ APP_VERSION = "1.0.0"
 INSTITUTION = "Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)"
 SECTOR = "Auditoria-Geral (ADG) / Subcontroladoria de Auditoria e Conformidade (SUBAC)"
 
-# --- Limites de Hardware e Recursos do Sistema (SAD v1.0 / RNF03 / RF06) ---
-RAM_HARD_LIMIT_MB = 2048        # 2,0 GB teto institucional inegociável
-RAM_SOFT_LIMIT_MB = 1500        # Ponto de disparo preventivo de gc.collect()
+# --- Limites de Hardware e Recursos do Sistema (Orçamento Adaptativo em Dois Níveis) ---
+RAM_HARD_LIMIT_MB = 2048        # Teto de referência para buffers do pipeline (sem pesos VLM)
+RAM_SOFT_LIMIT_MB = 1500        # Ponto de disparo preventivo de gc.collect() + store_shrink
+PIPELINE_RAM_SOFT_LIMIT_MB = 1500
+PIPELINE_RAM_HARD_LIMIT_MB = 2048
+SYSTEM_RAM_MAX_USAGE_RATIO = 0.80  # Teto adaptativo global (80% da RAM física com VLM ativo)
+VLM_OVERHEAD_RAM_MB = 512       # Overhead estimado de contexto KV e buffers de computação
 BATCH_SIZE = 50                 # Fracionamento de documentos volumosos
 CHECKPOINT_FREQUENCY = 20       # Gravação em disco a cada 20 páginas processadas
 DEFAULT_THUMBNAIL_DPI = 72      # Resolução leve para visualização rápida no grid
@@ -82,7 +86,7 @@ TOOLS_CATALOG = {
         "name": "OCR Inteligente Híbrido",
         "icon": "scan-text",
         "category": "OCR com IA",
-        "desc": "Gera PDF pesquisável combinando geometria do Tesseract com reconhecimento visual NuExtract3 (ou Qwen3-VL) em trechos degradados, manuscritos e carimbos.",
+        "desc": "Gera PDF pesquisável combinando geometria do Tesseract com reconhecimento visual do VLM em trechos degradados, manuscritos e carimbos.",
         "btn_label": "Gerar PDF Pesquisável",
     },
     "local-ai": {
@@ -90,7 +94,7 @@ TOOLS_CATALOG = {
         "name": "Transcrição com IA",
         "icon": "bot",
         "category": "Análise com IA",
-        "desc": "Transcrição multimodal assistida em Markdown de manuscritos, notas fiscais degradadas e despachos via NuExtract3 (com Thinking Mode) 100% offline.",
+        "desc": "Transcrição multimodal assistida em Markdown de manuscritos, notas fiscais degradadas e despachos via VLM, 100% offline.",
         "btn_label": "Transcrever com IA",
     },
     "tables": {
@@ -106,7 +110,7 @@ TOOLS_CATALOG = {
         "name": "AuditNER & LGPD",
         "icon": "shield-check",
         "category": "Análise Documental",
-        "desc": "Validação Módulo 11 (CPF/CNPJ), detecção de valores monetários e tarjamento digital.",
+        "desc": "Validação CPF/CNPJ, detecção de valores monetários e tarjamento digital.",
         "btn_label": "Mapear Entidades e LGPD",
     },
 }
@@ -118,9 +122,20 @@ TOOL_GROUPS = [
 ]
 
 AVAILABLE_VLM_MODELS = [
-    ("NuExtract3 Q5_K_M (Recomendado)", "models/NuExtract3-Q5_K_M.gguf"),
-    ("Qwen3-VL 4B (Alternativo)", "models/4B.gguf"),
+    ("NuExtract3 Q5_K_M", "models/NuExtract3-Q5_K_M.gguf"),
+    ("Qwen3-VL 4B", "models/4B.gguf"),
 ]
+
+SUPPORTED_IMAGE_EXTENSIONS: Tuple[str, ...] = (
+    ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"
+)
+
+
+def is_image_file(file_path: Union[str, Path]) -> bool:
+    """Retorna True se o caminho possuir extensão de imagem suportada pelo AuditPDF."""
+    if not file_path:
+        return False
+    return Path(file_path).suffix.lower() in SUPPORTED_IMAGE_EXTENSIONS
 
 
 def get_available_vlm_models() -> List[Tuple[str, str]]:

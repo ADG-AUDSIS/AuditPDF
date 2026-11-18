@@ -341,12 +341,14 @@ class TestThinkingModeAndMmprojResolution:
         assert len(usr_msg["content"]) == 1
         assert usr_msg["content"][0]["type"] == "image_url"
 
-        # system deve conter proibições de HTML e markdown e conter hints
+        # system deve conter instruções em inglês, regra explícita de idioma e proibições HTML
         assert "<table>" in sys_msg["content"]
         assert "<figure>" in sys_msg["content"]
         assert "carimbo" in sys_msg["content"]
         assert "Rascunho" in sys_msg["content"]
         assert "Regra CGM" in sys_msg["content"]
+        assert "Brazilian Portuguese (pt-BR)" in sys_msg["content"]
+        assert "Do NOT translate" in sys_msg["content"]
         assert kwargs.get("temperature") == 0.6
         assert kwargs.get("thinking_mode") is True
 
@@ -355,13 +357,13 @@ class TestVlmHandwritingOptimization:
     """Valida otimizações específicas para detecção e transcrição de manuscrito e assinaturas."""
 
     def test_locate_regions_focuses_only_on_handwriting_stamps_signatures(self):
-        """locate_regions solicita exclusivamente manuscrito, carimbo e assinatura, limitando a 256 tokens."""
+        """locate_regions solicita exclusivamente handwriting, stamp e signature em inglês, limitando a 256 tokens."""
         captured = []
 
         class MockModel:
             def create_chat_completion(self, messages, **kwargs):
                 captured.append((messages, kwargs))
-                return {"choices": [{"message": {"content": '[{"bbox_2d": [10, 10, 50, 50], "label": "manuscrito"}]'}}]}
+                return {"choices": [{"message": {"content": '[{"bbox_2d": [10, 10, 50, 50], "label": "handwriting"}]'}}]}
 
         session = VLMSession(require_available_ram=False)
         session.model = MockModel()
@@ -374,8 +376,9 @@ class TestVlmHandwritingOptimization:
         assert len(captured) == 1
         msgs, kwargs = captured[0]
         sys_msg = next(m for m in msgs if m["role"] == "system")
-        assert "manuscrito|carimbo|assinatura" in sys_msg["content"]
-        assert "impresso" not in sys_msg["content"]
+        assert "handwriting|stamp|signature" in sys_msg["content"]
+        assert "impresso" not in sys_msg["content"].lower()
+        assert "printed" not in sys_msg["content"].lower()
         assert kwargs.get("max_tokens") == 256
 
     def test_transcribe_crop_suppresses_tess_hint_for_handwriting_and_scales_tokens(self):
@@ -401,7 +404,7 @@ class TestVlmHandwritingOptimization:
         msgs_m, kw_m = captured[0]
         sys_m = next(m for m in msgs_m if m["role"] == "system")["content"]
         assert "ruído tesseract" not in sys_m
-        assert "caligrafia" in sys_m
+        assert "handwritten" in sys_m.lower()
         assert kw_m.get("max_tokens") == 768
 
         # 2. Assinatura suprime hint
@@ -413,7 +416,7 @@ class TestVlmHandwritingOptimization:
         msgs_s, kw_s = captured[1]
         sys_s = next(m for m in msgs_s if m["role"] == "system")["content"]
         assert "rubrica torta" not in sys_s
-        assert "assinatura" in sys_s
+        assert "signature" in sys_s.lower()
 
         # 3. Grande recorte órfão escala para 768 tokens mesmo se não for manuscrito
         large_crop = np.zeros((400, 400, 3), dtype=np.uint8)  # 160.000 pixels > 150.000
@@ -424,6 +427,31 @@ class TestVlmHandwritingOptimization:
         )
         msgs_l, kw_l = captured[2]
         assert kw_l.get("max_tokens") == 768
+
+    def test_transcribe_crop_language_rule_por_and_eng(self):
+        """Prompts em inglês injetam regra explícita do idioma selecionado ('por' vs 'eng') sem tradução."""
+        captured = []
+
+        class MockModel:
+            def create_chat_completion(self, messages, **kwargs):
+                captured.append(messages)
+                return {"choices": [{"message": {"content": "OK"}}]}
+
+        session = VLMSession(require_available_ram=False)
+        session.model = MockModel()
+        crop = np.zeros((100, 100, 3), dtype=np.uint8)
+
+        session.transcribe_crop(crop_rgb=crop, label="impresso", lang="por")
+        sys_por = next(m for m in captured[0] if m["role"] == "system")["content"]
+        assert "Brazilian Portuguese (pt-BR)" in sys_por
+        assert "[ilegível]" in sys_por
+        assert "Do NOT translate" in sys_por
+
+        session.transcribe_crop(crop_rgb=crop, label="impresso", lang="eng")
+        sys_eng = next(m for m in captured[1] if m["role"] == "system")["content"]
+        assert "English" in sys_eng
+        assert "[illegible]" in sys_eng
+        assert "Do NOT translate" in sys_eng
 
     def test_parse_vlm_regions_normalizes_administrative_labels(self):
         """Valida que termos administrativos como 'rubrica', 'anotação' e 'selo' são normalizados corretamente."""

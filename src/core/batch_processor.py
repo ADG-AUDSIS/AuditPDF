@@ -10,12 +10,14 @@ import logging
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Callable
 
+from src.config.constants import SUPPORTED_IMAGE_EXTENSIONS
 from src.engines.pdf_structural import PDFStructuralEngine, PdfAccessStatus
 from src.engines.ocr_engine import OCREngine
 from src.engines.table_extractor import TableExtractor
 from src.engines.excel_exporter import ExcelExporter
 from src.engines.audit_ner import AuditNER
 from src.engines.local_ai_engine import LocalAIEngine
+from src.utils.formatters import format_duration
 
 logger = logging.getLogger("AuditPDF.BatchProcessor")
 
@@ -25,17 +27,31 @@ def natural_sort_key(s: str) -> List[Any]:
     return [int(text) if text.isdigit() else text.lower() for text in re.split(r"(\d+)", str(s))]
 
 
-def scan_pdf_folder(folder_path: str, include_subfolders: bool = True) -> List[Path]:
-    """Varre a pasta em busca de arquivos PDF com ordenação natural e exclusão de temporários."""
+def scan_pdf_folder(
+    folder_path: str,
+    include_subfolders: bool = True,
+    include_images: bool = True,
+) -> List[Path]:
+    """Varre a pasta em busca de arquivos PDF e imagens suportadas com ordenação natural."""
     p = Path(folder_path)
     if not p.is_dir():
         return []
 
-    pattern = "**/*.pdf" if include_subfolders else "*.pdf"
+    allowed_exts = {".pdf"}
+    if include_images:
+        allowed_exts.update(SUPPORTED_IMAGE_EXTENSIONS)
+
+    iterator = p.rglob("*") if include_subfolders else p.glob("*")
     found: List[Path] = []
     try:
-        for f in p.glob(pattern):
-            if f.is_file() and not f.name.startswith("~$") and not f.name.startswith("."):
+        for f in iterator:
+            if not f.is_file():
+                continue
+            if f.name.startswith("~$") or f.name.startswith("."):
+                continue
+            if any(part.startswith(".") for part in f.relative_to(p).parts):
+                continue
+            if f.suffix.lower() in allowed_exts:
                 found.append(f)
     except Exception as e:
         logger.error(f"Erro ao varrer pasta {folder_path}: {e}")
@@ -127,8 +143,10 @@ class BatchProcessor:
         # 2. Execução da ferramenta correspondente
         try:
             if tool_id == "ocr":
+                from src.config.settings import settings
+                is_locked = bool(getattr(settings, "strict_offline_lock", False))
                 vlm_adapter = None
-                if opts.get("ai_engine") == "api" and opts.get("mode") != "fast":
+                if (not is_locked) and opts.get("ai_engine") == "api" and opts.get("mode") != "fast":
                     from src.engines.ocr.external_vlm_adapter import ExternalAPIOCRAdapter
                     from src.config.secrets import get_api_key
                     p_type = opts.get("api_provider")
@@ -148,8 +166,13 @@ class BatchProcessor:
                     vlm=vlm_adapter,
                 )
             elif tool_id == "local-ai":
-                if opts.get("ai_engine") == "api":
-                    from src.config.settings import settings
+                from src.config.settings import settings
+                is_locked = bool(getattr(settings, "strict_offline_lock", False))
+                is_api = (not is_locked) and (
+                    opts.get("ai_engine") == "api"
+                    or (opts.get("ai_engine") is None and getattr(settings, "ai_engine_type", "local") == "api")
+                )
+                if is_api:
                     from src.config.secrets import get_api_key
                     from src.engines.providers.api_provider import ExternalAPIProvider
                     import fitz
@@ -157,7 +180,11 @@ class BatchProcessor:
                     p_type = opts.get("api_provider") or settings.api_provider_type or "gemini"
                     m_name = opts.get("api_model") or settings.api_model_name or "gemini-2.5-flash"
                     key = opts.get("api_key") or get_api_key(f"api_key_{p_type}") or get_api_key() or ""
-                    base_url = settings.api_base_url if p_type == getattr(settings, "api_provider_type", "gemini") else None
+                    base_url = (
+                        opts.get("base_url")
+                        or opts.get("api_base_url")
+                        or (settings.api_base_url if p_type == getattr(settings, "api_provider_type", "gemini") else None)
+                    )
                     prov = ExternalAPIProvider(
                         base_url=base_url,
                         model=m_name,
@@ -165,7 +192,7 @@ class BatchProcessor:
                         provider_type=p_type,
                     )
                     sections = []
-                    with fitz.open(str(file_path)) as doc:
+                    with PDFStructuralEngine.open_document_as_pdf(str(file_path)) as doc:
                         for page_idx in range(len(doc)):
                             if is_cancelled_fn and is_cancelled_fn():
                                 return {"file_path": str(file_path), "status": "CANCELLED", "details": "Cancelado", "duration_ms": 0}
@@ -181,16 +208,36 @@ class BatchProcessor:
                     )
             elif tool_id == "tables":
                 table_method = opts.get("method") or opts.get("table_method", "lattice")
-                tables_result = TableExtractor.extract_tables_from_pdf(
-                    pdf_path=str(file_path),
-                    method=table_method,
-                )
                 auto_sum = opts.get("add_total_sum") if "add_total_sum" in opts else opts.get("excel_auto_sum", True)
-                ExcelExporter.export_tables_to_excel(
-                    tables_result=tables_result,
-                    output_path=str(output_file),
-                    auto_sum=auto_sum,
-                )
+                if hasattr(TableExtractor, "extract_tables_from_pdf") and hasattr(ExcelExporter, "export_tables_to_excel"):
+                    tables_result = TableExtractor.extract_tables_from_pdf(
+                        pdf_path=str(file_path),
+                        method=table_method,
+                    )
+                    ExcelExporter.export_tables_to_excel(
+                        tables_result=tables_result,
+                        output_path=str(output_file),
+                        auto_sum=auto_sum,
+                    )
+                else:
+                    all_grids = []
+                    with PDFStructuralEngine.open_document_as_pdf(str(file_path)) as doc:
+                        for page_idx in range(len(doc)):
+                            if is_cancelled_fn and is_cancelled_fn():
+                                return {"file_path": str(file_path), "status": "CANCELLED", "details": "Cancelado", "duration_ms": 0}
+                            all_grids.extend(
+                                TableExtractor.extract_tables(
+                                    doc[page_idx],
+                                    page_number=page_idx + 1,
+                                    method=table_method,
+                                )
+                            )
+                    if all_grids:
+                        ExcelExporter.export_grids_to_excel(
+                            all_grids,
+                            str(output_file),
+                            add_total_sum_row=auto_sum,
+                        )
             elif tool_id == "auditner":
                 entities = AuditNER.scan_document(
                     file_path=str(file_path),
@@ -212,7 +259,7 @@ class BatchProcessor:
                 "file_path": str(file_path),
                 "output_file": str(output_file),
                 "status": "OK",
-                "details": f"Concluído com sucesso ({duration_ms}ms).",
+                "details": f"Concluído com sucesso ({format_duration(duration_ms)}).",
                 "duration_ms": duration_ms,
             }
         except Exception as e:

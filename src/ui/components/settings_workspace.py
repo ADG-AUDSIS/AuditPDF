@@ -36,7 +36,7 @@ from src.ui.theme import apply_theme
 from src.ui.components.icon_provider import IconProvider
 from src.core.checkpoint_manager import JOBS_DIR
 from src.config.secrets import get_api_key, set_api_key
-from src.engines.providers.api_provider import ExternalAPIProvider
+from src.engines.providers.api_provider import ExternalAPIProvider, normalize_model_name
 
 logger = logging.getLogger("AuditPDF.SettingsWorkspace")
 
@@ -46,26 +46,30 @@ class SettingsWorkspace(QWidget):
     theme_changed = Signal(str)
     settings_saved = Signal()
     view_history_requested = Signal()
+    recent_files_cleared = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setObjectName("SettingsWorkspace")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
         outer_layout = QVBoxLayout(self)
         outer_layout.setContentsMargins(20, 20, 20, 20)
         outer_layout.setSpacing(16)
+        outer_layout.setAlignment(Qt.AlignHCenter)
 
         # Cabeçalho da Seção de Configurações
         header_box = QFrame(self)
         header_box.setObjectName("SettingsHeader")
+        header_box.setMaximumWidth(680)
         header_layout = QHBoxLayout(header_box)
         header_layout.setContentsMargins(0, 0, 0, 10)
 
         title_col = QVBoxLayout()
         title_lbl = QLabel(f"⚙️ Configurações Locais — {APP_NAME} v{APP_VERSION}", header_box)
-        title_lbl.setStyleSheet("font-size: 18px; font-weight: bold;")
+        title_lbl.setObjectName("SettingsTitleLabel")
         subtitle_lbl = QLabel("Preferências de estação de trabalho, parâmetros de IA e governança de dados", header_box)
-        subtitle_lbl.setStyleSheet("font-size: 12px; opacity: 0.8;")
+        subtitle_lbl.setObjectName("SettingsSubtitleLabel")
         title_col.addWidget(title_lbl)
         title_col.addWidget(subtitle_lbl)
         header_layout.addLayout(title_col)
@@ -84,9 +88,16 @@ class SettingsWorkspace(QWidget):
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setObjectName("SettingsScrollArea")
-        scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setAlignment(Qt.AlignHCenter)
+        scroll.setMaximumWidth(680)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll = scroll
 
         content_widget = QWidget()
+        content_widget.setObjectName("SettingsContentWidget")
+        content_widget.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        content_widget.setMaximumWidth(680)
         content_layout = QVBoxLayout(content_widget)
         content_layout.setContentsMargins(0, 0, 10, 20)
         content_layout.setSpacing(14)
@@ -161,7 +172,8 @@ class SettingsWorkspace(QWidget):
         card, layout = self._create_bento_box("Inteligência Artificial e Conexão Externa", "bot")
 
         # Seleção de Provedor
-        prov_layout = QHBoxLayout()
+        prov_layout = QVBoxLayout()
+        prov_layout.setSpacing(4)
         prov_layout.addWidget(QLabel("Motor Preferencial:", card))
         self.rb_mode_local = QRadioButton(" IA Local (100% Offline — Seguro)", card)
         self.rb_mode_api = QRadioButton(" API Externa (Nuvem / Servidor Remoto)", card)
@@ -177,12 +189,12 @@ class SettingsWorkspace(QWidget):
 
         prov_layout.addWidget(self.rb_mode_local)
         prov_layout.addWidget(self.rb_mode_api)
-        prov_layout.addStretch()
         layout.addLayout(prov_layout)
 
         # Campos de API (Habilitados dinamicamente)
         api_form = QFrame(card)
         api_form.setObjectName("SettingsApiFormBox")
+        self.api_form = api_form
         api_layout = QVBoxLayout(api_form)
 
         # 1. Seletor de Ecossistema / Provedor
@@ -212,40 +224,93 @@ class SettingsWorkspace(QWidget):
         api_layout.addLayout(url_row)
 
         model_row = QHBoxLayout()
+        model_row.setSpacing(6)
         model_row.addWidget(QLabel("Modelo de IA:", api_form))
-        saved_model = getattr(settings, "api_model_name", "gemini-2.5-flash")
-        self.txt_api_model = QLineEdit(saved_model, api_form)
-        model_row.addWidget(self.txt_api_model)
+        saved_model = normalize_model_name(
+            saved_provider,
+            getattr(settings, "api_model_name", "gemini-2.5-flash"),
+        )
+        self.combo_api_model = QComboBox(api_form)
+        self.combo_api_model.setEditable(True)
+        self.combo_api_model.setInsertPolicy(QComboBox.NoInsert)
+        self.combo_api_model.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.txt_api_model = self.combo_api_model.lineEdit()
+        self._populate_api_model_combo(
+            getattr(settings, "api_detected_models", []),
+            saved_model,
+        )
+        model_row.addWidget(self.combo_api_model, 1)
+
+        self.btn_detect_models = QPushButton(" Auto-Detectar", api_form)
+        self.btn_detect_models.setCursor(Qt.PointingHandCursor)
+        self.btn_detect_models.setToolTip("Consulta a API com a chave informada e lista os modelos disponíveis")
+        self.btn_detect_models.clicked.connect(self._detect_api_models)
+        model_row.addWidget(self.btn_detect_models)
         api_layout.addLayout(model_row)
 
+        key_layout = QVBoxLayout()
+        key_layout.setSpacing(4)
+        key_lbl = QLabel("Chave de API:", api_form)
+        key_layout.addWidget(key_lbl)
+
         key_row = QHBoxLayout()
-        key_row.addWidget(QLabel("Chave de API:", api_form))
+        key_row.setSpacing(6)
         self.txt_api_key = QLineEdit(api_form)
         self.txt_api_key.setEchoMode(QLineEdit.EchoMode.Password)
         self.txt_api_key.setPlaceholderText("Armazenada com segurança no Windows Credential Manager")
         saved_key = get_api_key(f"api_key_{saved_provider}") or get_api_key() or ""
         if saved_key:
             self.txt_api_key.setText(saved_key)
-        key_row.addWidget(self.txt_api_key)
+        key_row.addWidget(self.txt_api_key, 1)
 
         btn_test_conn = QPushButton(" Testar Conexão", api_form)
         btn_test_conn.setCursor(Qt.PointingHandCursor)
         btn_test_conn.clicked.connect(self._test_api_connection)
         key_row.addWidget(btn_test_conn)
-        api_layout.addLayout(key_row)
+        key_layout.addLayout(key_row)
+        api_layout.addLayout(key_layout)
 
         layout.addWidget(api_form)
 
         # Alterna visibilidade conforme o modo
-        self.rb_mode_api.toggled.connect(lambda checked: api_form.setEnabled(checked))
+        self.rb_mode_api.toggled.connect(lambda checked: api_form.setEnabled(checked and not self.chk_offline_lock.isChecked()))
         api_form.setEnabled(self.rb_mode_api.isChecked())
         self.combo_api_provider.currentIndexChanged.connect(self._on_provider_changed)
 
         # Trava institucional
         self.chk_offline_lock = QCheckBox("Travar modo 100% Offline (Oculta e desativa qualquer saída para a nuvem)", card)
+        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        self.chk_offline_lock.setChecked(is_locked)
+        self._apply_offline_lock_ui(is_locked)
+        self.chk_offline_lock.toggled.connect(self._on_offline_lock_toggled)
         layout.addWidget(self.chk_offline_lock)
 
         return card
+
+    def _apply_offline_lock_ui(self, locked: bool) -> None:
+        """Aplica visualmente o bloqueio estrito 100% Offline nos controles de API externa."""
+        if locked:
+            self.rb_mode_local.setChecked(True)
+            self.rb_mode_api.setEnabled(False)
+            self.rb_mode_api.setVisible(False)
+            if hasattr(self, "api_form"):
+                self.api_form.setEnabled(False)
+                self.api_form.setVisible(False)
+        else:
+            self.rb_mode_api.setVisible(True)
+            self.rb_mode_api.setEnabled(True)
+            if hasattr(self, "api_form"):
+                self.api_form.setVisible(True)
+                self.api_form.setEnabled(self.rb_mode_api.isChecked())
+
+    def _on_offline_lock_toggled(self, checked: bool) -> None:
+        """Trava ou destrava imediatamente o modo 100% Offline e sincroniza a aplicação."""
+        self._apply_offline_lock_ui(checked)
+        settings.strict_offline_lock = bool(checked)
+        if checked:
+            settings.ai_engine_type = "local"
+        settings.save()
+        self.settings_saved.emit()
 
     def _on_provider_changed(self, index: int) -> None:
         """Atualiza URL, modelo e chave ao alternar o provedor de IA externa."""
@@ -260,45 +325,159 @@ class SettingsWorkspace(QWidget):
         if provider in endpoints:
             default_url, default_model = endpoints[provider]
             self.txt_api_url.setText(default_url)
-            self.txt_api_model.setText(default_model)
+            self._populate_api_model_combo([], default_model)
             key = get_api_key(f"api_key_{provider}") or get_api_key() or ""
             self.txt_api_key.setText(key)
+
+    def _populate_api_model_combo(self, models: list[str], selected_model: str) -> None:
+        """Popula o combo editável de modelos sem disparar eventos espúrios."""
+        self.combo_api_model.blockSignals(True)
+        self.combo_api_model.clear()
+        seen = []
+        for m in ([selected_model] + list(models or [])):
+            clean_m = (m or "").strip()
+            if clean_m and clean_m not in seen:
+                seen.append(clean_m)
+                self.combo_api_model.addItem(clean_m, clean_m)
+        if selected_model:
+            idx = self.combo_api_model.findText(selected_model)
+            if idx >= 0:
+                self.combo_api_model.setCurrentIndex(idx)
+            self.txt_api_model.setText(selected_model)
+        self.combo_api_model.blockSignals(False)
+
+    def _detect_api_models(self) -> None:
+        """Consulta a API externa para auto-detectar os modelos disponíveis para a chave."""
+        url = self.txt_api_url.text().strip()
+        key = self.txt_api_key.text().strip()
+        provider = self.combo_api_provider.currentData() or "gemini"
+        if not key and provider != "ollama":
+            QMessageBox.warning(self, "Aviso", f"Informe a chave de API para detectar modelos de {provider.upper()}.")
+            return
+        try:
+            prov = ExternalAPIProvider(
+                base_url=url or None,
+                model="auto",
+                api_key=key,
+                provider_type=provider,
+                timeout_seconds=15,
+            )
+            best = prov.auto_detect_model(force=True, probe=True)
+            detected = prov.detected_models or prov.list_available_models()
+            if best and detected:
+                self._populate_api_model_combo(detected, best)
+                settings.api_provider_type = provider
+                if url:
+                    settings.api_base_url = url
+                settings.api_model_name = best
+                settings.api_detected_models = detected
+                settings.save()
+                self.settings_saved.emit()
+                skipped_note = ""
+                skipped_list = [k for k in prov.skipped_models.keys() if k.lower() != best.lower()]
+                if skipped_list:
+                    skipped_names = ", ".join(skipped_list[:4])
+                    skipped_note = (
+                        f"\n\n⚠️ Ignorados por quota/alta demanda no momento: {skipped_names}"
+                    )
+                QMessageBox.information(
+                    self,
+                    "Modelos Detectados",
+                    f"✅ {len(detected)} modelo(s) disponível(is) para esta chave de API.\n\n"
+                    f"Melhor modelo operacional selecionado automaticamente: {best}"
+                    f"{skipped_note}",
+                )
+            elif best:
+                self._populate_api_model_combo([best], best)
+                settings.api_provider_type = provider
+                if url:
+                    settings.api_base_url = url
+                settings.api_model_name = best
+                settings.api_detected_models = [best]
+                settings.save()
+                self.settings_saved.emit()
+                QMessageBox.information(
+                    self,
+                    "Modelo Detectado",
+                    f"✅ Melhor modelo operacional selecionado automaticamente: {best}",
+                )
+            elif detected:
+                skipped_lower = {k.lower() for k in prov.skipped_models.keys()}
+                non_skipped = [m for m in detected if m.lower() not in skipped_lower]
+                fallback_model = (
+                    (non_skipped[0] if non_skipped else None)
+                    or prov._select_best_model(detected)
+                    or detected[0]
+                )
+                self._populate_api_model_combo(detected, fallback_model)
+                settings.api_provider_type = provider
+                if url:
+                    settings.api_base_url = url
+                settings.api_model_name = fallback_model
+                settings.api_detected_models = detected
+                settings.save()
+                self.settings_saved.emit()
+                skipped_names = ", ".join(list(prov.skipped_models.keys())[:4]) if prov.skipped_models else "nenhum"
+                QMessageBox.warning(
+                    self,
+                    "Modelos com Quota/Demanda Limitada",
+                    f"⚠️ {len(detected)} modelo(s) listado(s), porém os modelos testados "
+                    f"({skipped_names}) estão temporariamente indisponíveis por quota, alta demanda ou timeout.\n\n"
+                    f"Modelo selecionado como fallback: {fallback_model}",
+                )
+            else:
+                QMessageBox.warning(
+                    self,
+                    "Nenhum Modelo Detectado",
+                    "A API respondeu, mas não retornou modelos compatíveis para listagem automática.",
+                )
+        except Exception as ex:
+            QMessageBox.warning(self, "Falha na Detecção", f"Não foi possível consultar os modelos na API:\n{ex}")
 
     def _build_local_models_card(self) -> QWidget:
         card, layout = self._create_bento_box("Parâmetros dos Modelos Locais (VLM / OCR)", "sliders")
 
         # Seleção de modelo VLM descoberto automaticamente
-        model_row = QHBoxLayout()
-        model_row.addWidget(QLabel("Modelo VLM Padrão:", card))
+        model_layout = QVBoxLayout()
+        model_layout.setSpacing(6)
+        model_layout.addWidget(QLabel("Modelo VLM Padrão:", card))
         self.combo_default_model = QComboBox(card)
+        self.combo_default_model.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         discovered = get_available_vlm_models()
         for lbl, p in discovered:
             self.combo_default_model.addItem(lbl, p)
-        model_row.addWidget(self.combo_default_model)
+        model_layout.addWidget(self.combo_default_model)
 
         btn_reload_models = QPushButton(" 🔄 Atualizar Pasta models/", card)
         btn_reload_models.setCursor(Qt.PointingHandCursor)
         btn_reload_models.clicked.connect(self._reload_models_list)
-        model_row.addWidget(btn_reload_models)
-        layout.addLayout(model_row)
+        model_layout.addWidget(btn_reload_models)
+        layout.addLayout(model_layout)
 
         # Contexto e Thinking Mode
-        param_row = QHBoxLayout()
-        param_row.addWidget(QLabel("Janela de Contexto:", card))
+        param_layout = QVBoxLayout()
+        param_layout.setSpacing(6)
+
+        ctx_row = QHBoxLayout()
+        ctx_row.addWidget(QLabel("Janela de Contexto:", card))
         self.combo_ctx = QComboBox(card)
         self.combo_ctx.addItems(["4.096 tokens", "8.192 tokens (Recomendado)", "16.384 tokens"])
         self.combo_ctx.setCurrentIndex(1)
-        param_row.addWidget(self.combo_ctx)
+        ctx_row.addWidget(self.combo_ctx)
+        ctx_row.addStretch()
+        param_layout.addLayout(ctx_row)
 
         self.chk_thinking_default = QCheckBox("Thinking Mode ativo para NuExtract3 por padrão (temp=0.6)", card)
         self.chk_thinking_default.setChecked(True)
-        param_row.addWidget(self.chk_thinking_default)
-        param_row.addStretch()
-        layout.addLayout(param_row)
+        param_layout.addWidget(self.chk_thinking_default)
+        layout.addLayout(param_layout)
 
         # Executável do Tesseract
+        tess_layout = QVBoxLayout()
+        tess_layout.setSpacing(4)
+        tess_layout.addWidget(QLabel("Binário Tesseract OCR:", card))
+
         tess_row = QHBoxLayout()
-        tess_row.addWidget(QLabel("Binário Tesseract OCR:", card))
         current_tess = resolve_tesseract_cmd() or ""
         self.txt_tesseract = QLineEdit(current_tess, card)
         tess_row.addWidget(self.txt_tesseract)
@@ -307,7 +486,8 @@ class SettingsWorkspace(QWidget):
         btn_browse_tess.setCursor(Qt.PointingHandCursor)
         btn_browse_tess.clicked.connect(self._browse_tesseract)
         tess_row.addWidget(btn_browse_tess)
-        layout.addLayout(tess_row)
+        tess_layout.addLayout(tess_row)
+        layout.addLayout(tess_layout)
 
         return card
 
@@ -351,24 +531,25 @@ class SettingsWorkspace(QWidget):
     def _build_privacy_card(self) -> QWidget:
         card, layout = self._create_bento_box("Privacidade, Trilha de Auditoria e Dados Locais (LGPD)", "shield-check")
 
-        btns_row = QHBoxLayout()
+        btns_layout = QVBoxLayout()
+        btns_layout.setSpacing(8)
 
         btn_clear_temp = QPushButton(" 🗑️ Limpar Arquivos Temporários e Checkpoints", card)
         btn_clear_temp.setCursor(Qt.PointingHandCursor)
         btn_clear_temp.clicked.connect(self._clear_temporary_files)
-        btns_row.addWidget(btn_clear_temp)
+        btns_layout.addWidget(btn_clear_temp)
 
         btn_clear_recents = QPushButton(" 🧹 Limpar Histórico de Processos", card)
         btn_clear_recents.setCursor(Qt.PointingHandCursor)
         btn_clear_recents.clicked.connect(self._clear_recent_files)
-        btns_row.addWidget(btn_clear_recents)
+        btns_layout.addWidget(btn_clear_recents)
 
         btn_view_logs = QPushButton(" 📜 Ver Trilha de Auditoria SQLite", card)
         btn_view_logs.setCursor(Qt.PointingHandCursor)
         btn_view_logs.clicked.connect(self.view_history_requested.emit)
-        btns_row.addWidget(btn_view_logs)
+        btns_layout.addWidget(btn_view_logs)
 
-        layout.addLayout(btns_row)
+        layout.addLayout(btns_layout)
         return card
 
     def _on_theme_toggled(self, theme_name: str) -> None:
@@ -402,7 +583,8 @@ class SettingsWorkspace(QWidget):
         url = self.txt_api_url.text().strip()
         key = self.txt_api_key.text().strip()
         provider = self.combo_api_provider.currentData() or "gemini"
-        model = self.txt_api_model.text().strip() or "gemini-2.5-flash"
+        raw_model = self.txt_api_model.text().strip()
+        model = "auto" if not raw_model or raw_model.lower() == "auto" else normalize_model_name(provider, raw_model)
 
         if not url:
             QMessageBox.warning(self, "Aviso", "Informe a URL da API.")
@@ -424,9 +606,12 @@ class SettingsWorkspace(QWidget):
                 # Salva imediatamente chave e configurações testadas com sucesso
                 set_api_key(key, f"api_key_{provider}")
                 set_api_key(key, "external_ai_api_key")
+                self._populate_api_model_combo(prov.detected_models, prov.model)
                 settings.api_provider_type = provider
                 settings.api_base_url = url
-                settings.api_model_name = model
+                settings.api_model_name = prov.model
+                if prov.detected_models:
+                    settings.api_detected_models = prov.detected_models
                 settings.save()
                 self.settings_saved.emit()
 
@@ -435,7 +620,7 @@ class SettingsWorkspace(QWidget):
                     "Teste de Conexão Bem-Sucedido",
                     f"✅ Comunicação estabelecida com sucesso!\n\n"
                     f"• Provedor: {provider.upper()}\n"
-                    f"• Modelo: {model}\n"
+                    f"• Modelo: {prov.model}\n"
                     f"• Chave salva com segurança no Windows Credential Manager.\n\n"
                     f"Detalhes: {msg}",
                 )
@@ -466,6 +651,7 @@ class SettingsWorkspace(QWidget):
     def _clear_recent_files(self) -> None:
         settings.recent_files.clear()
         settings.save()
+        self.recent_files_cleared.emit()
         QMessageBox.information(self, "Histórico Limpo", "O histórico de processos recentes foi esvaziado.")
 
     def _save_all_settings(self) -> None:
@@ -474,10 +660,15 @@ class SettingsWorkspace(QWidget):
 
         # IA e Provedores
         provider = self.combo_api_provider.currentData() or "gemini"
-        settings.ai_engine_type = "api" if self.rb_mode_api.isChecked() else "local"
+        is_locked = self.chk_offline_lock.isChecked()
+        settings.strict_offline_lock = is_locked
+        settings.ai_engine_type = "local" if is_locked else ("api" if self.rb_mode_api.isChecked() else "local")
         settings.api_provider_type = provider
         settings.api_base_url = self.txt_api_url.text().strip()
-        settings.api_model_name = self.txt_api_model.text().strip()
+        raw_model = self.txt_api_model.text().strip()
+        norm_model = "auto" if raw_model.lower() == "auto" else normalize_model_name(provider, raw_model)
+        self.txt_api_model.setText(norm_model)
+        settings.api_model_name = norm_model
 
         # Salva chave com segurança no Windows Credential Manager (Keyring)
         key_val = self.txt_api_key.text().strip()

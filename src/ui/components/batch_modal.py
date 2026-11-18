@@ -55,7 +55,7 @@ class BatchModal(QDialog):
 
         lbl_folder = QLabel(f"📁 <b>Pasta Selecionada:</b> {self.folder_path}", top_box)
         lbl_folder.setStyleSheet("font-size: 13px;")
-        lbl_count = QLabel(f"Foram localizados <b>{len(self.pdf_files)} arquivos PDF</b> prontos para processamento.", top_box)
+        lbl_count = QLabel(f"Foram localizados <b>{len(self.pdf_files)} arquivos (PDF e imagens)</b> prontos para processamento.", top_box)
         lbl_count.setStyleSheet("font-size: 12px; opacity: 0.8;")
         top_layout.addWidget(lbl_folder)
         top_layout.addWidget(lbl_count)
@@ -85,7 +85,10 @@ class BatchModal(QDialog):
         self.rb_batch_api = QRadioButton("API Externa (Gemini/GPT/Claude)", self.ai_engine_box)
         self.batch_engine_group.addButton(self.rb_batch_local)
         self.batch_engine_group.addButton(self.rb_batch_api)
-        if getattr(settings, "ai_engine_type", "local") == "api":
+        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        self.rb_batch_api.setVisible(not is_locked)
+        self.rb_batch_api.setEnabled(not is_locked)
+        if not is_locked and getattr(settings, "ai_engine_type", "local") == "api":
             self.rb_batch_api.setChecked(True)
         else:
             self.rb_batch_local.setChecked(True)
@@ -129,7 +132,7 @@ class BatchModal(QDialog):
 
         # Tabela de Arquivos do Lote
         self.table = QTableWidget(len(self.pdf_files), 3, self)
-        self.table.setHorizontalHeaderLabels(["Arquivo PDF", "Status", "Detalhes / Saída"])
+        self.table.setHorizontalHeaderLabels(["Arquivo (PDF / Imagem)", "Status", "Detalhes / Saída"])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
@@ -177,7 +180,7 @@ class BatchModal(QDialog):
 
     def _start_batch_processing(self) -> None:
         if not self.pdf_files:
-            QMessageBox.information(self, "Aviso", "Não há arquivos PDF na pasta selecionada.")
+            QMessageBox.information(self, "Aviso", "Não há arquivos PDF ou imagens na pasta selecionada.")
             return
 
         tool_id = self.combo_tool.currentData()
@@ -189,7 +192,8 @@ class BatchModal(QDialog):
             return
 
         batch_options: Dict[str, Any] = {}
-        if tool_id in ("ocr", "local-ai") and self.rb_batch_api.isChecked():
+        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        if (not is_locked) and tool_id in ("ocr", "local-ai") and self.rb_batch_api.isChecked():
             if not ExternalAIConsentModal.request_consent_if_needed(self):
                 return
             p_type = getattr(settings, "api_provider_type", "gemini") or "gemini"

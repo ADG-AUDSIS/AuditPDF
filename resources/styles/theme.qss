@@ -278,16 +278,41 @@ QPushButton#BtnCloseDocument, QPushButton.ViewerBtnDanger {
     max-height: 28px;
 }
 QPushButton#BtnCloseDocument:hover, QPushButton.ViewerBtnDanger:hover {
-    background-color: #fed7d7;
-    border-color: #feb2b2;
+    background-color: @danger-soft@;
+    border-color: @danger-border@;
 }
 QPushButton#BtnCloseDocument:pressed, QPushButton.ViewerBtnDanger:pressed {
-    background-color: #fecaca;
-    border-color: #f87171;
+    background-color: @danger-hover@;
+    border-color: @danger-border@;
 }
 QPushButton#BtnCloseDocument:disabled, QPushButton.ViewerBtnDanger:disabled {
     background-color: @bg-app@;
     border-color: @border-subtle@;
+    opacity: 0.5;
+}
+QPushButton.ModalBtnDanger {
+    background-color: transparent;
+    color: @danger-text@;
+    border: 1px solid @danger-text@;
+    border-radius: 6px;
+    padding: 6px 14px;
+    min-height: 20px;
+    font-weight: 600;
+}
+QPushButton.ModalBtnDanger:hover {
+    background-color: @danger-soft@;
+    border-color: @danger-border@;
+    color: @danger-text@;
+}
+QPushButton.ModalBtnDanger:pressed {
+    background-color: @danger-hover@;
+    border-color: @danger-text@;
+    color: @danger-text@;
+}
+QPushButton.ModalBtnDanger:disabled {
+    background-color: @bg-app@;
+    border-color: @border-subtle@;
+    color: @text-muted@;
     opacity: 0.5;
 }
 QLabel.PageBadge, QLabel.ZoomBadge {
@@ -333,9 +358,9 @@ QLabel#DropzoneHint {
     color: @text-muted@;
 }
 QPushButton#BtnDropzonePrimary {
-    background-color: @navy@;
-    color: #ffffff;
-    border: 1px solid @navy@;
+    background-color: @btn-dark-bg@;
+    color: @btn-dark-text@;
+    border: 1px solid @btn-dark-bg@;
     border-radius: 8px;
     padding: 8px 16px;
     font-weight: 700;
@@ -430,8 +455,8 @@ QLabel.ThumbPageBadge {
     color: @navy@;
 }
 QFrame.ThumbnailCard[deleted="true"] {
-    background-color: #fee2e2;
-    border: 2px solid #ef4444;
+    background-color: @danger-soft@;
+    border: 2px solid @danger-text@;
     border-radius: 8px;
 }
 QLabel.ThumbnailPreview {
@@ -440,11 +465,11 @@ QLabel.ThumbnailPreview {
     border-radius: 4px;
 }
 QLabel.ThumbnailPreview[deleted="true"] {
-    background-color: #fecaca;
-    color: #b91c1c;
+    background-color: @danger-hover@;
+    color: @danger-text@;
     font-weight: 800;
     font-size: 13px;
-    border: 1px solid #fca5a5;
+    border: 1px solid @danger-border@;
     border-radius: 4px;
 }
 QPushButton.ThumbActionBtn {
@@ -468,8 +493,8 @@ QPushButton.ThumbActionDangerBtn {
     min-width: 22px;
 }
 QPushButton.ThumbActionDangerBtn:hover {
-    background-color: #fee2e2;
-    border-color: #ef4444;
+    background-color: @danger-soft@;
+    border-color: @danger-text@;
 }
 
 /* Coluna 4: Tool Drawer e Catálogo de Ferramentas */
@@ -551,9 +576,9 @@ QLabel.ToolCardCategory {
     letter-spacing: 0.8px;
 }
 QFrame#AuditSummaryBox {
-    background-color: @grafite@;
+    background-color: @summary-bg@;
     border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid @summary-border@;
     padding: 0px;
 }
 QLabel#AuditSummaryTitle, QLabel.AuditSummaryTitle {
@@ -565,8 +590,8 @@ QLabel#AuditSummaryTitle, QLabel.AuditSummaryTitle {
     text-transform: uppercase;
 }
 QFrame.SummaryMetricBox {
-    background-color: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background-color: @summary-box-bg@;
+    border: 1px solid @summary-border@;
     border-radius: 6px;
     padding: 0px;
 }
@@ -574,14 +599,14 @@ QLabel.MetricValue, QLabel#MetricDocsValue, QLabel#MetricPagesValue {
     font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
     font-size: 18px;
     font-weight: 800;
-    color: #ffffff;
+    color: @summary-value@;
     line-height: 1.1;
 }
 QLabel.MetricLabel {
     font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
     font-size: 10.5px;
     font-weight: 600;
-    color: @azul_claro@;
+    color: @summary-label@;
 }
 QFrame#DrawerHeaderFrame {
     background: @bg-surface@;
@@ -589,7 +614,7 @@ QFrame#DrawerHeaderFrame {
     padding-bottom: 2px;
 }
 QFrame#DrawerFooterFrame {
-    background: #fafbfd;
+    background: @bg-elevated@;
     border: none;
     border-top: 1px solid @border@;
     border-bottom-left-radius: 9px;
@@ -598,17 +623,18 @@ QFrame#DrawerFooterFrame {
 }
 QPushButton#BtnDrawerBack, QPushButton.btn-back-catalogue {
     font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
-    color: @grafite@;
-    background: #ffffff;
-    border: 1px solid #cbd5e1;
+    color: @text-primary@;
+    background: @bg-elevated@;
+    border: 1px solid @border-strong@;
     border-radius: 6px;
     padding: 5px 12px;
     font-weight: 600;
     font-size: 11.5px;
 }
 QPushButton#BtnDrawerBack:hover, QPushButton.btn-back-catalogue:hover {
-    background: #f1f5f9;
-    border-color: @border-strong@;
+    background: @primary-soft@;
+    border-color: @primary@;
+    color: @text-primary@;
 }
 QPushButton#BtnDrawerBack:pressed, QPushButton.btn-back-catalogue:pressed {
     background: @bg-sunken@;
@@ -618,14 +644,14 @@ QPushButton#BtnDrawerBack:focus {
     padding: 5px 11px;
 }
 QFrame#SegmentedControl, QFrame.segmented-control {
-    background-color: #f1f5f9;
-    border: 1px solid #e2e8f0;
+    background-color: @bg-sunken@;
+    border: 1px solid @border@;
     border-radius: 6px;
     padding: 2px;
 }
 QPushButton.segment-btn {
     background-color: transparent;
-    color: #64748b;
+    color: @text-muted@;
     border: none;
     border-radius: 4px;
     padding: 5px 8px;
@@ -634,28 +660,28 @@ QPushButton.segment-btn {
     font-weight: 600;
 }
 QPushButton.segment-btn:hover {
-    color: #1e293b;
-    background-color: #e2e8f0;
+    color: @text-primary@;
+    background-color: @bg-elevated@;
 }
 QPushButton.segment-btn:checked {
-    background-color: #ffffff;
-    color: #1e293b;
+    background-color: @bg-surface@;
+    color: @text-primary@;
     font-weight: 700;
-    border: 1px solid #cbd5e1;
+    border: 1px solid @border-strong@;
 }
 QPushButton#BtnDrawerCancel, QPushButton.btn-cancel-config {
     font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
-    background: #ffffff;
-    border: 1px solid #cbd5e1;
+    background: @bg-elevated@;
+    border: 1px solid @border-strong@;
     border-radius: 6px;
     padding: 7px 16px;
     font-size: 12.5px;
     font-weight: 600;
-    color: @grafite@;
+    color: @text-primary@;
 }
 QPushButton#BtnDrawerCancel:hover, QPushButton.btn-cancel-config:hover {
-    background: #f1f5f9;
-    color: @grafite@;
+    background: @bg-sunken@;
+    color: @text-primary@;
     border-color: @control-border-hover@;
 }
 QPushButton#BtnDrawerCancel:pressed, QPushButton.btn-cancel-config:pressed {
@@ -703,9 +729,9 @@ QPushButton#BtnDrawerReset:hover {
 }
 QPushButton#BtnBrowseOutput, QPushButton.btn-icon-folder, QPushButton#BtnFallbackBrowse {
     font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
-    color: @grafite@;
-    background: #ffffff;
-    border: 1px solid #cbd5e1;
+    color: @text-primary@;
+    background: @bg-elevated@;
+    border: 1px solid @border-strong@;
     border-radius: 6px;
     padding: 0px;
     min-width: 36px;
@@ -715,8 +741,8 @@ QPushButton#BtnBrowseOutput, QPushButton.btn-icon-folder, QPushButton#BtnFallbac
 }
 QPushButton#BtnBrowseOutput:hover, QPushButton.btn-icon-folder:hover, QPushButton#BtnFallbackBrowse:hover {
     color: @primary@;
-    background: #f8fafc;
-    border-color: @azul@;
+    background: @primary-soft@;
+    border-color: @primary@;
 }
 QPushButton#BtnBrowseOutput:focus {
     border: 2px solid @primary@;
@@ -753,7 +779,7 @@ QComboBox::drop-down {
     border-bottom-right-radius: 7px;
 }
 QComboBox::down-arrow {
-    image: url(@icons-dir@/chevron-down.svg);
+    image: url(@chevron-down-icon@);
     width: 12px;
     height: 12px;
 }
@@ -780,7 +806,7 @@ QCheckBox:disabled {
 QCheckBox::indicator {
     width: 16px;
     height: 16px;
-    background-color: #ffffff;
+    background-color: @bg-surface@;
     border: 1.5px solid @border-strong@;
     border-radius: 4px;
 }
@@ -816,7 +842,7 @@ QRadioButton:disabled {
 QRadioButton::indicator {
     width: 16px;
     height: 16px;
-    background-color: #ffffff;
+    background-color: @bg-surface@;
     border: 1.5px solid @border-strong@;
     border-radius: 8px;
 }
@@ -825,7 +851,7 @@ QRadioButton::indicator:hover {
 }
 QRadioButton::indicator:checked {
     background-color: @laranja@;
-    border: 4px solid #ffffff;
+    border: 4px solid @bg-surface@;
 }
 QPushButton {
     color: @text-primary@;
@@ -866,7 +892,7 @@ QLabel.BadgeVersion {
     font-weight: 700;
 }
 QLabel.BadgeOrange {
-    color: #c2410c;
+    color: @orange-text@;
     background: @orange-soft@;
     border: 1px solid @border-hover@;
     border-radius: 6px;
@@ -888,7 +914,7 @@ QLabel.BadgeSuccess {
 
 /* Toast Notification Flutuante */
 QFrame#ToastNotification {
-    background-color: @navy@;
+    background-color: @toast-bg@;
     border-left: 4px solid @success@;
     border-radius: 8px;
 }
@@ -922,10 +948,66 @@ QPushButton#ToastActionBtn:focus {
     border: 2px solid #ffffff;
 }
 
-/* Dialogs, tabs, progress */
+/* Dialogs, tabs, progress, menus e visualizadores de texto */
 QDialog, QMessageBox {
     color: @text-primary@;
     background: @bg-surface@;
+}
+QMessageBox QLabel {
+    color: @text-primary@;
+    background: transparent;
+}
+QMenu {
+    background: @bg-surface@;
+    color: @text-primary@;
+    border: 1px solid @border@;
+    border-radius: 6px;
+    padding: 4px;
+}
+QMenu::item {
+    padding: 6px 14px;
+    border-radius: 4px;
+}
+QMenu::item:selected {
+    background: @primary-soft@;
+    color: @text-primary@;
+}
+QTextBrowser {
+    color: @text-primary@;
+    background: @bg-surface@;
+    border: 1px solid @border@;
+    border-radius: 6px;
+    padding: 8px;
+}
+QTableWidget {
+    background-color: @bg-surface@;
+    color: @text-primary@;
+    border: 1px solid @border@;
+    border-radius: 6px;
+    gridline-color: @border@;
+}
+QTableWidget::item {
+    color: @text-primary@;
+    background: transparent;
+}
+QTableWidget::item:selected {
+    background-color: @primary-soft@;
+    color: @text-primary@;
+}
+QHeaderView::section {
+    background-color: @bg-elevated@;
+    color: @text-primary@;
+    border: none;
+    border-bottom: 1px solid @border@;
+    border-right: 1px solid @border@;
+    padding: 6px 8px;
+    font-weight: 700;
+}
+QTableCornerButton::section {
+    background-color: @bg-elevated@;
+    border: none;
+    border-bottom: 1px solid @border@;
+    border-right: 1px solid @border@;
 }
 QTabWidget::pane {
     background: @bg-surface@;
@@ -1005,12 +1087,59 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
     width: 0;
 }
 
-/* ScrollAreas e containers transparentes de gavetas por objectName (Bug #4) */
-QScrollArea#DrawerScrollArea, QWidget#DrawerOptionsContainer,
-QScrollArea#CatalogueScrollArea, QWidget#CatalogueContainer,
+/* ScrollAreas e containers transparentes de gavetas, configurações e biblioteca */
+QWidget#RightSidebar QStackedWidget,
+QScrollArea#DrawerScrollArea,
+QScrollArea#DrawerScrollArea > QWidget,
+QScrollArea#DrawerScrollArea > QWidget > QWidget,
+QWidget#DrawerOptionsContainer,
+QScrollArea#CatalogueScrollArea,
+QScrollArea#CatalogueScrollArea > QWidget,
+QScrollArea#CatalogueScrollArea > QWidget > QWidget,
+QWidget#CatalogueContainer,
+QScrollArea#DrawerLibraryScroll,
+QScrollArea#DrawerLibraryScroll > QWidget,
+QScrollArea#DrawerLibraryScroll > QWidget > QWidget,
+QWidget#DrawerLibraryList,
+QScrollArea#SettingsScrollArea,
+QScrollArea#SettingsScrollArea > QWidget,
+QScrollArea#SettingsScrollArea > QWidget > QWidget,
+QScrollArea#EmptyStageScrollArea > QWidget,
+QScrollArea#EmptyStageScrollArea > QWidget > QWidget,
+QWidget#OcrLocalBox,
+QWidget#OcrApiBox,
+QWidget#AiLocalBox,
+QWidget#AiApiBox,
+QFrame#FallbackOutputFrame,
+QFrame#SettingsHeader,
+QFrame#DrawerLibraryHeader,
 QWidget#PageGridContainer {
     background: transparent;
     border: none;
+}
+
+QWidget#DrawerLibrary {
+    background: @bg-surface@;
+    border: none;
+}
+
+QWidget#SettingsWorkspace,
+QWidget#SettingsContentWidget {
+    background-color: @bg-app@;
+    border: none;
+}
+
+QLabel#SettingsTitleLabel {
+    color: @text-primary@;
+    font-size: 18px;
+    font-weight: 700;
+    background: transparent;
+}
+
+QLabel#SettingsSubtitleLabel {
+    color: @text-muted@;
+    font-size: 12px;
+    background: transparent;
 }
 
 /* Classes e seletores de componentes institucionais (Bug #9) */
@@ -1048,15 +1177,15 @@ QLabel#ModalMetrics {
     font-weight: 600;
     color: @navy@;
 }
-QLabel#ModalRam {
+QLabel#ModalRam, QLabel.ModalRamOk {
     font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
     font-size: 11px;
     font-weight: 600;
-    color: @success@;
+    color: @status-ok-text@;
 }
-QLabel#ModalRam[ramState="warn"] {
+QLabel#ModalRam[ramState="warn"], QLabel.ModalRamWarn {
     font-size: 11px;
-    color: @danger@;
+    color: @danger-text@;
     font-weight: 700;
 }
 QFrame#AiStatusBox {
@@ -1104,7 +1233,7 @@ QFrame#TopBarSearchBox {
 
 QFrame#TopBarSearchBox:hover {
     border-color: @border_strong@;
-    background-color: #ffffff;
+    background-color: @bg-elevated@;
 }
 
 QLineEdit#TopBarSearchInput {
@@ -1127,7 +1256,7 @@ QLabel#TopBarSearchIcon {
 }
 
 QLabel#TopBarSearchShortcut {
-    background: #ffffff;
+    background: @bg-surface@;
     color: @text-muted@;
     border: 1px solid @border_strong@;
     border-radius: 4px;
@@ -1171,7 +1300,7 @@ QLabel#TelemetryRamText, QLabel#TelemetryRamLimitText {
 }
 
 QProgressBar#TopBarRamBar {
-    background-color: #ced5e0;
+    background-color: @border-strong@;
     border: none;
     border-radius: 3px;
     min-width: 48px;
@@ -1195,7 +1324,7 @@ QProgressBar#TopBarRamBar[ramState="danger"]::chunk {
 
 QPushButton#BtnTopBarOpenProcess, QPushButton[variant="primary"] {
     background-color: @laranja@;
-    color: @grafite@;
+    color: @on-accent-dark@;
     font-weight: 600;
     font-size: 13px;
     border: none;
@@ -1284,7 +1413,7 @@ QLabel.NavBadge {
 
 QLabel.NavBadgeActive, QLabel.NavBadge[badgeActive="true"] {
     background-color: @laranja@;
-    color: @navy@;
+    color: @on-accent-dark@;
     font-weight: 700;
     font-size: 10.5px;
 }
@@ -1314,7 +1443,7 @@ QLabel.EngineHealthLabel {
 
 QLabel.EngineStatusOk, QLabel[status="ok"] {
     font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
-    color: #15803d;
+    color: @status-ok-text@;
     font-weight: 700;
     font-size: 11.5px;
     background: transparent;
@@ -1322,7 +1451,7 @@ QLabel.EngineStatusOk, QLabel[status="ok"] {
 
 QLabel.EngineStatusWarn, QLabel[status="warn"] {
     font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
-    color: #b45309;
+    color: @status-warn-text@;
     font-weight: 700;
     font-size: 11.5px;
     background: transparent;
@@ -1330,7 +1459,7 @@ QLabel.EngineStatusWarn, QLabel[status="warn"] {
 
 QLabel.EngineMemoryValue {
     font-family: "Barlow Semi Condensed", "Segoe UI", sans-serif;
-    color: @azul@;
+    color: @text-secondary@;
     font-weight: 700;
     font-size: 11.5px;
     background: transparent;
@@ -1406,7 +1535,7 @@ QLabel#DropzoneSubtitle, QLabel.DropzoneSubtitle {
 
 QPushButton#BtnSelectFiles, QPushButton.BtnDropzonePrimary {
     background-color: @laranja@;
-    color: @grafite@;
+    color: @on-accent-dark@;
     font-weight: 600;
     font-size: 13px;
     border-radius: 6px;
@@ -1425,12 +1554,12 @@ QPushButton#BtnSelectFiles:pressed, QPushButton.BtnDropzonePrimary:pressed {
 
 QPushButton#BtnSelectFolder, QPushButton.BtnDropzoneSecondary {
     background-color: transparent;
-    color: @azul@;
+    color: @text-secondary@;
     font-weight: 600;
     font-size: 13px;
     border-radius: 6px;
     padding: 6px 14px;
-    border: 1px solid @azul@;
+    border: 1px solid @text-secondary@;
     min-height: 24px;
 }
 
@@ -1509,7 +1638,7 @@ QTableWidget#HistoryTableWidget::item:selected, QTableWidget.HistoryTable::item:
 
 /* Células e Badges da Tabela */
 QLabel.FileIconPdf {
-    background-color: #fdf0ea;
+    background-color: @laranja-tint@;
     border: 1px solid @laranja@;
     border-radius: 4px;
     color: @laranja@;
@@ -1533,7 +1662,7 @@ QLabel.FileNameSubtitle {
 /* Tags de Status da Tabela */
 QLabel.StatusTagConcluido {
     background-color: @verde@;
-    color: @grafite@;
+    color: @on-accent-dark@;
     font-weight: 700;
     font-size: 11px;
     border-radius: 4px;
@@ -1542,7 +1671,7 @@ QLabel.StatusTagConcluido {
 
 QLabel.StatusTagAtencao {
     background-color: @amarelo@;
-    color: @grafite@;
+    color: @on-accent-dark@;
     font-weight: 700;
     font-size: 11px;
     border-radius: 4px;
@@ -1551,7 +1680,7 @@ QLabel.StatusTagAtencao {
 
 QLabel.StatusTagAndamento {
     background-color: @laranja@;
-    color: @grafite@;
+    color: @on-accent-dark@;
     font-weight: 700;
     font-size: 11px;
     border-radius: 4px;
@@ -1566,7 +1695,7 @@ QPushButton.TableActionBtn {
     padding: 3px 8px;
     font-size: 11px;
     font-weight: 600;
-    color: @azul@;
+    color: @text-secondary@;
     min-height: 20px;
     min-width: 54px;
 }
@@ -1647,7 +1776,7 @@ QFrame#SettingsApiFormBox {
 QLabel#ApiPrivacyWarning {
     background-color: @warning-soft@;
     color: @text-primary@;
-    border: 1px solid @warning@;
+    border: 1px solid @warning-border@;
     border-radius: 6px;
     padding: 6px;
     font-size: 11px;
@@ -1667,6 +1796,104 @@ QPushButton#BtnSaveSettings:hover, QPushButton#BtnStartBatch:hover {
 
 QPushButton#BtnSaveSettings:pressed, QPushButton#BtnStartBatch:pressed {
     background-color: @primary-pressed@;
+}
+
+/* Biblioteca Lateral Direita (DrawerLibrary) e Cards */
+QLabel#DrawerLibrarySubtitle {
+    font-size: 11px;
+    color: @text-muted@;
+    background: transparent;
+}
+
+QLabel#DrawerLibraryEmpty {
+    color: @text-muted@;
+    font-size: 12px;
+    padding: 30px 10px;
+    background: transparent;
+}
+
+QFrame#LibraryItemCard {
+    background-color: @bg-elevated@;
+    border: 1px solid @border@;
+    border-radius: 8px;
+    padding: 4px;
+}
+
+QFrame#LibraryItemCard:hover {
+    border-color: @primary@;
+    background-color: @primary-soft@;
+}
+
+QLabel.LibraryItemTitle {
+    font-weight: 700;
+    font-size: 12px;
+    color: @text-primary@;
+    background: transparent;
+}
+
+QLabel.LibraryItemPath {
+    font-size: 11px;
+    color: @text-muted@;
+    background: transparent;
+}
+
+QPushButton.LibraryOpenBtn {
+    background-color: @primary-soft@;
+    border: 1px solid @primary-border@;
+    border-radius: 4px;
+    padding: 2px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    color: @text-secondary@;
+}
+
+QPushButton.LibraryOpenBtn:hover {
+    background-color: @primary@;
+    border-color: @primary@;
+    color: #ffffff;
+}
+
+/* Visualizador Markdown Integrado */
+QFrame#MarkdownViewerStage {
+    background-color: @bg-app@;
+    border: none;
+}
+
+QTextBrowser#MarkdownTextBrowser {
+    background-color: @bg-surface@;
+    color: @text-primary@;
+    border: 1px solid @border@;
+    border-radius: 8px;
+    padding: 20px 28px;
+    selection-background-color: @primary@;
+    selection-color: #ffffff;
+}
+
+/* Diálogo de Consentimento de IA Externa */
+QFrame#ConsentAlertBox {
+    background-color: @orange-soft@;
+    border: 1px solid @laranja@;
+    border-radius: 8px;
+    padding: 14px;
+}
+
+QLabel#ConsentAlertTitle {
+    color: @orange-text@;
+    font-size: 14px;
+    background: transparent;
+}
+
+QLabel#ConsentMessageLabel {
+    color: @text-primary@;
+    font-size: 12px;
+    line-height: 1.4;
+    background: transparent;
+}
+
+QCheckBox#ConsentConfirmCheck {
+    font-weight: bold;
+    color: @orange-text@;
+    padding: 4px 0;
 }
 
 

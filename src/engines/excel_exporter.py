@@ -100,14 +100,23 @@ class ExcelExporter:
                             xl_cell.value = cell_data.raw_text if cell_data else ""
                             xl_cell.alignment = Alignment(horizontal="left", vertical="center")
 
-            # Aplica mesclagem de células detectadas
+            # Aplica mesclagem de células detectadas (protegido contra sobreposição)
             for cell in grid.cells:
                 if cell.rowspan > 1 or cell.colspan > 1:
                     start_r = cell.row_idx + 1
                     start_c = cell.col_idx + 1
-                    end_r = start_r + cell.rowspan - 1
-                    end_c = start_c + cell.colspan - 1
-                    ws.merge_cells(start_row=start_r, start_column=start_c, end_row=end_r, end_column=end_c)
+                    end_r = min(grid.row_count, start_r + cell.rowspan - 1)
+                    end_c = min(grid.col_count, start_c + cell.colspan - 1)
+                    if end_r >= start_r and end_c >= start_c:
+                        try:
+                            ws.merge_cells(
+                                start_row=start_r,
+                                start_column=start_c,
+                                end_row=end_r,
+                                end_column=end_c,
+                            )
+                        except ValueError as exc_merge:
+                            logger.debug(f"Mesclagem ignorada por sobreposição: {exc_merge}")
 
             # Insere Linha Automática de Soma (=SOMA()) se houver colunas numéricas
             if add_total_sum_row and numeric_cols and grid.row_count > 1:

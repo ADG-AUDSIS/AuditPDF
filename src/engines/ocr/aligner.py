@@ -314,14 +314,40 @@ def detect_horizontal_text_bands(
                 else:
                     merged_bands.append(band)
 
-        # Se o número de faixas detectadas bater exatamente com as linhas esperadas
-        if len(merged_bands) == n_lines:
-            detected_boxes: List[BBox] = []
-            for sy, ey in merged_bands:
-                by0 = y0 + (sy / float(crop_h)) * total_h
-                by1 = y0 + (ey / float(crop_h)) * total_h
-                detected_boxes.append(_create_bbox(x0, round(by0, 2), x1, round(by1, 2)))
-            return detected_boxes
+        # Reconcilia quantidade de faixas detectadas com n_lines evitando fallback cego para _uniform_bands
+        if merged_bands:
+            reconciled = list(merged_bands)
+            # Se detectou mais faixas que linhas esperadas (ruído/sublinhado), funde os pares com menor gap
+            while len(reconciled) > n_lines and len(reconciled) >= 2:
+                best_idx = 0
+                best_gap = float("inf")
+                for idx in range(len(reconciled) - 1):
+                    gap = reconciled[idx + 1][0] - reconciled[idx][1]
+                    if gap < best_gap:
+                        best_gap = gap
+                        best_idx = idx
+                merged_pair = (reconciled[best_idx][0], reconciled[best_idx + 1][1])
+                reconciled[best_idx : best_idx + 2] = [merged_pair]
+
+            # Se detectou menos faixas que linhas esperadas (linhas coladas), subdivide a faixa mais alta
+            while len(reconciled) < n_lines:
+                tallest_idx = max(
+                    range(len(reconciled)),
+                    key=lambda idx: reconciled[idx][1] - reconciled[idx][0],
+                )
+                sy, ey = reconciled[tallest_idx]
+                if (ey - sy) < 4:
+                    break
+                mid = (sy + ey) // 2
+                reconciled[tallest_idx : tallest_idx + 1] = [(sy, mid), (mid, ey)]
+
+            if len(reconciled) == n_lines:
+                detected_boxes: List[BBox] = []
+                for sy, ey in reconciled:
+                    by0 = y0 + (sy / float(crop_h)) * total_h
+                    by1 = y0 + (ey / float(crop_h)) * total_h
+                    detected_boxes.append(_create_bbox(x0, round(by0, 2), x1, round(by1, 2)))
+                return detected_boxes
 
     except Exception as e:
         logger.debug(f"Falha na detecção morfológica de faixas de texto: {e}")
@@ -533,13 +559,20 @@ def align_vlm_to_tesseract_block(block: OcrBlock, vlm_text: str) -> List[OcrLine
                     total_m = len(sub_vlm)
                     n_lines_count = len(line_items)
                     widths = [max(1.0, b.x1 - b.x0) for b in line_bboxes]
-                    sum_w = sum(widths)
+                    sum_w = max(1.0, sum(widths))
+                    char_counts = [
+                        max(1.0, float(sum(len(w.text) for w in words_in_l)))
+                        for _, words_in_l in line_items
+                    ]
+                    sum_chars = max(1.0, sum(char_counts))
+                    weights = [
+                        0.70 * (char_counts[idx] / sum_chars) + 0.30 * (widths[idx] / sum_w)
+                        for idx in range(n_lines_count)
+                    ]
 
-                    # Reparte tokens proporcionalmente à largura geométrica de cada linha
+                    # Reparte tokens ponderando quantidade de caracteres originais e largura da linha
                     if total_m >= n_lines_count:
-                        counts = [
-                            max(1, int(round(total_m * (w / sum_w)))) for w in widths
-                        ]
+                        counts = [max(1, int(round(total_m * w))) for w in weights]
                         diff = total_m - sum(counts)
                         if diff != 0:
                             counts[-1] = max(1, counts[-1] + diff)
@@ -585,9 +618,16 @@ def align_vlm_to_tesseract_block(block: OcrBlock, vlm_text: str) -> List[OcrLine
                 ay0 = min(float(prev_word.bbox.y0), float(next_word.bbox.y0))
                 ay1 = max(float(prev_word.bbox.y1), float(next_word.bbox.y1))
                 if ax1 <= ax0 + 2.0:
+                    prev_w = max(1.0, float(prev_word.bbox.x1) - float(prev_word.bbox.x0))
+                    next_w = max(1.0, float(next_word.bbox.x1) - float(next_word.bbox.x0))
                     mid_x = (ax0 + ax1) / 2.0
-                    ax0 = max(float(block.bbox.x0), mid_x - 15.0)
-                    ax1 = min(float(block.bbox.x1), mid_x + 15.0)
+                    min_left = max(float(block.bbox.x0), float(prev_word.bbox.x0) + 0.75 * prev_w)
+                    max_right = min(float(block.bbox.x1), float(next_word.bbox.x1) - 0.75 * next_w)
+                    ax0 = max(min_left, mid_x - 10.0)
+                    ax1 = min(max_right, mid_x + 10.0)
+                    if ax1 <= ax0 + 2.0:
+                        ax0 = max(float(block.bbox.x0), mid_x - 1.5)
+                        ax1 = min(float(block.bbox.x1), ax0 + 3.0)
                 anchor_bbox = _create_bbox(ax0, ay0, ax1, ay1)
 
             elif prev_word is not None:
