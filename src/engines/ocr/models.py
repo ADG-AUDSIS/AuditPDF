@@ -244,9 +244,10 @@ class VlmProtocol(Protocol):
         label: str = "impresso",
         rules_prompt: str = "",
         thinking_mode: bool = False,
+        lang: str = "por",
     ) -> str:
         """
         Transcreve com alta precisão o texto contido em um recorte de imagem,
-        utilizando dicas do Tesseract e prompts de regras de conformidade.
+        utilizando dicas do Tesseract, idioma do documento e prompts de regras de conformidade.
         """
         ...

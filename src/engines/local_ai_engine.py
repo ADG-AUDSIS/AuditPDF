@@ -21,6 +21,7 @@ from src.config.constants import (
     VLM_MODEL_PATH,
     VLM_MMPROJ_PATH,
     VLM_MIN_FREE_RAM_MB,
+    VLM_OVERHEAD_RAM_MB,
     VLM_CTX,
     resolve_model_path,
     resolve_mmproj_path,
@@ -43,6 +44,19 @@ class VLMUnavailableError(RuntimeError):
 # ==============================================================================
 # Funções Auxiliares Puras (Prontas para Testes Unitários Sem Modelo Carregado)
 # ==============================================================================
+
+
+def get_document_language_spec(lang: str = "por") -> Tuple[str, str]:
+    """
+    Resolve o nome do idioma em inglês (para prompts de sistema) e o marcador
+    de trecho ilegível correspondente ao idioma do documento ('por' ou 'eng').
+    """
+    code = (lang or "por").strip().lower()
+    if code in ("eng", "en", "english"):
+        return ("English", "[illegible]")
+    if code in ("por", "pt", "pt-br", "portuguese"):
+        return ("Brazilian Portuguese (pt-BR)", "[ilegível]")
+    return (code, "[illegible]")
 
 
 def encode_image_to_data_uri(
@@ -409,6 +423,27 @@ class VLMSession:
         except Exception:
             return False
 
+    @staticmethod
+    def estimate_model_ram_mb(
+        model_path: Path,
+        mmproj_path: Path,
+        default_min_mb: float = VLM_MIN_FREE_RAM_MB,
+    ) -> float:
+        """
+        Estima dinamicamente a RAM mínima livre necessária a partir do tamanho real
+        dos arquivos GGUF em disco + overhead de KV cache e tensores de visão.
+        Preserva `default_min_mb` caso os arquivos sejam ausentes ou placeholders de teste (< 10 MB).
+        """
+        try:
+            if model_path.is_file() and mmproj_path.is_file():
+                total_bytes = model_path.stat().st_size + mmproj_path.stat().st_size
+                if total_bytes > 10 * 1024 * 1024:
+                    files_mb = total_bytes / (1024.0 * 1024.0)
+                    return round(files_mb * 1.20 + float(VLM_OVERHEAD_RAM_MB), 1)
+        except Exception:
+            pass
+        return float(default_min_mb)
+
     @classmethod
     def check_availability(
         cls,
@@ -427,6 +462,12 @@ class VLMSession:
         free_ram_mb = MemoryGovernor.get_available_system_ram_mb()
         gpu_supported = cls.detect_gpu_support()
 
+        effective_min_ram = (
+            cls.estimate_model_ram_mb(m_path, p_path, min_free_ram_mb)
+            if float(min_free_ram_mb) == float(VLM_MIN_FREE_RAM_MB)
+            else float(min_free_ram_mb)
+        )
+
         llama_installed = False
         try:
             import llama_cpp  # noqa: F401
@@ -440,6 +481,7 @@ class VLMSession:
                 "model_exists": model_exists,
                 "mmproj_exists": mmproj_exists,
                 "free_ram_mb": free_ram_mb,
+                "required_ram_mb": effective_min_ram,
                 "gpu_supported": gpu_supported,
                 "reason": "Biblioteca llama_cpp não está instalada no ambiente.",
             }
@@ -455,18 +497,20 @@ class VLMSession:
                 "model_exists": model_exists,
                 "mmproj_exists": mmproj_exists,
                 "free_ram_mb": free_ram_mb,
+                "required_ram_mb": effective_min_ram,
                 "gpu_supported": gpu_supported,
                 "reason": f"Arquivos GGUF ausentes: {', '.join(missing)}.",
             }
 
-        if free_ram_mb < min_free_ram_mb:
+        if free_ram_mb < effective_min_ram:
             return {
                 "available": False,
                 "model_exists": model_exists,
                 "mmproj_exists": mmproj_exists,
                 "free_ram_mb": free_ram_mb,
+                "required_ram_mb": effective_min_ram,
                 "gpu_supported": gpu_supported,
-                "reason": f"Memória RAM livre insuficiente ({free_ram_mb:.0f} MB < {min_free_ram_mb:.0f} MB).",
+                "reason": f"Memória RAM livre insuficiente ({free_ram_mb:.0f} MB < {effective_min_ram:.0f} MB).",
             }
 
         return {
@@ -474,6 +518,7 @@ class VLMSession:
             "model_exists": model_exists,
             "mmproj_exists": mmproj_exists,
             "free_ram_mb": free_ram_mb,
+            "required_ram_mb": effective_min_ram,
             "gpu_supported": gpu_supported,
             "reason": "Pronto para inferência multimodal.",
         }
@@ -495,11 +540,16 @@ class VLMSession:
                 f"Pesos do modelo VLM ({self.model_path}) ou projetor multimodal ({self.mmproj_path}) não encontrados."
             )
 
-        # 3. Validação de teto de RAM livre no sistema
+        # 3. Validação adaptativa de RAM livre no sistema conforme tamanho do GGUF
         free_ram = MemoryGovernor.get_available_system_ram_mb()
-        if self.require_available_ram and free_ram < self.min_free_ram_mb:
+        effective_min_ram = (
+            self.estimate_model_ram_mb(self.model_path, self.mmproj_path, self.min_free_ram_mb)
+            if float(self.min_free_ram_mb) == float(VLM_MIN_FREE_RAM_MB)
+            else float(self.min_free_ram_mb)
+        )
+        if self.require_available_ram and free_ram < effective_min_ram:
             raise VLMUnavailableError(
-                f"Memória RAM livre insuficiente ({free_ram:.0f} MB < {self.min_free_ram_mb:.0f} MB)."
+                f"Memória RAM livre insuficiente ({free_ram:.0f} MB < {effective_min_ram:.0f} MB)."
             )
 
         # 4. Medição de consumo de memória pré-carregamento
@@ -574,12 +624,20 @@ class VLMSession:
             self.close()
             raise VLMUnavailableError(f"Erro ao instanciar Llama: {err}") from err
 
-        # 8. Cálculo de consumo RSS alocado e registro no MemoryGovernor
+        # 8. Cálculo de consumo RSS alocado e reserva realista (cobrindo mmap tardio + KV cache)
         rss_after = MemoryGovernor.get_current_rss_mb()
         delta_mb = max(0.0, rss_after - rss_before)
-        self._reserved_mb = delta_mb
-        MemoryGovernor.reserve_model_mb(delta_mb)
-        logger.info(f"Sessão VLM pronta para inferência. RAM reservada: {delta_mb:.1f} MB.")
+        files_mb = 0.0
+        try:
+            total_bytes = self.model_path.stat().st_size + self.mmproj_path.stat().st_size
+            if total_bytes > 10 * 1024 * 1024:
+                files_mb = total_bytes / (1024.0 * 1024.0)
+        except Exception:
+            files_mb = 0.0
+        reserved_mb = round(max(delta_mb, files_mb), 1)
+        self._reserved_mb = reserved_mb
+        MemoryGovernor.reserve_model_mb(reserved_mb)
+        logger.info(f"Sessão VLM pronta para inferência. RAM reservada: {reserved_mb:.1f} MB.")
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
@@ -662,15 +720,15 @@ class VLMSession:
         if self.model is None:
             raise VLMUnavailableError("Sessão VLM não está inicializada.")
 
-        data_uri, orig_w, orig_h = encode_image_to_data_uri(image_rgb, max_megapixels=0.5)
+        data_uri, orig_w, orig_h = encode_image_to_data_uri(image_rgb, max_megapixels=1.0)
 
         system_prompt = (
-            "Você é um detector visual de documentos de processos públicos da CGM-Rio. "
-            "Localize exclusivamente anotações manuscritas, carimbos e assinaturas nesta página. "
-            "Identifique até 5 macro-regiões principais. "
-            "Responda estritamente com um JSON no formato: "
-            '[{"bbox_2d": [x1, y1, x2, y2], "label": "manuscrito|carimbo|assinatura"}] '
-            "onde x1, y1, x2, y2 estão na escala normalizada de 0 a 1000. Não inclua texto explicativo."
+            "You are a visual document layout detector for public audit files. "
+            "Locate ONLY handwritten notes, stamps, and signatures on this page. "
+            "Identify up to 10 main regions. "
+            "Respond strictly with a JSON array in the format: "
+            '[{"bbox_2d": [x1, y1, x2, y2], "label": "handwriting|stamp|signature"}] '
+            "where x1, y1, x2, y2 are normalized coordinates from 0 to 1000. Do not include any explanatory text."
         )
 
         messages = [
@@ -700,49 +758,53 @@ class VLMSession:
         label: str = "impresso",
         rules_prompt: str = "",
         thinking_mode: bool = False,
+        lang: str = "por",
     ) -> str:
         """
         Transcreve com alta precisão o texto visível em um recorte de imagem.
-        Aplica diretrizes da auditoria e aproveita rascunho do Tesseract como âncora contextual.
+        Utiliza instruções em inglês com regra explícita de preservação do idioma do documento.
         """
         if self.model is None:
             raise VLMUnavailableError("Sessão VLM não está inicializada.")
 
         data_uri, _, _ = encode_image_to_data_uri(crop_rgb, max_megapixels=0.6)
+        lang_name, illegible_marker = get_document_language_spec(lang)
 
         system_parts = [
-            "Você é um motor de OCR especialista da CGM-Rio.",
+            "You are a specialist document OCR engine for public audit records.",
+            (
+                f"Language rule: The document is written in {lang_name}. "
+                f"Transcribe verbatim in {lang_name}, preserving original spelling, accents, "
+                "numbers, currency values, and line breaks. Do NOT translate any text."
+            ),
         ]
-        if label == "manuscrito":
+        if label in ("manuscrito", "handwriting"):
             system_parts.append(
-                "Transcreva com extrema atenção e fidelidade o texto manuscrito em caligrafia "
-                "administrativa visível neste recorte (despachos, notas, observações, valores ou datas cursivas). "
-                "Decifre a caligrafia cursiva ou de forma mantendo todas as palavras legíveis e quebras de linha originais."
+                "Transcribe with extreme accuracy the handwritten cursive or block text visible in this crop "
+                "(administrative dispatches, marginal notes, dates, or values), keeping all legible words and original line breaks."
             )
-        elif label == "assinatura":
+        elif label in ("assinatura", "signature"):
             system_parts.append(
-                "Transcreva qualquer nome legível, rubrica identificada ou texto manuscrito "
-                "associado a esta assinatura, preservando quebras de linha."
+                "Transcribe any legible name, identified rubric, or handwritten text associated with this signature, preserving line breaks."
             )
         else:
             system_parts.append(
-                f"Transcreva exatamente o texto visível neste recorte documental ({label}), "
-                "preservando fielmente números, valores, pontuação e quebras de linha."
+                f"Transcribe the exact visible text in this document region ({label}), "
+                "faithfully preserving numbers, values, punctuation, and line breaks."
             )
 
         system_parts.append(
-            "É expressamente proibido o uso de tags HTML (tais como <table>, <tr>, <td>, <br>, <figure>, <img>) "
-            "e blocos Markdown. Retorne exclusivamente o texto transcrito puro."
+            "Do NOT emit HTML tags (such as <table>, <tr>, <td>, <br>, <figure>, <img>) or Markdown code blocks. "
+            "Return ONLY the raw transcribed text."
         )
         system_parts.append(
-            "Se uma palavra for totalmente ilegível, escreva [ilegível]. Não adicione comentários, saudações nem explicações."
+            f"If a word is completely illegible, write {illegible_marker}. Do not add comments, greetings, or explanations."
         )
 
         # Suprime tesseract_hint quando label in ("manuscrito", "assinatura") para evitar ancoragem em ruído do OCR
-        if tesseract_hint and tesseract_hint.strip() and label not in ("manuscrito", "assinatura"):
+        if tesseract_hint and tesseract_hint.strip() and label not in ("manuscrito", "assinatura", "handwriting", "signature"):
             system_parts.append(
-                f"Rascunho preliminar do OCR óptico (pode conter erros de caracteres; "
-                f"corrija apenas o que divergir da imagem):\n{tesseract_hint.strip()}"
+                f"Preliminary optical OCR draft (may contain character errors; fix only what differs from the image):\n{tesseract_hint.strip()}"
             )
         if rules_prompt and rules_prompt.strip():
             system_parts.append(rules_prompt.strip())
@@ -790,6 +852,18 @@ class VLMSession:
         )
         content = response["choices"][0]["message"].get("content", "")
         cleaned = strip_thinking_content(content, thinking_mode=thinking_mode)
+        # Se thinking_mode truncou dentro de <think> retornando vazio, tenta uma vez sem thinking
+        if thinking_mode and not cleaned:
+            logger.info("Transcrição em thinking_mode truncou antes de </think>; repetindo com thinking_mode=False.")
+            retry_max_tokens = max(base_tokens, min(1024, max(tokens_hint * 2, base_tokens)))
+            retry_resp = self.create_chat_completion(
+                messages=messages,
+                max_tokens=retry_max_tokens,
+                temperature=0.0,
+                thinking_mode=False,
+            )
+            retry_content = retry_resp["choices"][0]["message"].get("content", "")
+            cleaned = strip_thinking_content(retry_content, thinking_mode=False)
         sanitized = strip_forbidden_crop_tags(strip_markdown_fences(cleaned))
         return sanitized.strip()
 
@@ -853,23 +927,26 @@ class LocalAIEngine:
         custom_prompt: str = "",
         model_path: Optional[Union[str, Path]] = None,
         thinking_mode: bool = False,
+        lang: str = "por",
     ) -> str:
         """
         Executa transcrição semântica aplicando as diretrizes institucionais do repositório.
         Envia imagem real via Data URI base64 e garante liberação de memória em bloco finally.
         """
+        lang_name, _ = get_document_language_spec(lang)
         active_rules = get_active_prompt_rules()
         system_instructions = "\n".join(
             [f"- {r.get('title', '')}: {r.get('system_prompt', '')}" for r in active_rules]
         )
-        user_content = custom_prompt or "Transcreva com máxima precisão o conteúdo desta página de processo municipal."
+        user_content = custom_prompt or f"Transcribe the full content of this document page with maximum accuracy in {lang_name}."
 
         full_system_prompt = (
-            "Você é o assistente especialista de auditoria da CGM-Rio (Controladoria Geral do Município).\n"
-            "Siga rigorosamente as diretrizes oficiais de transcrição abaixo:\n"
+            "You are a specialist public audit document transcription assistant.\n"
+            f"Language rule: The document language is {lang_name}. Transcribe all text verbatim in {lang_name} without translating headings, terms, stamps, or notes.\n"
+            "Follow these official transcription guidelines strictly:\n"
             f"{system_instructions}\n\n"
-            "Diretriz de formatação: Não emita tags <figure> ou <img>. Transcreva diretamente o conteúdo textual ou tabelas correspondentes em Markdown.\n\n"
-            f"Instrução de trabalho: {user_content}"
+            "Formatting rule: Do NOT emit <figure> or <img> tags. Transcribe textual content and tables directly in clean Markdown.\n\n"
+            f"Task instruction: {user_content}"
         )
 
         m_path = resolve_model_path(model_path)
@@ -935,6 +1012,7 @@ class LocalAIEngine:
         model_path: Optional[Union[str, Path]] = None,
         mmproj_path: Optional[Union[str, Path]] = None,
         thinking_mode: bool = False,
+        lang: str = "por",
     ) -> str:
         """
         Transcreve um documento completo mantendo uma única VLMSession aberta durante todo o job.
@@ -945,22 +1023,25 @@ class LocalAIEngine:
         if not input_file.is_file():
             raise FileNotFoundError(f"Arquivo de documento não encontrado: {input_path}")
 
+        lang_name, _ = get_document_language_spec(lang)
         active_rules = get_active_prompt_rules()
         system_instructions = "\n".join(
             [f"- {r.get('title', '')}: {r.get('system_prompt', '')}" for r in active_rules]
         )
-        user_content = custom_prompt or "Transcreva com máxima precisão o conteúdo desta página de processo municipal."
+        user_content = custom_prompt or f"Transcribe the full content of this document page with maximum accuracy in {lang_name}."
 
         full_system_prompt = (
-            "Você é o assistente especialista de auditoria da CGM-Rio (Controladoria Geral do Município).\n"
-            "Transcreva fielmente o conteúdo do processo, preservando números, datas, carimbos e assinaturas.\n"
+            "You are a specialist public audit document transcription assistant.\n"
+            f"Language rule: The document language is {lang_name}. Transcribe all text verbatim in {lang_name} without translating headings, terms, stamps, or notes.\n"
+            "Faithfully transcribe numbers, dates, stamps, and signatures following these official guidelines:\n"
             f"{system_instructions}\n\n"
-            "Diretriz de formatação: Não emita tags <figure> ou <img>. Transcreva diretamente o conteúdo textual ou tabelas correspondentes em Markdown.\n\n"
-            f"Instrução de trabalho: {user_content}"
+            "Formatting rule: Do NOT emit <figure> or <img> tags. Transcribe textual content and tables directly in clean Markdown.\n\n"
+            f"Task instruction: {user_content}"
         )
 
-        import fitz
-        doc = fitz.open(str(input_file))
+        from src.engines.pdf_structural import PDFStructuralEngine
+
+        doc = PDFStructuralEngine.open_document_as_pdf(str(input_file))
         total_pages = len(doc)
 
         # Seleciona páginas alvo (1-indexed)

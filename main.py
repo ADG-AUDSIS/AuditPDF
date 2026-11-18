@@ -7,15 +7,18 @@ import os
 import logging
 from pathlib import Path
 
+from typing import Optional
 from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontDatabase
 
 from src.config.constants import APP_NAME, APP_VERSION, FONTS_DIR, ICONS_DIR, LOGS_DIR, PACK_CGM_DIR, STYLES_DIR
+from src.core.single_instance import SingleInstanceGuard
 from src.db.schema import initialize_database
 from src.db.seed import seed_database
 from src.ui.main_window import MainWindow
 from src.ui.components.icon_provider import IconProvider
+from src.ui.theme import load_application_fonts, get_theme_stylesheet, DESIGN_TOKENS
 
 # Configuração de Logs Locais (RNF01 / RNF06 - sem telemetria externa)
 LOG_FILE = LOGS_DIR / "auditpdf.log"
@@ -29,83 +32,15 @@ logging.basicConfig(
 )
 logger = logging.getLogger("AuditPDF.Main")
 
-# Design tokens do AuditPDF. Qt QSS não implementa custom properties CSS;
-# load_stylesheet resolve os tokens abaixo antes de aplicar o tema.
-DESIGN_TOKENS = {
-    "@bg-app@": "#f8fafc",
-    "@bg-surface@": "#ffffff",
-    "@bg-elevated@": "#f1f5f9",
-    "@text-primary@": "#172033",
-    "@text-secondary@": "#475569",
-    "@text-muted@": "#64748b",
-    "@primary@": "#3d5a80",
-    "@primary-hover@": "#334d6d",
-    "@primary-pressed@": "#293f59",
-    "@primary-soft@": "#eef3f9",
-    "@primary-border@": "#c7d5e5",
-    "@navy@": "#293241",
-    "@navy-hover@": "#1e2530",
-    "@orange@": "#fc814a",
-    "@orange-soft@": "#fff7ed",
-    "@border-subtle@": "#e2e8f0",
-    "@border-hover@": "#cbd5e1",
-    "@danger@": "#b42318",
-    "@danger-soft@": "#fff1f0",
-    "@danger-border@": "#f2c7c4",
-    "@danger-hover@": "#ffe2df",
-    "@success@": "#15803d",
-    "@success-soft@": "#f0fdf4",
-    "@success-border@": "#bbebc8",
-    "@warning@": "#a84b16",
-    "@warning-soft@": "#fff7ed",
-    "@warning-border@": "#fed7aa",
-    "@scroll-thumb@": "#cbd5e1",
-    "@scroll-thumb-hover@": "#94a3b8",
-    "@control-border@": "#7b8aa0",
-    "@control-border-hover@": "#3d5a80",
-}
-
 def load_cgm_fonts() -> None:
     """Registra as famílias tipográficas institucionais oficiais da CGM-Rio no QFontDatabase."""
-    count = 0
-    if FONTS_DIR.exists():
-        for font_file in FONTS_DIR.glob("**/*.ttf"):
-            if font_file.name.lower() == "glyphlessfont.ttf":
-                continue
-            font_id = QFontDatabase.addApplicationFont(str(font_file))
-            if font_id != -1:
-                count += 1
+    load_application_fonts()
 
-    # Fallback para pasta externa legada caso nenhuma fonte de interface seja encontrada em FONTS_DIR
-    if count == 0:
-        font_root = PACK_CGM_DIR / "fontes"
-        if font_root.exists():
-            for font_file in font_root.glob("**/*.ttf"):
-                font_id = QFontDatabase.addApplicationFont(str(font_file))
-                if font_id != -1:
-                    count += 1
-        else:
-            logger.warning(f"Diretório de fontes não encontrado: {FONTS_DIR} nem {font_root}")
-            return
-
-    logger.info(f"Tipografia CGM carregada com sucesso: {count} variações registradas.")
 
 def load_stylesheet() -> str:
     """Carrega o QSS e resolve seus tokens de design para valores Qt."""
-    qss_path = STYLES_DIR / "theme.qss"
-    if qss_path.exists():
-        try:
-            with open(qss_path, "r", encoding="utf-8") as f:
-                stylesheet = f.read()
-                # Resolve tokens de design estáticos
-                for token, value in DESIGN_TOKENS.items():
-                    stylesheet = stylesheet.replace(token, value)
-                # Resolve token dinâmico de caminho de ícones para o QSS (as_posix para compatibilidade Windows)
-                stylesheet = stylesheet.replace("@icons-dir@", ICONS_DIR.as_posix())
-                return stylesheet
-        except Exception as e:
-            logger.warning(f"Não foi possível carregar theme.qss: {e}")
-    return ""
+    from src.config.settings import settings
+    return get_theme_stylesheet(getattr(settings, "theme", "light"))
 
 def excepthook(exc_type, exc_value, exc_traceback):
     """Interceptador global de exceções para prevenir crash silencioso."""
@@ -126,6 +61,30 @@ def excepthook(exc_type, exc_value, exc_traceback):
 def main():
     sys.excepthook = excepthook
 
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setApplicationVersion(APP_VERSION)
+
+    window: Optional[MainWindow] = None
+
+    def handle_instance_message(message: str) -> None:
+        """Callback acionado quando outra instância tenta ser aberta."""
+        if window is not None:
+            window.showNormal()
+            window.activateWindow()
+            window.raise_()
+            if message and message != "ACTIVATE":
+                p = Path(message)
+                if p.is_file() and p.suffix.lower() == ".pdf":
+                    window.load_pdf_file(str(p.resolve()))
+
+    guard = SingleInstanceGuard()
+    if not guard.try_acquire(handle_instance_message):
+        logger.info("Outra instância já está em execução. Trazendo para o foco.")
+        sys.exit(0)
+
+    app.aboutToQuit.connect(guard.release)
+
     logger.info(f"Iniciando {APP_NAME} v{APP_VERSION}...")
 
     # Inicializa banco SQLite local e sementes das 8 regras institucionais
@@ -136,10 +95,6 @@ def main():
         logger.exception("Falha crítica ao inicializar banco de dados local:")
         print(f"Erro fatal ao abrir banco SQLite: {e}")
         sys.exit(1)
-
-    app = QApplication(sys.argv)
-    app.setApplicationName(APP_NAME)
-    app.setApplicationVersion(APP_VERSION)
 
     # 1. Carrega fontes corporativas da CGM (Barlow Semi Condensed e Hepta Slab)
     load_cgm_fonts()
@@ -156,6 +111,14 @@ def main():
     window = MainWindow()
     window.setWindowIcon(app_icon)
     window.show()
+
+    # Carrega arquivo PDF se passado como argumento na primeira execução
+    for arg in sys.argv[1:]:
+        if not arg.startswith("-"):
+            arg_p = Path(arg)
+            if arg_p.is_file() and arg_p.suffix.lower() == ".pdf":
+                window.load_pdf_file(str(arg_p.resolve()))
+                break
 
     sys.exit(app.exec())
 

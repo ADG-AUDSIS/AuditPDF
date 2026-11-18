@@ -5,17 +5,29 @@ em alta performance para os componentes de visualização e workers de IA.
 (Operações genéricas de edição de documentos foram descontinuadas do escopo).
 AuditPDF - CGM-Rio.
 """
+import io
 import os
 import fitz
 import logging
+from enum import Enum
 from typing import Dict, Optional, Any, List, Tuple
 from pathlib import Path
 from PySide6.QtGui import QPixmap, QImage
 
 from src.utils.image_helpers import pixmap_to_qpixmap, pixmap_to_qimage
-from src.config.constants import DEFAULT_THUMBNAIL_DPI
+from src.config.constants import DEFAULT_THUMBNAIL_DPI, is_image_file
 
 logger = logging.getLogger("AuditPDF.PDFStructural")
+
+
+class PdfAccessStatus(str, Enum):
+    """Estados de acessibilidade e integridade estrutural de um arquivo PDF."""
+    OK = "OK"
+    PASSWORD_REQUIRED = "PASSWORD_REQUIRED"
+    RESTRICTED_PERMISSIONS = "RESTRICTED_PERMISSIONS"
+    CORRUPTED = "CORRUPTED"
+    EMPTY_DOCUMENT = "EMPTY_DOCUMENT"
+
 
 class PDFStructuralEngine:
     """Operações estruturais de alta performance na árvore de objetos de documentos PDF."""
@@ -28,13 +40,206 @@ class PDFStructuralEngine:
         return str(final_path)
 
     @staticmethod
-    def get_document_info(file_path: str) -> Dict[str, Any]:
-        """Extrai metadados essenciais de um documento PDF."""
+    def _build_pdf_bytes_with_pillow(file_path: Path) -> bytes:
+        """
+        Converte uma imagem (simples ou multipágina, incluindo WebP e correção EXIF)
+        para bytes de um documento PDF válido em memória sem alterar o arquivo original.
+        """
+        from PIL import Image, ImageOps, ImageSequence
+
+        pdf_doc = fitz.open()
+        try:
+            with Image.open(file_path) as img:
+                for frame in ImageSequence.Iterator(img):
+                    frame_copy = frame.copy()
+                    frame_norm = ImageOps.exif_transpose(frame_copy)
+
+                    if frame_norm.mode in ("RGBA", "LA") or (
+                        frame_norm.mode == "P" and "transparency" in frame_norm.info
+                    ):
+                        rgba = frame_norm.convert("RGBA")
+                        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                        bg.paste(rgba, mask=rgba.split()[3])
+                        rgb_img = bg
+                    elif frame_norm.mode != "RGB":
+                        rgb_img = frame_norm.convert("RGB")
+                    else:
+                        rgb_img = frame_norm
+
+                    dpi_info = frame.info.get("dpi")
+                    if (
+                        isinstance(dpi_info, tuple)
+                        and len(dpi_info) == 2
+                        and dpi_info[0]
+                        and dpi_info[1]
+                        and float(dpi_info[0]) >= 36.0
+                        and float(dpi_info[1]) >= 36.0
+                    ):
+                        dpi_x, dpi_y = float(dpi_info[0]), float(dpi_info[1])
+                    else:
+                        dpi_x, dpi_y = 96.0, 96.0
+
+                    w_pt = max(1.0, rgb_img.width * 72.0 / dpi_x)
+                    h_pt = max(1.0, rgb_img.height * 72.0 / dpi_y)
+
+                    buf = io.BytesIO()
+                    rgb_img.save(buf, format="PNG")
+                    page = pdf_doc.new_page(width=w_pt, height=h_pt)
+                    page.insert_image(page.rect, stream=buf.getvalue())
+
+            if len(pdf_doc) == 0:
+                raise ValueError(f"Imagem sem quadros válidos: {file_path}")
+            return pdf_doc.tobytes(deflate=True)
+        finally:
+            pdf_doc.close()
+
+    @classmethod
+    def _image_to_pdf_bytes(cls, file_path: Path) -> bytes:
+        """
+        Converte transparentemente arquivo de imagem em bytes PDF em memória.
+        Usa conversão nativa do MuPDF para formatos suportados sem rotação EXIF
+        e recorre ao Pillow para WebP ou normalização de orientação EXIF.
+        """
+        from PIL import Image
+
+        with Image.open(file_path) as img:
+            img.load()
+            exif = img.getexif()
+            orientation = exif.get(274, 1) if exif else 1
+            is_webp = (
+                file_path.suffix.lower() == ".webp"
+                or str(getattr(img, "format", "")).upper() == "WEBP"
+            )
+
+        if is_webp or orientation != 1:
+            return cls._build_pdf_bytes_with_pillow(file_path)
+
+        try:
+            with fitz.open(str(file_path)) as img_doc:
+                if len(img_doc) == 0:
+                    raise ValueError(f"Imagem vazia: {file_path}")
+                return img_doc.convert_to_pdf()
+        except Exception as exc_fitz:
+            logger.debug(
+                f"Fallback para Pillow na conversão de imagem '{file_path.name}': {exc_fitz}"
+            )
+            return cls._build_pdf_bytes_with_pillow(file_path)
+
+    @classmethod
+    def open_document_as_pdf(
+        cls, file_path: str, password: Optional[str] = None
+    ) -> fitz.Document:
+        """
+        Abre um documento PDF ou converte transparentemente uma imagem suportada
+        em um `fitz.Document` PDF válido em memória (sem modificar o arquivo original).
+        """
+        p = Path(file_path)
+        if is_image_file(p):
+            pdf_bytes = cls._image_to_pdf_bytes(p)
+            return fitz.open("pdf", pdf_bytes)
+
+        doc = fitz.open(str(file_path))
+        if not doc.is_pdf:
+            try:
+                pdf_bytes = doc.convert_to_pdf()
+            finally:
+                doc.close()
+            return fitz.open("pdf", pdf_bytes)
+
+        if password and doc.needs_pass:
+            doc.authenticate(password)
+        return doc
+
+    @staticmethod
+    def validate_pdf_access(
+        file_path: str, password: Optional[str] = None
+    ) -> Tuple[PdfAccessStatus, Dict[str, Any]]:
+        """
+        Valida a integridade física, encriptação e permissões de acesso ao PDF ou imagem via MuPDF.
+        Levanta FileNotFoundError se o caminho não existir fisicamente.
+        """
         p = Path(file_path)
         if not p.is_file():
             raise FileNotFoundError(f"Arquivo não encontrado: {file_path}")
 
-        with fitz.open(str(p)) as doc:
+        is_img = is_image_file(p)
+        try:
+            doc = (
+                PDFStructuralEngine.open_document_as_pdf(str(p))
+                if is_img
+                else fitz.open(str(p))
+            )
+        except Exception as e:
+            return (PdfAccessStatus.CORRUPTED, {"error": str(e)})
+
+        try:
+            # 1. Checagem de proteção por senha
+            if doc.needs_pass:
+                if password:
+                    auth_result = doc.authenticate(password)
+                    if auth_result <= 0:
+                        return (
+                            PdfAccessStatus.PASSWORD_REQUIRED,
+                            {"needs_auth": True, "auth_failed": True},
+                        )
+                else:
+                    return (
+                        PdfAccessStatus.PASSWORD_REQUIRED,
+                        {"needs_auth": True},
+                    )
+
+            # 2. Checagem de documento sem páginas
+            if len(doc) == 0:
+                return (PdfAccessStatus.EMPTY_DOCUMENT, {"page_count": 0})
+
+            # 3. Checagem de encriptação / restrições de permissões
+            if doc.is_encrypted:
+                status = (
+                    PdfAccessStatus.RESTRICTED_PERMISSIONS
+                    if not doc.permissions
+                    else PdfAccessStatus.OK
+                )
+                return (
+                    status,
+                    {
+                        "is_encrypted": True,
+                        "permissions": doc.permissions,
+                        "page_count": len(doc),
+                        "is_repaired": getattr(doc, "is_repaired", False),
+                        "is_image": is_img,
+                    },
+                )
+
+            # 4. Documento íntegro e desbloqueado
+            return (
+                PdfAccessStatus.OK,
+                {
+                    "page_count": len(doc),
+                    "is_repaired": getattr(doc, "is_repaired", False),
+                    "is_image": is_img,
+                },
+            )
+        except Exception as e:
+            return (PdfAccessStatus.CORRUPTED, {"error": str(e)})
+        finally:
+            try:
+                doc.close()
+            except Exception:
+                pass
+
+    @staticmethod
+    def get_document_info(file_path: str, password: Optional[str] = None) -> Dict[str, Any]:
+        """Extrai metadados essenciais de um documento PDF ou imagem validando previamente seu acesso."""
+        status, details = PDFStructuralEngine.validate_pdf_access(file_path, password=password)
+        if status == PdfAccessStatus.CORRUPTED:
+            raise ValueError(f"Documento corrompido ou ilegível: {details.get('error', 'desconhecido')}")
+        if status == PdfAccessStatus.PASSWORD_REQUIRED:
+            raise PermissionError("Documento protegido por senha.")
+        if status == PdfAccessStatus.EMPTY_DOCUMENT:
+            raise ValueError("Documento PDF está vazio (0 páginas).")
+
+        p = Path(file_path)
+        with PDFStructuralEngine.open_document_as_pdf(str(p), password=password) as doc:
             return {
                 "file_name": p.name,
                 "file_path": str(p),
@@ -42,13 +247,24 @@ class PDFStructuralEngine:
                 "file_size_bytes": p.stat().st_size,
                 "file_size_mb": round(p.stat().st_size / (1024 * 1024), 2),
                 "is_encrypted": doc.is_encrypted,
+                "access_status": status.value,
                 "metadata": doc.metadata or {},
             }
 
     @staticmethod
+    def render_thumbnail_from_doc(doc: fitz.Document, page_number: int, dpi: int = DEFAULT_THUMBNAIL_DPI) -> QImage:
+        """Renderiza miniatura de página a partir de documento pré-aberto (alta performance em loops)."""
+        idx = page_number - 1
+        if idx < 0 or idx >= len(doc):
+            raise IndexError(f"Página {page_number} fora do intervalo (1 a {len(doc)})")
+        page = doc[idx]
+        pix = page.get_pixmap(dpi=dpi, alpha=False)
+        return pixmap_to_qimage(pix)
+
+    @staticmethod
     def render_thumbnail_qimage(file_path: str, page_number: int, dpi: int = DEFAULT_THUMBNAIL_DPI) -> QImage:
         """Renderiza miniatura de página em 72 DPI como QImage (100% thread-safe para workers)."""
-        with fitz.open(file_path) as doc:
+        with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
             idx = page_number - 1
             if idx < 0 or idx >= len(doc):
                 raise IndexError(f"Página {page_number} fora do intervalo (1 a {len(doc)})")
@@ -59,7 +275,7 @@ class PDFStructuralEngine:
     @staticmethod
     def render_thumbnail(file_path: str, page_number: int, dpi: int = DEFAULT_THUMBNAIL_DPI) -> QPixmap:
         """Renderiza miniatura de página em 72 DPI para o grid."""
-        with fitz.open(file_path) as doc:
+        with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
             idx = page_number - 1
             if idx < 0 or idx >= len(doc):
                 raise IndexError(f"Página {page_number} fora do intervalo (1 a {len(doc)})")
@@ -70,7 +286,7 @@ class PDFStructuralEngine:
     @staticmethod
     def render_page_qimage(file_path: str, page_number: int, zoom: float = 1.0) -> QImage:
         """Renderiza página para o palco A4 central como QImage (100% thread-safe para workers)."""
-        with fitz.open(file_path) as doc:
+        with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
             idx = page_number - 1
             if idx < 0 or idx >= len(doc):
                 raise IndexError(f"Página {page_number} fora do intervalo (1 a {len(doc)})")
@@ -82,7 +298,7 @@ class PDFStructuralEngine:
     @staticmethod
     def render_page(file_path: str, page_number: int, zoom: float = 1.0) -> QPixmap:
         """Renderiza página para o palco A4 central com fator de zoom."""
-        with fitz.open(file_path) as doc:
+        with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
             idx = page_number - 1
             if idx < 0 or idx >= len(doc):
                 raise IndexError(f"Página {page_number} fora do intervalo (1 a {len(doc)})")
@@ -94,7 +310,7 @@ class PDFStructuralEngine:
     @staticmethod
     def extract_text(file_path: str, page_number: Optional[int] = None) -> str:
         """Extrai texto bruto da página selecionada ou do documento integral."""
-        with fitz.open(file_path) as doc:
+        with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
             if page_number is not None:
                 idx = page_number - 1
                 return doc[idx].get_text() if 0 <= idx < len(doc) else ""
@@ -103,7 +319,7 @@ class PDFStructuralEngine:
     @staticmethod
     def extract_page_words(file_path: str, page_number: int) -> List[Dict[str, Any]]:
         """Extrai palavras individuais com caixas delimitadoras e posições estruturais na página."""
-        with fitz.open(file_path) as doc:
+        with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
             if page_number < 1 or page_number > len(doc):
                 return []
             raw_words = doc[page_number - 1].get_text("words")
@@ -124,7 +340,7 @@ class PDFStructuralEngine:
         """Busca ocorrências de texto na página especificada e retorna seus bounding boxes."""
         if not query or not query.strip():
             return []
-        with fitz.open(file_path) as doc:
+        with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
             if page_number < 1 or page_number > len(doc):
                 return []
             rects = doc[page_number - 1].search_for(query.strip())
@@ -140,7 +356,7 @@ class PDFStructuralEngine:
         if not query or not query.strip():
             return []
         results: List[Dict[str, Any]] = []
-        with fitz.open(file_path) as doc:
+        with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
             for idx, page in enumerate(doc):
                 rects = page.search_for(query.strip())
                 for r in rects:

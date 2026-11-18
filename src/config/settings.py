@@ -39,6 +39,15 @@ class UserSettings(BaseModel):
         description="Códigos das regras institucionais ativas"
     )
 
+    # IA Externa e Provedores de API
+    ai_engine_type: str = Field(default="local", description="Motor de IA padrão: 'local' ou 'api'")
+    api_provider_type: str = Field(default="gemini", description="Tipo de provedor: 'gemini', 'openai', 'anthropic', 'ollama', 'custom'")
+    api_base_url: str = Field(default="https://generativelanguage.googleapis.com", description="URL Base da API externa")
+    api_model_name: str = Field(default="gemini-2.5-flash", description="Modelo da API externa (ex: gemini-2.5-flash, gpt-4o-mini, claude-3-5-sonnet-20241022)")
+    api_detected_models: List[str] = Field(default_factory=list, description="Modelos detectados automaticamente para o provedor externo")
+    api_timeout_seconds: int = Field(default=60, description="Timeout em segundos para requisições de API")
+    strict_offline_lock: bool = Field(default=False, description="Travar modo 100% Offline (oculta e desativa qualquer saída para a nuvem)")
+
     def add_recent_file(self, file_path: str) -> None:
         p = str(Path(file_path).resolve())
         if p in self.recent_files:
@@ -90,6 +99,21 @@ class UserSettings(BaseModel):
                     migrated = True
                 elif "nuextract3" in instance.selected_model_path.lower() and instance.vlm_model_variant != "NuExtract3":
                     instance.vlm_model_variant = "NuExtract3"
+                    migrated = True
+
+                # Normaliza identificadores de modelo de API externa (ex: 'Gemini' -> 'gemini-2.5-flash')
+                try:
+                    from src.engines.providers.api_provider import normalize_model_name
+                    if (instance.api_model_name or "").strip().lower() != "auto":
+                        norm_model = normalize_model_name(instance.api_provider_type, instance.api_model_name)
+                        if norm_model != instance.api_model_name:
+                            instance.api_model_name = norm_model
+                            migrated = True
+                except Exception:
+                    pass
+
+                if instance.strict_offline_lock and instance.ai_engine_type != "local":
+                    instance.ai_engine_type = "local"
                     migrated = True
 
                 if migrated:

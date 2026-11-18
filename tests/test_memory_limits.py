@@ -42,6 +42,19 @@ class TestMemoryLimits:
     def test_memory_reclaim_execution(self):
         current_rss, reclaimed = MemoryGovernor.check_and_reclaim()
         assert current_rss > 0
-        # Coleta de lixo forçada não deve levantar erros
+        # Coleta de lixo forçada + store_shrink não deve levantar erros
         after_clean = MemoryGovernor.enforce_clean_cycle()
         assert after_clean > 0
+
+    def test_adaptive_budget_scales_with_vlm_reservation(self, monkeypatch):
+        """O orçamento adaptativo acompanha a reserva do modelo VLM e o total de RAM do host."""
+        monkeypatch.setattr(MemoryGovernor, "get_system_total_ram_mb", lambda: 16384.0)
+        MemoryGovernor.release_model()
+        assert MemoryGovernor.get_adaptive_budget_mb() == float(RAM_HARD_LIMIT_MB)
+
+        MemoryGovernor.reserve_model_mb(3800.0)
+        budget = MemoryGovernor.get_adaptive_budget_mb()
+        assert budget >= float(RAM_HARD_LIMIT_MB) + 3800.0
+        assert budget >= 16384.0 * 0.80 - 1.0
+        MemoryGovernor.release_model()
+        assert MemoryGovernor.get_reserved_model_mb() == 0.0

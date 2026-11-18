@@ -466,3 +466,128 @@ class TestOcrHandwritingInkAndRouting:
         assert merged[0].is_orphan is True
         assert merged[0].block_id == 1  # Bloco preservado e expandido via union
 
+    def test_hybrid_pipeline_forwards_document_lang_to_vlm(self, tmp_path, monkeypatch):
+        """HybridOcrPipeline encaminha `lang` selecionado ao VlmProtocol.transcribe_crop."""
+        monkeypatch.setattr("src.engines.ocr.text_layer.GLYPHLESS_FONT_PATH", Path("nonexistent_font.ttf"))
+
+        captured_langs = []
+
+        class LangAwareVLM:
+            def locate_regions(self, image_rgb):
+                return [VlmRegion(bbox=BBox(80.0, 400.0, 500.0, 480.0), label="manuscrito")]
+
+            def transcribe_crop(self, crop_rgb, tesseract_hint="", label="impresso", rules_prompt="", thinking_mode=False, lang="por"):
+                captured_langs.append(lang)
+                return "Signed by Chief Auditor"
+
+        in_pdf = tmp_path / "lang_in.pdf"
+        out_pdf = tmp_path / "lang_out.pdf"
+        create_two_page_synthetic_pdf(in_pdf)
+
+        pipeline = HybridOcrPipeline(
+            mode="hybrid",
+            lang="eng",
+            vlm=LangAwareVLM(),
+            detect_handwriting=True,
+            auto_deskew=False,
+        )
+        pipeline.run(str(in_pdf), str(out_pdf))
+        assert captured_langs
+        assert all(l == "eng" for l in captured_langs)
+
+    def test_transparent_ocr_on_images_preserves_original_and_outputs_searchable_pdf(self, tmp_path, monkeypatch):
+        """
+        Valida conversão transparente para PDF no motor de OCR para imagens avulsas (.png, .webp e .jpg com EXIF):
+        gera *_pesquisavel.pdf com camada de texto pesquisável sem sobrescrever nem alterar a imagem original.
+        """
+        from src.engines.ocr_engine import OCREngine
+        from src.utils.hasher import compute_file_sha256
+
+        monkeypatch.setattr("src.engines.ocr.text_layer.GLYPHLESS_FONT_PATH", Path("nonexistent_font.ttf"))
+
+        def fake_tesseract(rgb_img, lang="por"):
+            h, w = rgb_img.shape[:2]
+            word = OcrWord(text="AuditoriaTransparente", bbox=BBox(20.0, 20.0, min(260.0, float(w - 10)), 60.0), confidence=98.0)
+            line = OcrLine(words=[word], bbox=word.bbox)
+            return [OcrBlock(block_id=0, lines=[line], bbox=word.bbox)]
+
+        monkeypatch.setattr("src.engines.ocr.pipeline.extract_tesseract_layout", fake_tesseract)
+
+        # 1. PNG padrão (com densidade visual realista para não ser classificada como folha em branco)
+        try:
+            font = ImageFont.truetype("arial.ttf", 32)
+        except Exception:
+            font = ImageFont.load_default()
+
+        png_in = tmp_path / "nota_fiscal.png"
+        img = Image.new("RGB", (600, 400), "white")
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([(20, 20), (580, 380)], outline="black", width=6)
+        draw.text((40, 60), "CGM-Rio Nota Fiscal", fill="black", font=font)
+        draw.line([(40, 140), (520, 140)], fill="black", width=6)
+        img.save(png_in, format="PNG")
+        png_hash_before = compute_file_sha256(str(png_in))
+        png_out = tmp_path / "nota_fiscal_pesquisavel.pdf"
+
+        OCREngine.generate_searchable_pdf(
+            input_path=str(png_in),
+            output_path=str(png_out),
+            mode="fast",
+            auto_deskew=False,
+            enable_osd=False,
+        )
+
+        assert png_in.is_file()
+        assert compute_file_sha256(str(png_in)) == png_hash_before
+        assert png_out.is_file()
+        with fitz.open(str(png_out)) as pdf_doc:
+            assert pdf_doc.is_pdf
+            assert len(pdf_doc) == 1
+            assert "AuditoriaTransparente" in pdf_doc[0].get_text()
+
+        # 2. WEBP (não suportado nativamente por fitz.open direto)
+        webp_in = tmp_path / "despacho.webp"
+        img.save(webp_in, format="WEBP")
+        webp_hash_before = compute_file_sha256(str(webp_in))
+        webp_out = tmp_path / "despacho_pesquisavel.pdf"
+
+        OCREngine.generate_searchable_pdf(
+            input_path=str(webp_in),
+            output_path=str(webp_out),
+            mode="fast",
+            auto_deskew=False,
+            enable_osd=False,
+        )
+
+        assert compute_file_sha256(str(webp_in)) == webp_hash_before
+        assert webp_out.is_file()
+        with fitz.open(str(webp_out)) as pdf_doc:
+            assert pdf_doc.is_pdf
+            assert len(pdf_doc) == 1
+            assert "AuditoriaTransparente" in pdf_doc[0].get_text()
+
+        # 3. JPEG com tag de rotação EXIF (Orientation=6 -> 90 graus)
+        jpg_in = tmp_path / "foto_exif.jpg"
+        exif = Image.Exif()
+        exif[274] = 6  # Rotate 90 CW
+        wide_img = Image.new("RGB", (600, 300), "white")
+        wdraw = ImageDraw.Draw(wide_img)
+        wdraw.rectangle([(20, 20), (580, 280)], outline="black", width=6)
+        wdraw.text((40, 60), "EXIF CGM", fill="black", font=font)
+        wide_img.save(jpg_in, format="JPEG", exif=exif)
+        jpg_out = tmp_path / "foto_exif_pesquisavel.pdf"
+
+        OCREngine.generate_searchable_pdf(
+            input_path=str(jpg_in),
+            output_path=str(jpg_out),
+            mode="fast",
+            auto_deskew=False,
+            enable_osd=False,
+        )
+        with fitz.open(str(jpg_out)) as pdf_doc:
+            assert pdf_doc.is_pdf
+            rect = pdf_doc[0].rect
+            # Após transposição EXIF de 400x200 (90 deg), largura < altura
+            assert rect.height > rect.width
+
+

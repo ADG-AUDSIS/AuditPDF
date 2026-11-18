@@ -1,7 +1,10 @@
 """
-Testes unitários para o validador do algoritmo Módulo 11 da Receita Federal (AuditNER).
+Testes unitários para o validador do algoritmo Módulo 11 da Receita Federal (AuditNER),
+resolução de bounding boxes múltiplos, entidades LGPD e tarjamento digital.
 Garante precisão matemática estrita (SAD v1.0 / RF08).
 """
+import fitz
+import openpyxl
 import pytest
 from src.engines.audit_ner import AuditNER
 
@@ -42,3 +45,50 @@ class TestNERModulo11:
     def test_invalid_cnpjs(self):
         assert AuditNER.validate_cnpj_modulo11("42.498.600/0001-00") is False
         assert AuditNER.validate_cnpj_modulo11("11.111.111/1111-11") is False
+
+    def test_duplicate_occurrences_get_distinct_bboxes_and_extended_patterns(self, tmp_path):
+        """Ocorrências repetidas na mesma folha recebem bboxes distintas; suporta datas por extenso, R$ multilinha e SEI."""
+        pdf_path = tmp_path / "ner_extended.pdf"
+        doc = fitz.open()
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((50, 80), "Valor 1: R$  1.500,00 | CPF Simulado: 123.456.789-00")
+        page.insert_text((50, 180), "Valor 2: R$  1.500,00 | Processo: 01/000.456/2026")
+        page.insert_text((50, 240), "Rio de Janeiro, 15 de março de 2026")
+        page.insert_text((50, 280), "Servidor: Maria Clara Silva | E-mail: maria@rio.rj.gov.br | Tel: (21) 99999-1234")
+        doc.save(str(pdf_path))
+        doc.close()
+
+        allowed = {"CPF", "VALOR_BRL", "DATA", "PROCESSO_SEI", "EMAIL", "TELEFONE", "PESSOA_LGPD"}
+        ents = AuditNER.scan_document(str(pdf_path), allowed_types=allowed, strict_mod11=False)
+
+        valores = [e for e in ents if e.entity_type == "VALOR_BRL"]
+        assert len(valores) == 2
+        assert valores[0].bbox != valores[1].bbox
+        assert valores[0].bbox[1] < valores[1].bbox[1]
+
+        cpfs = [e for e in ents if e.entity_type == "CPF"]
+        assert len(cpfs) == 1
+        assert cpfs[0].is_valid_mod11 is False
+
+        datas = [e for e in ents if e.entity_type == "DATA"]
+        assert any("março" in d.raw_value.lower() for d in datas)
+        assert any(e.entity_type == "PROCESSO_SEI" for e in ents)
+        assert any(e.entity_type == "EMAIL" and e.normalized_value == "maria@rio.rj.gov.br" for e in ents)
+        assert any(e.entity_type == "TELEFONE" for e in ents)
+        assert any(e.entity_type == "PESSOA_LGPD" and "Maria Clara Silva" in e.normalized_value for e in ents)
+
+        # Testa exportação Excel e tarjamento digital LGPD
+        xlsx_out = tmp_path / "ner_out.xlsx"
+        AuditNER.export_entities_to_excel(ents, str(xlsx_out))
+        assert xlsx_out.is_file()
+        wb = openpyxl.load_workbook(str(xlsx_out))
+        assert wb.active.max_row >= len(ents) + 1
+        wb.close()
+
+        redacted_pdf = tmp_path / "redacted.pdf"
+        AuditNER.apply_redactions_to_pdf(str(pdf_path), str(redacted_pdf), ents)
+        assert redacted_pdf.is_file()
+        with fitz.open(str(redacted_pdf)) as r_doc:
+            r_text = r_doc[0].get_text()
+            assert "123.456.789-00" not in r_text
+            assert "maria@rio.rj.gov.br" not in r_text

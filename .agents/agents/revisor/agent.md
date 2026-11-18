@@ -6,10 +6,7 @@ subagent: true
 mainAgent: false
 tools:
   - send_message
-  - view_file
-  - list_dir
-  - find_by_name
-  - grep_search
+  - read_file
 ---
 
 # System Prompt

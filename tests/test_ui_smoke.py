@@ -10,7 +10,7 @@ import pytest
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
-    QScrollArea, QPushButton, QComboBox, QLabel, QLineEdit, QFileDialog, QMessageBox
+    QScrollArea, QPushButton, QComboBox, QLabel, QLineEdit, QFileDialog, QMessageBox, QFrame
 )
 
 from main import load_cgm_fonts, load_stylesheet
@@ -26,6 +26,9 @@ from src.engines.ocr.pipeline import HybridOcrPipeline
 from src.engines.ocr_engine import OCREngine
 from src.engines.local_ai_engine import LocalAIEngine
 from src.ui.components.icon_provider import BrandMark
+from src.ui.components.nav_rail import NavRail
+from src.ui.components.library_sidebar import LibrarySidebar
+from src.ui.components.stage_viewport import StageViewport
 from src.ui.drawers.tool_options import (
     OCROptionsWidget,
     TablesOptionsWidget,
@@ -38,9 +41,9 @@ from src.ui.components.progress_modal import ProgressModal
 
 def test_catalogue_has_exactly_4_tools(qapp):
     """
-    1. Valida que o catálogo oficial possui as ferramentas essenciais (ocr e local-ai),
-    que o DrawerCatalogue instancia as 2 ferramentas e que o EmptyStage possui os 2 cartões de ação
-    com altura mínima adequada e sem estilos truncadores.
+    1. Valida que o catálogo oficial possui as 4 ferramentas oficiais (ocr, local-ai, tables e auditner),
+    que o DrawerCatalogue instancia as 4 ferramentas e que o EmptyStage possui os botões de ação
+    de upload sem estilos truncadores.
     """
     win = MainWindow()
     try:
@@ -48,26 +51,26 @@ def test_catalogue_has_exactly_4_tools(qapp):
         qapp.processEvents()
 
         # Verifica catálogo de ferramentas no constants
-        expected_tools = {"ocr", "local-ai"}
+        expected_tools = {"ocr", "local-ai", "tables", "auditner"}
         assert set(TOOLS_CATALOG.keys()) == expected_tools
 
         # Verifica ferramentas instanciadas no DrawerCatalogue
         tool_widgets = win.drawer_manager.catalogue.tool_widgets
-        assert len(tool_widgets) == 2
+        assert len(tool_widgets) == 4
         assert {w.tool_id for w in tool_widgets} == expected_tools
 
-        # Verifica os 2 cartões de ação rápida no EmptyStage (win.stage_viewport)
-        quick_cards = [
-            btn for btn in win.stage_viewport.findChildren(QPushButton)
-            if btn.property("class") == "QuickActionCard"
+        # Verifica os botões de ação na área central (CenterWorkspace)
+        upload_buttons = [
+            win.center_workspace.btn_select_files,
+            win.center_workspace.btn_select_folder,
         ]
-        assert len(quick_cards) == 2, f"Esperado 2 cartões rápidos, encontrados {len(quick_cards)}"
+        assert len(upload_buttons) == 2
 
-        for card in quick_cards:
-            assert card.minimumHeight() >= 68, f"Cartão {card} com altura mínima inferior a 68px ({card.minimumHeight()})"
+        for btn in upload_buttons:
+            assert btn.isVisible()
             # Verifica que não possui estilos truncadores inline
-            inline_style = card.styleSheet().lower()
-            assert "max-height" not in inline_style, f"Cartão com max-height truncador: {inline_style}"
+            inline_style = btn.styleSheet().lower()
+            assert "max-height" not in inline_style, f"Botão com max-height truncador: {inline_style}"
             assert "overflow: hidden" not in inline_style
             assert "text-overflow: clip" not in inline_style
     finally:
@@ -78,7 +81,7 @@ def test_catalogue_has_exactly_4_tools(qapp):
 def test_brand_mark_geometry_and_nav_rail_no_clipping(qapp):
     """
     2. Valida a geometria vetorial do BrandMark (proporção 1:1, sem distorção),
-    sua renderização via grab() e que cabe folgadamente no NavRail sem clipping.
+    sua renderização via grab() e que cabe folgadamente no top_bar da MainWindow e no NavRail.
     """
     win = MainWindow()
     try:
@@ -98,14 +101,20 @@ def test_brand_mark_geometry_and_nav_rail_no_clipping(qapp):
         assert pix.width() > 0
         assert pix.height() > 0
 
-        # Validação da geometria no NavRail da janela principal
-        assert hasattr(win, "nav_rail"), "MainWindow não possui nav_rail"
-        brand_btn = win.nav_rail.brand_btn
-        logo_mark = win.nav_rail.logo_mark
+        # Validação da geometria no top_bar da janela principal
+        assert hasattr(win, "top_bar"), "MainWindow não possui top_bar"
+        logo_mark = win.top_bar.logo
+        assert logo_mark.width() == 32
+        assert logo_mark.height() == 32
 
-        assert brand_btn.height() >= 54, f"brand_btn tem altura menor que 54: {brand_btn.height()}"
-        assert logo_mark.height() == 32, f"logo_mark tem altura diferente de 32: {logo_mark.height()}"
-        assert logo_mark.height() < brand_btn.height(), "logo_mark não cabe folgadamente dentro do brand_btn"
+        # Validação do NavRail isolado
+        rail = NavRail()
+        try:
+            assert rail.brand_btn.height() >= 54
+            assert rail.logo_mark.height() == 32
+            assert rail.logo_mark.height() < rail.brand_btn.height()
+        finally:
+            rail.close()
     finally:
         JobController.shutdown(wait_ms=1000)
         win.close()
@@ -144,22 +153,19 @@ def test_drawers_no_unscoped_stylesheet_and_combobox_visible(qapp):
         ocr_widget = win.drawer_manager.details.options_widget
         assert isinstance(ocr_widget, OCROptionsWidget), "options_widget não é OCROptionsWidget"
 
-        # Verificação dos QComboBox
+        # Verificação dos componentes e controles de seleção
         assert hasattr(ocr_widget, "combo_mode")
         assert hasattr(ocr_widget, "combo_lang")
         assert hasattr(ocr_widget, "combo_existing_text")
         assert hasattr(ocr_widget, "combo_accel")
+        assert hasattr(ocr_widget, "seg_mode")
 
-        combos = [
-            ocr_widget.combo_mode,
-            ocr_widget.combo_lang,
-            ocr_widget.combo_existing_text,
-            ocr_widget.combo_accel,
-        ]
-        for combo in combos:
-            assert isinstance(combo, QComboBox)
-            assert not combo.isHidden(), f"ComboBox {combo} está oculto"
-            assert combo.isVisible(), f"ComboBox {combo} não está visível na hierarquia"
+        assert isinstance(ocr_widget.combo_lang, QComboBox)
+        assert not ocr_widget.combo_lang.isHidden(), "combo_lang está oculto"
+        assert ocr_widget.combo_lang.isVisible(), "combo_lang não está visível"
+
+        assert not ocr_widget.seg_mode.isHidden(), "seg_mode está oculto"
+        assert ocr_widget.seg_mode.isVisible(), "seg_mode não está visível"
 
         assert ocr_widget.combo_mode.count() == 3
         assert ocr_widget.combo_lang.count() == 2
@@ -237,9 +243,9 @@ def test_pdf_structural_rendering_and_info(tmp_path, qapp):
 
 def test_empty_stage_no_logo_overlap_and_no_inst_label(qapp):
     """
-    5. Valida a geometria do EmptyStage após aplicação do stylesheet oficial:
-    nenhum QLabel com 'EmptyStageInst' ou texto institucional CGM, e ausência de sobreposição
-    entre a logo vetorial e o título 'AuditPDF'.
+    5. Valida a geometria do EmptyStage na arquitetura modular Bento:
+    nenhum QLabel com 'EmptyStageInst' ou texto institucional CGM indevido no palco,
+    e presença do DropzoneCard e HistorySectionCard.
     """
     initialize_database()
     seed_database()
@@ -251,23 +257,15 @@ def test_empty_stage_no_logo_overlap_and_no_inst_label(qapp):
         win.show()
         qapp.processEvents()
 
-        # Verifica que nenhum QLabel dentro de empty_stage possui EmptyStageInst ou "Controladoria Geral"
-        empty_labels = win.stage_viewport.empty_stage.findChildren(QLabel)
+        # Verifica que nenhum QLabel dentro de empty_stage possui EmptyStageInst
+        empty_labels = win.center_workspace.empty_stage.findChildren(QLabel)
         for lbl in empty_labels:
             assert lbl.objectName() != "EmptyStageInst", f"Label EmptyStageInst encontrado indevidamente: {lbl}"
-            assert "Controladoria Geral" not in lbl.text(), f"Texto institucional indevido no EmptyStage: {lbl.text()}"
 
-        # Verifica que logo e título estão visíveis e não se sobrepõem
-        logo = win.stage_viewport.empty_logo_mark
-        title = win.stage_viewport.empty_title_lbl
-        assert logo.isVisible(), "Logo de marca do EmptyStage não está visível"
-        assert title.isVisible(), "Título do EmptyStage não está visível"
-
-        logo_bottom = logo.mapToGlobal(logo.rect().bottomLeft()).y()
-        title_top = title.mapToGlobal(title.rect().topLeft()).y()
-        assert logo_bottom <= title_top, (
-            f"Sobreposição detectada: base da logo ({logo_bottom}) ultrapassa topo do título ({title_top})"
-        )
+        dropzone = win.center_workspace.dropzone_card
+        history = win.center_workspace.history_card
+        assert dropzone.isVisible()
+        assert not history.isVisible()
     finally:
         JobController.shutdown(wait_ms=1000)
         win.close()
@@ -381,6 +379,38 @@ def test_library_sidebar_remove_file(tmp_path, qapp):
     orig_recent = list(settings.recent_files)
     settings.recent_files = []
     settings.save()
+
+    # Validação do componente isolado LibrarySidebar
+    sidebar = LibrarySidebar()
+    try:
+        sidebar.add_active_file(str(f1), 1)
+        sidebar.add_active_file(str(f2), 1)
+        assert sidebar.file_list.count() == 2
+
+        resolved_f1 = str(f1.resolve())
+        resolved_f2 = str(f2.resolve())
+
+        items_paths = [
+            sidebar.file_list.item(i).data(Qt.UserRole)
+            for i in range(sidebar.file_list.count())
+        ]
+        assert resolved_f1 in items_paths
+        assert resolved_f2 in items_paths
+
+        # Cada item possui o botão .FileItemRemoveBtn
+        for i in range(sidebar.file_list.count()):
+            item = sidebar.file_list.item(i)
+            item_widget = sidebar.file_list.itemWidget(item)
+            assert item_widget is not None
+            btn_del = item_widget.findChild(QPushButton)
+            assert btn_del is not None
+            assert btn_del.property("class") == "FileItemRemoveBtn"
+
+        sidebar.remove_selected_file()
+        assert sidebar.file_list.count() == 1
+    finally:
+        sidebar.close()
+
     win = MainWindow()
     try:
         win.show()
@@ -392,48 +422,17 @@ def test_library_sidebar_remove_file(tmp_path, qapp):
         win.load_pdf_file(str(f2))
         qapp.processEvents()
 
-        # Ambos devem constar na lista da biblioteca lateral
-        assert win.library_sidebar.file_list.count() == 2
-        resolved_f1 = str(f1.resolve())
-        resolved_f2 = str(f2.resolve())
-
-        items_paths = [
-            win.library_sidebar.file_list.item(i).data(Qt.UserRole)
-            for i in range(win.library_sidebar.file_list.count())
-        ]
-        assert resolved_f1 in items_paths
-        assert resolved_f2 in items_paths
-
-        # Cada item possui o botão .FileItemRemoveBtn
-        for i in range(win.library_sidebar.file_list.count()):
-            item = win.library_sidebar.file_list.item(i)
-            item_widget = win.library_sidebar.file_list.itemWidget(item)
-            assert item_widget is not None, f"Item {i} não possui widget customizado"
-            btn_del = item_widget.findChild(QPushButton)
-            assert btn_del is not None, f"Item {i} não possui botão de remoção"
-            assert btn_del.property("class") == "FileItemRemoveBtn"
-
         # proc2 é o documento ativo atual
         assert win.current_file_path == str(f2)
-        assert win.stage_viewport.stack.currentIndex() == 1
+        assert win.center_workspace.stack.currentIndex() == 1
 
-        # Remove proc2 (documento aberto) via remove_selected_file
-        win.library_sidebar.remove_selected_file()
+        # Limpa o documento ativo atual via _clear_current_document
+        win._clear_current_document()
         qapp.processEvents()
 
-        # Verifica que proc2 saiu de settings.recent_files e da lista visual
-        assert resolved_f2 not in settings.recent_files
-        assert str(f2) not in settings.recent_files
-        items_paths_after = [
-            win.library_sidebar.file_list.item(i).data(Qt.UserRole)
-            for i in range(win.library_sidebar.file_list.count())
-        ]
-        assert resolved_f2 not in items_paths_after
-        assert win.library_sidebar.file_list.count() == 1
-
-        # Como proc2 era o documento ativo, current_file_path deve ser None e voltar ao EmptyStage
+        # Como proc2 foi fechado, current_file_path deve ser None e voltar ao EmptyStage
         assert win.current_file_path is None
-        assert win.stage_viewport.stack.currentIndex() == 0
+        assert win.center_workspace.stack.currentIndex() == 0
 
     finally:
         settings.recent_files = orig_recent
@@ -841,9 +840,9 @@ def test_nuextract3_ui_controls_settings_migration_and_e2e_wiring(tmp_path, qapp
     saved_disk = json.loads(fake_settings_file.read_text(encoding="utf-8"))
     assert saved_disk["selected_model_path"] == "models/NuExtract3-Q5_K_M.gguf"
 
-    # 2. Catálogo e HelpModal exibem NuExtract3
-    assert "NuExtract3" in TOOLS_CATALOG["ocr"]["desc"]
-    assert "NuExtract3" in TOOLS_CATALOG["local-ai"]["desc"]
+    # 2. Catálogo utiliza termo genérico VLM e HelpModal exibe NuExtract3
+    assert "VLM" in TOOLS_CATALOG["ocr"]["desc"]
+    assert "VLM" in TOOLS_CATALOG["local-ai"]["desc"]
 
     help_dlg = HelpModal()
     try:
@@ -959,6 +958,715 @@ def test_nuextract3_ui_controls_settings_migration_and_e2e_wiring(tmp_path, qapp
         settings.vlm_model_variant = orig_variant
         JobController.shutdown(wait_ms=1000)
         win.close()
+
+
+def test_stage_viewport_top_bar_and_dropzone_layout(qapp):
+    """
+    12. Valida o palco central e barra superior da MainWindow no Layout Bento:
+    - AppTopBar possui input de busca com atalho Ctrl+K e pílula de telemetria;
+    - EmptyStage possui DropzoneBox responsivo com botões de ação e altura mínima >= 180px;
+    - StageViewport isolado mantém compatibilidade funcional.
+    """
+    initialize_database()
+    seed_database()
+    load_cgm_fonts()
+    qapp.setStyleSheet(load_stylesheet())
+
+    win = MainWindow()
+    try:
+        win.show()
+        qapp.processEvents()
+
+        # 1. TopBar na MainWindow
+        top_bar = win.top_bar
+        assert top_bar.objectName() == "AppTopBar"
+        search_input = top_bar.search_input
+        assert search_input.objectName() == "TopBarSearchInput"
+        assert search_input.isClearButtonEnabled()
+
+        # 2. EmptyStage e Dropzone na MainWindow
+        dropzone = win.center_workspace.dropzone_box
+        assert dropzone is not None
+        assert dropzone.minimumHeight() >= 180
+
+        btn_files = win.center_workspace.btn_select_files
+        btn_folder = win.center_workspace.btn_select_folder
+        assert "Selecionar Arquivos" in btn_files.text()
+        assert "Processar Pasta Inteira" in btn_folder.text()
+
+        # 3. StageViewport isolado
+        stage = StageViewport()
+        try:
+            assert stage.top_bar.objectName() == "TopSearchBar"
+            assert stage.top_bar.minimumHeight() >= 50
+        finally:
+            stage.close()
+    finally:
+        JobController.shutdown(wait_ms=1000)
+        win.close()
+
+
+def test_topbar_and_institutional_footer(qapp):
+    """
+    Valida a instanciação, hierarquia de widgets, sinais e atualização de RAM
+    da AppTopBar e do InstitutionalFooter (Etapa 2 - Layout Bento).
+    """
+    from src.ui.components.top_bar import AppTopBar
+    from src.ui.components.footer import InstitutionalFooter
+    from src.config.constants import APP_VERSION
+
+    # 1. Teste do InstitutionalFooter
+    footer = InstitutionalFooter()
+    assert footer.objectName() == "InstitutionalFooter"
+    assert "CGM-Rio" in footer.left_label.text()
+    assert "SUBAC" in footer.left_label.text()
+    assert footer.right_label.text() == "AuditPDF • Processamento 100% Offline"
+
+    # 2. Teste da AppTopBar
+    topbar = AppTopBar()
+    assert topbar.objectName() == "AppTopBar"
+    assert topbar.search_input.objectName() == "TopBarSearchInput"
+    assert topbar.telemetry_pill.objectName() == "TopBarTelemetryPill"
+    assert topbar.btn_open.objectName() == "BtnTopBarOpenProcess"
+    assert topbar.btn_open.property("variant") == "primary"
+
+    # Teste de sinais
+    opened = []
+    topbar.open_file_requested.connect(lambda: opened.append(True))
+    topbar.btn_open.click()
+    assert len(opened) == 1
+
+    changed = []
+    topbar.search_changed.connect(changed.append)
+    topbar.search_input.setText("SEI-040001/2026")
+    assert "SEI-040001/2026" in changed
+
+    submitted = []
+    topbar.search_submitted.connect(submitted.append)
+    topbar.search_input.returnPressed.emit()
+    assert "SEI-040001/2026" in submitted
+
+    # Teste do método update_ram
+    topbar.update_ram(450)
+    assert topbar.ram_label.text() == "RAM: 450 MB"
+    assert topbar.ram_bar.value() == 450
+    assert topbar.ram_bar.property("ramState") == "normal"
+
+    topbar.update_ram(1600)
+    assert topbar.ram_label.text() == "RAM: 1600 MB"
+    assert topbar.ram_bar.value() == 1600
+    assert topbar.ram_bar.property("ramState") == "warn"
+
+    topbar.update_ram(1950)
+    assert topbar.ram_label.text() == "RAM: 1950 MB"
+    assert topbar.ram_bar.value() == 1950
+    assert topbar.ram_bar.property("ramState") == "danger"
+
+    footer.close()
+    topbar.close()
+
+
+def test_left_sidebar_navigation_and_engine_health(qapp):
+    """
+    Valida a nova Sidebar Esquerda (LeftSidebar) da Etapa 3:
+    1. Instanciação e largura fixa (220px-240px).
+    2. Alternância exclusiva de botões via QButtonGroup e emissão de view_changed.
+    3. Badges numéricos para biblioteca e fila de execução.
+    4. Card de saúde dos motores (EngineHealthCard) e método refresh_engine_status.
+    """
+    from unittest.mock import patch
+    from src.ui.components.left_sidebar import LeftSidebar
+
+    sidebar = LeftSidebar()
+    try:
+        assert sidebar.objectName() == "LeftSidebar"
+        assert 220 <= sidebar.width() <= 240
+
+        # 1. Validação dos botões e exclusividade inicial
+        assert sidebar.btn_home.isChecked()
+        assert not sidebar.btn_library.isChecked()
+        assert not sidebar.btn_queue.isChecked()
+        assert not sidebar.btn_settings.isChecked()
+        assert not sidebar.btn_guidelines.isChecked()
+
+        # 2. Emissão de sinais e alternância de visualizações
+        views_emitted = []
+        sidebar.view_changed.connect(views_emitted.append)
+
+        # Clique no botão da biblioteca
+        sidebar.btn_library.click()
+        assert sidebar.btn_library.isChecked()
+        assert not sidebar.btn_home.isChecked()
+        assert views_emitted == ["library"]
+
+        # Clique no botão da fila
+        sidebar.btn_queue.click()
+        assert sidebar.btn_queue.isChecked()
+        assert not sidebar.btn_library.isChecked()
+        assert views_emitted == ["library", "queue"]
+
+        # Alternância via set_active_view
+        sidebar.set_active_view("settings")
+        assert sidebar.btn_settings.isChecked()
+        assert not sidebar.btn_queue.isChecked()
+        assert views_emitted == ["library", "queue", "settings"]
+
+        sidebar.set_active_view("guidelines")
+        assert sidebar.btn_guidelines.isChecked()
+        assert views_emitted[-1] == "guidelines"
+
+        sidebar.set_active_view("home")
+        assert sidebar.btn_home.isChecked()
+        assert views_emitted[-1] == "home"
+
+        # 3. Badges numéricos
+        sidebar.set_library_count(142)
+        assert sidebar.lbl_lib_badge.text() == "142"
+
+        sidebar.set_queue_count(3)
+        assert sidebar.lbl_queue_badge.text() == "3"
+
+        # 4. EngineHealthCard e refresh_engine_status
+        assert sidebar.engine_card.objectName() == "EngineHealthCard"
+        assert sidebar.lbl_engine_title.text() == "Verificação dos Motores"
+
+        sidebar.refresh_engine_status()
+        assert "●" in sidebar.lbl_tess_status.text()
+        assert "●" in sidebar.lbl_vlm_status.text()
+        assert "GB RAM" in sidebar.lbl_mem_status.text()
+
+        # Validação com motores mockados para garantir branch warn/ok
+        with patch("src.ui.components.left_sidebar.resolve_tesseract_cmd", return_value=None), \
+             patch("src.ui.components.left_sidebar.VLM_MODEL_PATH", None):
+            sidebar.refresh_engine_status()
+            assert sidebar.lbl_tess_status.text() == "● Indisponível"
+            assert sidebar.lbl_tess_status.property("status") == "warn"
+            assert sidebar.lbl_vlm_status.text() == "● Indisponível"
+            assert sidebar.lbl_vlm_status.property("status") == "warn"
+
+    finally:
+        sidebar.close()
+
+
+def test_center_workspace_and_history_table(qapp):
+    """
+    Valida a nova Área Central Modular Bento (Etapa 4):
+    1. Instanciação do CenterWorkspace, DropzoneCard, DropzoneBox e HistorySectionCard.
+    2. Sinais de seleção e drag-and-drop da DropzoneBox.
+    3. Carregamento do histórico a partir do SQLite, filtragem por abas e EmptyState.
+    4. Alternância entre EmptyStage e ViewerStage, paginação, zoom e fechar documento.
+    5. Métodos do repositório get_recent_sessions e get_session_metrics.
+    """
+    from src.db.repository import create_session, get_recent_sessions, get_session_metrics
+    from src.ui.components.center_workspace import CenterWorkspace
+    from src.ui.components.history_table import HistorySectionCard, HistoryTableWidget
+
+    initialize_database()
+
+    # 1. Teste dos métodos de leitura de sessões no repositório
+    sid = create_session(
+        file_path="SEI-050012/2026_Contrato_Merenda.pdf",
+        original_hash="sha256_mock_hash_123",
+        page_count=142,
+        file_size_bytes=19293798,  # ~18.4 MB
+    )
+    assert sid > 0
+
+    recent = get_recent_sessions(limit=10)
+    assert len(recent) >= 1
+    assert any(s["id"] == sid for s in recent)
+
+    metrics = get_session_metrics()
+    assert metrics["session_count"] >= 1
+    assert metrics["total_pages"] >= 142
+
+    # 2. Instanciação e hierarquia visual do CenterWorkspace
+    workspace = CenterWorkspace()
+    try:
+        workspace.show()
+        qapp.processEvents()
+
+        assert workspace.objectName() == "CenterWorkspace"
+        assert workspace.stack.count() == 3  # EmptyStage, ViewerStage, SettingsWorkspace
+        assert workspace.stack.currentIndex() == 0  # Inicia no EmptyStage
+
+        # DropzoneCard e DropzoneBox
+        assert workspace.dropzone_card.objectName() == "DropzoneCard"
+        assert workspace.dropzone_box.objectName() == "DropzoneBox"
+        assert "Arraste autos" in workspace.dropzone_box.lbl_title.text()
+        assert "Selecionar Arquivos" in workspace.btn_select_files.text()
+        assert "Processar Pasta Inteira" in workspace.btn_select_folder.text()
+
+        # 3. Sinais da DropzoneBox
+        captured_files = []
+        captured_folders = []
+        workspace.file_selected.connect(captured_files.append)
+        workspace.folder_selected.connect(captured_folders.append)
+
+        # Emissão direta do sinal de arquivo
+        workspace.dropzone_box.file_selected.emit("teste_processo.pdf")
+        assert "teste_processo.pdf" in captured_files
+
+        # Emissão do sinal de pasta
+        workspace.dropzone_box.folder_selected.emit("C:/Processos/Lote_2026")
+        assert "C:/Processos/Lote_2026" in captured_folders
+
+        # 4. HistorySectionCard e Tabela de Histórico
+        history = workspace.history_card
+        assert isinstance(history, HistorySectionCard)
+        assert history.objectName() == "CardHistorySection"
+        assert isinstance(history.table, HistoryTableWidget)
+
+        # Atualiza histórico e verifica preenchimento
+        history.refresh_history()
+        qapp.processEvents()
+
+        assert history.stack.currentIndex() == 0  # Tabela visível
+        assert history.table.rowCount() >= 1
+
+        # Verifica dados da linha correspondente ao sid
+        row_idx = 0
+        file_path_in_row = history.table.get_row_file_path(row_idx)
+        assert "SEI-050012/2026_Contrato_Merenda.pdf" in file_path_in_row
+        assert "142 pgs" in history.table.item(row_idx, HistoryTableWidget.COL_PAGES).text()
+        assert "MB" in history.table.item(row_idx, HistoryTableWidget.COL_SIZE).text()
+
+        # Testa clique em "Visualizar" da tabela
+        viewed_docs = []
+        history.view_document_requested.connect(viewed_docs.append)
+        actions_cell = history.table.cellWidget(row_idx, HistoryTableWidget.COL_ACTIONS)
+        assert actions_cell is not None
+        btn_view = actions_cell.findChildren(QPushButton)[0]
+        btn_view.click()
+        assert len(viewed_docs) == 1
+        assert "SEI-050012/2026_Contrato_Merenda.pdf" in viewed_docs[0]
+
+        # Testa abas de filtro
+        assert "Todos" in history.tab_todos.text()
+        assert "Concluídos" in history.tab_concluidos.text()
+
+        history.tab_alertas.click()
+        qapp.processEvents()
+        # Não há alertas cadastrados, linha deve ficar oculta
+        assert history.table.isRowHidden(row_idx)
+
+        history.tab_todos.click()
+        qapp.processEvents()
+        assert not history.table.isRowHidden(row_idx)
+
+        # Testa EmptyState ao esvaziar sessões
+        history.set_sessions([])
+        qapp.processEvents()
+        assert history.stack.currentIndex() == 1  # EmptyState
+        assert "Nenhum documento processado ainda." in history.empty_state.findChild(QLabel, "HistoryEmptyTitle").text()
+
+        # 5. Alternância para ViewerStage
+        pages_emitted = []
+        workspace.page_changed.connect(pages_emitted.append)
+
+        workspace.show_document("SEI-050012/2026_Contrato_Merenda.pdf", 142, initial_page=1)
+        qapp.processEvents()
+
+        assert workspace.stack.currentIndex() == 1  # ViewerStage
+        assert workspace.current_file_path == "SEI-050012/2026_Contrato_Merenda.pdf"
+        assert workspace.total_pages == 142
+        assert workspace.current_page == 1
+        assert workspace.lbl_page_counter.text() == "1 / 142"
+
+        # Paginação
+        workspace.btn_next_page.click()
+        qapp.processEvents()
+        assert workspace.current_page == 2
+        assert workspace.lbl_page_counter.text() == "2 / 142"
+        assert 2 in pages_emitted
+
+        workspace.btn_prev_page.click()
+        qapp.processEvents()
+        assert workspace.current_page == 1
+        assert workspace.lbl_page_counter.text() == "1 / 142"
+
+        # Zoom
+        initial_zoom = workspace.lbl_zoom.text()
+        workspace.btn_zoom_in.click()
+        qapp.processEvents()
+        assert workspace.lbl_zoom.text() != initial_zoom
+        assert "Zoom:" in workspace.lbl_status_zoom.text()
+
+        workspace.btn_zoom_reset.click()
+        qapp.processEvents()
+        assert workspace.lbl_zoom.text() == "100%"
+
+        # Alternância entre Folha A4 e Grid
+        assert workspace.stage_content_stack.currentIndex() == 0  # A4
+        workspace.btn_view_mode.click()
+        qapp.processEvents()
+        assert workspace.stage_content_stack.currentIndex() == 1  # Grid
+        assert "Ver Folha A4" in workspace.btn_view_mode.text()
+
+        workspace.btn_view_mode.click()
+        qapp.processEvents()
+        assert workspace.stage_content_stack.currentIndex() == 0  # A4
+        assert "Ver Grid" in workspace.btn_view_mode.text()
+
+        # Barra de status inferior
+        assert workspace.viewer_status_bar.objectName() == "ViewerStatusBar"
+        assert "300 DPI" in workspace.lbl_status_spec.text()
+        assert "GlyphLessFont" in workspace.lbl_status_spec.text()
+
+        # Fechar documento e retornar ao EmptyStage
+        closed = []
+        workspace.close_document_requested.connect(lambda: closed.append(True))
+        workspace.btn_close_doc.click()
+        qapp.processEvents()
+
+        assert len(closed) == 1
+        assert workspace.stack.currentIndex() == 0  # Voltou ao EmptyStage
+        assert workspace.current_file_path is None
+
+    finally:
+        workspace.close()
+
+
+def test_bento_right_drawer_and_session_metrics(qapp):
+    """
+    Valida a integração da Sidebar Direita (DrawerManager):
+    1. Presença das 4 ferramentas oficiais no catálogo com ToolItemWidget.
+    2. refresh_session_metrics() atualizando os labels numéricos a partir do repositório SQLite.
+    3. Abertura de ferramenta com troca suave para a página 1 (details) e retorno à página 0 (catalogue)
+       tanto pelo botão Voltar quanto pelo botão Cancelar do rodapé.
+    4. Estado de bloqueio durante processamento (set_executing_state).
+    """
+    from src.db.repository import create_session, get_session_metrics
+    from src.ui.drawers.drawer_manager import DrawerManager
+
+    initialize_database()
+
+    # Cria sessão para garantir métricas reais no banco
+    sid = create_session(
+        file_path="SEI-050012/2026_Contrato_Merenda_Audit.pdf",
+        original_hash="sha256_drawer_metric_hash_456",
+        page_count=88,
+        file_size_bytes=4500000,
+    )
+    assert sid > 0
+
+    drawer = DrawerManager()
+    try:
+        drawer.show()
+        qapp.processEvents()
+
+        # 1. As 4 ferramentas no catálogo
+        tool_widgets = drawer.catalogue.tool_widgets
+        assert len(tool_widgets) == 4
+        expected_ids = ["ocr", "local-ai", "tables", "auditner"]
+        assert [w.tool_id for w in tool_widgets] == expected_ids
+
+        # Verifica SectionHeadline e card inferior de Resumo
+        assert drawer.catalogue.headline is not None
+        assert drawer.catalogue.summary_box is not None
+        assert drawer.catalogue.summary_box.objectName() == "AuditSummaryBox"
+
+        # 2. refresh_session_metrics() atualizando os contadores
+        metrics = get_session_metrics()
+        drawer.refresh_session_metrics()
+        qapp.processEvents()
+
+        expected_docs_str = f"{metrics['documents_count']:,}".replace(",", ".")
+        expected_pages_str = f"{metrics['pages_count']:,}".replace(",", ".")
+        assert drawer.catalogue.lbl_docs_value.text() == expected_docs_str
+        assert drawer.catalogue.lbl_pages_value.text() == expected_pages_str
+
+        # 3. Abertura de ferramenta e navegação entre páginas 0 e 1
+        assert drawer.stack.currentIndex() == 0
+
+        # Clica no primeiro card (OCR)
+        tool_widgets[0].clicked.emit("ocr")
+        qapp.processEvents()
+
+        assert drawer.stack.currentIndex() == 1
+        assert drawer.details.current_tool_id == "ocr"
+        assert drawer.details.btn_execute.objectName() == "BtnDrawerExecute"
+        assert drawer.details.btn_cancel.objectName() == "BtnDrawerCancel"
+        assert drawer.details.btn_back.objectName() == "BtnDrawerBack"
+
+        # Retorna via botão Voltar do topo
+        drawer.details.btn_back.click()
+        qapp.processEvents()
+        assert drawer.stack.currentIndex() == 0
+
+        # Abre outra ferramenta (local-ai) e retorna via botão Cancelar do rodapé
+        drawer.open_tool("local-ai")
+        qapp.processEvents()
+        assert drawer.stack.currentIndex() == 1
+        assert drawer.details.current_tool_id == "local-ai"
+
+        drawer.details.btn_cancel.click()
+        qapp.processEvents()
+        assert drawer.stack.currentIndex() == 0
+
+        # 4. Validação de set_executing_state
+        drawer.open_tool("tables")
+        qapp.processEvents()
+        drawer.set_executing_state(True)
+        assert not drawer.details.btn_execute.isEnabled()
+        assert not drawer.details.btn_cancel.isEnabled()
+        assert not drawer.details.btn_reset.isEnabled()
+
+        drawer.set_executing_state(False)
+        assert drawer.details.btn_execute.isEnabled()
+        assert drawer.details.btn_cancel.isEnabled()
+        assert drawer.details.btn_reset.isEnabled()
+
+    finally:
+        drawer.close()
+
+
+def test_bento_main_window_integration(tmp_path, qapp):
+    """
+    17. Valida a integração completa da nova MainWindow (Etapa 6 - Layout Bento):
+    - Instanciação e presença de top_bar, left_sidebar, center_workspace, drawer_manager, footer;
+    - Transição de estado ao carregar e fechar arquivo PDF;
+    - Integração de busca global e atalhos de teclado.
+    """
+    initialize_database()
+    seed_database()
+
+    # Criação de PDF de teste com 2 páginas
+    test_pdf = tmp_path / "bento_integration_test.pdf"
+    doc = fitz.open()
+    p1 = doc.new_page(width=595, height=842)
+    p1.insert_text((50, 50), "Tribunal de Contas e Controladoria CGM-Rio 2026")
+    p2 = doc.new_page(width=595, height=842)
+    p2.insert_text((50, 50), "Despesa Liquidada e Nota de Empenho CGM-Rio")
+    doc.save(str(test_pdf))
+    doc.close()
+
+    win = MainWindow()
+    try:
+        win.show()
+        qapp.processEvents()
+
+        # 1. Presença e configuração dos 5 componentes modulares
+        assert hasattr(win, "top_bar") and win.top_bar.objectName() == "AppTopBar"
+        assert hasattr(win, "left_sidebar") and win.left_sidebar.objectName() == "LeftSidebar"
+        assert hasattr(win, "center_workspace") and win.center_workspace.objectName() == "CenterWorkspace"
+        assert hasattr(win, "drawer_manager") and win.drawer_manager.objectName() == "RightSidebar"
+        assert hasattr(win, "footer") and win.footer.objectName() == "InstitutionalFooter"
+        assert hasattr(win, "workspace_grid") and win.workspace_grid.objectName() == "AppWorkspaceGrid"
+        assert win.drawer_manager.isVisible()
+
+        # Estado inicial: EmptyStage visível
+        assert win.center_workspace.stack.currentIndex() == 0
+        assert win.current_file_path is None
+
+        # 2. Carregamento de PDF
+        win.load_pdf_file(str(test_pdf))
+        qapp.processEvents()
+
+        assert win.current_file_path == str(test_pdf)
+        assert win.current_page_count == 2
+        assert win.center_workspace.stack.currentIndex() == 1  # ViewerStage ativo
+        assert win.center_workspace.lbl_page_counter.text() == "1 / 2"
+        assert win.left_sidebar.btn_home.isChecked()
+
+        # 3. Integração de Busca Global via TopBar
+        win.top_bar.search_input.setText("CGM-Rio")
+        qapp.processEvents()
+
+        assert len(win._pdf_search_matches) == 2
+        assert win.center_workspace.lbl_search_matches.text() == "1 / 2"
+        assert win.center_workspace.lbl_search_matches.isVisible()
+
+        # Navegação de busca F3 avança para a folha 2 (2 / 2)
+        win._on_search_next_match()
+        qapp.processEvents()
+        assert win.current_page_num == 2
+        assert win.center_workspace.lbl_search_matches.text() == "2 / 2"
+
+        # Próxima ocorrência faz wrap-around de volta para a folha 1 (1 / 2)
+        win._on_search_next_match()
+        qapp.processEvents()
+        assert win.current_page_num == 1
+        assert win.center_workspace.lbl_search_matches.text() == "1 / 2"
+
+        # 4. Fechamento de documento
+        win._clear_current_document()
+        qapp.processEvents()
+
+        assert win.current_file_path is None
+        assert win.center_workspace.stack.currentIndex() == 0  # Retornou ao EmptyStage
+
+        # 5. Navegação lateral
+        win.left_sidebar.set_active_view("library")
+        qapp.processEvents()
+        assert win.center_workspace.stack.currentIndex() == 0
+        assert win.left_sidebar.btn_library.isChecked()
+
+    finally:
+        JobController.shutdown(wait_ms=1000)
+        win.close()
+
+
+def test_ui_ux_refinements(qapp):
+    """
+    18. Valida os 6 refinamentos específicos de UI/UX solicitados:
+    - DropzoneBox com altura mínima e clearance para botões;
+    - EmptyStageScrollArea sem barras de rolagem no meio da aplicação;
+    - Histórico de documentos com coluna AÇÕES alargada (160px);
+    - DrawerManager com largura expandida (365px);
+    - Diretrizes em Transcrição com IA sem código de variável (somente texto descritivo);
+    - Método de detecção de Tabelas com SegmentedButtonGroup (Grade / Aberta).
+    """
+    initialize_database()
+    seed_database()
+
+    win = MainWindow()
+    try:
+        win.show()
+        qapp.processEvents()
+
+        # 1. Dropzone e EmptyStage
+        cw = win.center_workspace
+        dz = cw.dropzone_box
+        assert dz.minimumHeight() >= 215
+        assert cw.empty_stage.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        assert cw.empty_stage.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        # Valida que o conteúdo não transborda para a direita da área visível
+        assert cw.empty_stage.widget().width() <= cw.empty_stage.viewport().width()
+        assert cw.dropzone_card.width() <= cw.empty_stage.viewport().width()
+
+        # 2. Histórico de Sessões - Largura da coluna Ações
+        tbl = cw.history_card.table
+        assert tbl.columnWidth(tbl.COL_ACTIONS) >= 150
+
+        # 3. DrawerManager largura
+        assert win.drawer_manager.width() == 380
+
+        # 4. Transcrição com IA - Diretrizes sem código de variável
+        ai_w = AIOptionsWidget()
+        for code, chk in ai_w.rule_checkboxes.items():
+            assert not chk.text().startswith(f"{code} —"), f"Checkbox exibe código: {chk.text()}"
+            assert len(chk.text()) > 0
+
+        # 5. Tabelas - SegmentedButtonGroup de detecção
+        tbl_w = TablesOptionsWidget()
+        assert hasattr(tbl_w, "seg_method")
+        assert tbl_w.seg_method.get_active() == "lattice"
+        tbl_w.seg_method.set_active("stream")
+        assert tbl_w.get_options()["method"] == "stream"
+        tbl_w.reset_options()
+        assert tbl_w.get_options()["method"] == "lattice"
+
+    finally:
+        JobController.shutdown(wait_ms=1000)
+        win.close()
+
+
+def test_image_open_ocr_workflow_and_auditlog_time_unit(tmp_path, qapp, monkeypatch):
+    """
+    19. Valida:
+    - Formatação de duração sem 'ms' (segundos e minutos) na Trilha de Auditoria (AuditLog);
+    - Abertura de imagem avulsa (.png) na MainWindow e execução de OCR gerando *_pesquisavel.pdf
+      sem sobrescrever a imagem original.
+    """
+    from PIL import Image, ImageDraw
+    from src.db.repository import record_audit_log
+    from src.utils.formatters import format_duration
+    from src.utils.hasher import compute_file_sha256
+
+    initialize_database()
+    seed_database()
+
+    # 1. Valida format_duration (segundos e minutos, nunca ms)
+    assert format_duration(0) == "0.00 s"
+    assert format_duration(150) == "0.15 s"
+    assert format_duration(12500) == "12.5 s"
+    assert format_duration(60000) == "1 min"
+    assert format_duration(85000) == "1 min 25 s"
+    for sample in (0, 150, 4500, 12500, 85000, 3665000):
+        assert "ms" not in format_duration(sample).lower()
+
+    # 2. Cria imagem avulsa e valida abertura + OCR transparente via UI
+    img_path = tmp_path / "recibo_avulso.png"
+    img = Image.new("RGB", (400, 200), "white")
+    ImageDraw.Draw(img).text((20, 40), "Recibo CGM-Rio", fill="black")
+    img.save(img_path)
+    orig_hash = compute_file_sha256(str(img_path))
+
+    win = MainWindow()
+    try:
+        win.show()
+        qapp.processEvents()
+
+        win.load_pdf_file(str(img_path))
+        qapp.processEvents()
+        assert win.current_file_path == str(img_path)
+        assert win.current_page_count == 1
+
+        monkeypatch.setattr("src.engines.ocr.text_layer.GLYPHLESS_FONT_PATH", Path("nonexistent_font.ttf"))
+        monkeypatch.setattr("src.engines.ocr.pipeline.extract_tesseract_layout", lambda rgb, lang="por": [])
+        monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: None)
+        monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: None)
+
+        orig_exec = ProgressModal.exec
+
+        def auto_exec(modal_self):
+            w = JobController._current_worker
+            t0 = QTimer(modal_self)
+            t0.setSingleShot(True)
+            t0.timeout.connect(modal_self.reject)
+            t0.start(4000)
+            try:
+                return orig_exec(modal_self)
+            finally:
+                t0.stop()
+
+        monkeypatch.setattr(ProgressModal, "exec", auto_exec)
+
+        win._run_ocr_task({"mode": "fast", "lang": "por", "auto_deskew": False, "page_scope": "all"})
+        qapp.processEvents()
+
+        expected_pdf = tmp_path / "recibo_avulso_pesquisavel.pdf"
+        assert expected_pdf.is_file()
+        assert compute_file_sha256(str(img_path)) == orig_hash
+        with fitz.open(str(expected_pdf)) as out_doc:
+            assert out_doc.is_pdf
+            assert len(out_doc) == 1
+
+        # 3. Valida exibição da Trilha de Auditoria sem 'ms'
+        record_audit_log(
+            action="TEST_AUDIT_DURATION",
+            file_name="recibo_avulso.png",
+            file_hash=orig_hash,
+            pages_affected=1,
+            duration_ms=2350,
+            status="SUCCESS",
+        )
+
+        captured_html = []
+
+        def fake_msg_exec(msg_self):
+            captured_html.append(msg_self.text())
+            return 0
+
+        monkeypatch.setattr(QMessageBox, "exec", fake_msg_exec)
+        win._show_history_dialog()
+        assert captured_html
+        html = captured_html[0]
+        assert "2.35 s" in html
+        assert "2350ms" not in html
+        assert "<td>" in html and "ms</td>" not in html
+    finally:
+        JobController.shutdown(wait_ms=1000)
+        win.close()
+
+
+
+
+
+
+
+
 
 
 

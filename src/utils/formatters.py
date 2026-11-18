@@ -3,7 +3,7 @@ Formatadores contábeis, tratamento de moedas brasileiras e máscaras fiscais.
 AuditPDF - CGM-Rio.
 """
 import re
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Union
 
 def parse_brazilian_currency_to_float(raw_text: str) -> Optional[float]:
     """
@@ -93,3 +93,25 @@ def format_cnpj(cnpj: str) -> str:
     if len(nums) == 14:
         return f"{nums[:2]}.{nums[2:5]}.{nums[5:8]}/{nums[8:12]}-{nums[12:]}"
     return cnpj
+
+
+def format_duration(duration_ms: Optional[Union[int, float]]) -> str:
+    """
+    Formata uma duração em milissegundos para segundos (s) ou minutos (min),
+    nunca exibindo 'ms'.
+    """
+    if duration_ms is None or duration_ms <= 0:
+        return "0.00 s"
+    seconds = float(duration_ms) / 1000.0
+    if seconds < 10.0:
+        return f"{seconds:.2f} s"
+    if seconds < 59.95:
+        return f"{seconds:.1f} s"
+    total_seconds = int(round(seconds))
+    minutes, rem_seconds = divmod(total_seconds, 60)
+    if minutes < 60:
+        return f"{minutes} min" if rem_seconds == 0 else f"{minutes} min {rem_seconds:02d} s"
+    hours, rem_minutes = divmod(minutes, 60)
+    if rem_seconds == 0:
+        return f"{hours} h {rem_minutes:02d} min"
+    return f"{hours} h {rem_minutes:02d} min {rem_seconds:02d} s"

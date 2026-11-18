@@ -1,0 +1,681 @@
+"""
+Área Central Modular Bento (CenterWorkspace).
+Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
+Design System Institucional e Arquitetura Bento (100% Offline).
+"""
+import logging
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Union
+
+from PySide6.QtCore import Qt, Signal, QSize
+from PySide6.QtGui import QFont, QFontMetrics, QImage, QPixmap
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from src.config.settings import settings
+from src.engines.audit_ner import NEREntity
+from src.ui.components.a4_viewer import A4DocumentViewer
+from src.ui.components.history_table import HistorySectionCard, SectionHeadline
+from src.ui.components.icon_provider import IconProvider
+from src.ui.components.markdown_viewer import MarkdownDocumentViewer
+from src.ui.components.page_grid import PageGridWorkspace
+from src.ui.components.settings_workspace import SettingsWorkspace
+
+logger = logging.getLogger("AuditPDF.CenterWorkspace")
+
+
+class DropzoneBox(QFrame):
+    """
+    Box tracejado de arrastar e soltar (Dropzone) com feedback visual de hover/dragover
+    e botões de ação para seleção individual de arquivos ou pastas inteiras.
+    """
+
+    file_selected = Signal(str)
+    folder_selected = Signal(str)
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("DropzoneBox")
+        self.setProperty("class", "DropzoneBox")
+        self.setProperty("dragover", False)
+        self.setAcceptDrops(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.setMinimumHeight(215)
+
+        self._init_ui()
+
+    def _init_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(10)
+
+        # 1. Ícone circular vetorial
+        icon_wrap = QFrame(self)
+        icon_wrap.setObjectName("DropzoneIconWrap")
+        icon_wrap.setProperty("class", "DropzoneIconWrap")
+        icon_wrap.setFixedSize(52, 52)
+
+        icon_layout = QVBoxLayout(icon_wrap)
+        icon_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon_layout.setContentsMargins(0, 0, 0, 0)
+
+        self.dropzone_icon_lbl = QLabel(icon_wrap)
+        self.dropzone_icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon_color = "#aab9cf" if getattr(settings, "theme", "light") == "dark" else "#3d5a80"
+        self.dropzone_icon_lbl.setPixmap(IconProvider.get_pixmap("upload-arrow", color=icon_color, size=26))
+        icon_layout.addWidget(self.dropzone_icon_lbl)
+        layout.addWidget(icon_wrap, 0, Qt.AlignmentFlag.AlignCenter)
+
+        # 2. Título de ação
+        self.lbl_title = QLabel("Arraste autos de processo, PDFs ou imagens aqui", self)
+        self.lbl_title.setObjectName("DropzoneTitle")
+        self.lbl_title.setProperty("class", "DropzoneTitle")
+        self.lbl_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.lbl_title)
+
+        # 3. Subtítulo institucional
+        self.lbl_subtitle = QLabel(
+            "Suporte a PDF (digital ou escaneado), Imagens (PNG, JPEG, TIFF, BMP, WEBP) e Markdown (.md) • Lotes de até 5.000 páginas",
+            self,
+        )
+        self.lbl_subtitle.setObjectName("DropzoneSubtitle")
+        self.lbl_subtitle.setProperty("class", "DropzoneSubtitle")
+        self.lbl_subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_subtitle.setWordWrap(True)
+        layout.addWidget(self.lbl_subtitle)
+
+        # 4. Botões de Ação
+        actions_box = QWidget(self)
+        actions_box.setObjectName("DropzoneActions")
+        actions_box.setMinimumHeight(44)
+        actions_layout = QHBoxLayout(actions_box)
+        actions_layout.setContentsMargins(0, 4, 0, 4)
+        actions_layout.setSpacing(12)
+        actions_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.btn_select_files = QPushButton(" Selecionar Arquivos", actions_box)
+        self.btn_select_files.setObjectName("BtnSelectFiles")
+        self.btn_select_files.setProperty("class", "BtnDropzonePrimary")
+        self.btn_select_files.setIcon(IconProvider.get_icon("file-up", color="#293241", size=15))
+        self.btn_select_files.setIconSize(QSize(15, 15))
+        self.btn_select_files.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_select_files.clicked.connect(self._browse_file)
+        actions_layout.addWidget(self.btn_select_files)
+
+        self.btn_select_folder = QPushButton(" Processar Pasta Inteira", actions_box)
+        self.btn_select_folder.setObjectName("BtnSelectFolder")
+        self.btn_select_folder.setProperty("class", "BtnDropzoneSecondary")
+        self.btn_select_folder.setIcon(IconProvider.get_icon("folder-plus", color="#3d5a80", size=15))
+        self.btn_select_folder.setIconSize(QSize(15, 15))
+        self.btn_select_folder.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_select_folder.clicked.connect(self._browse_folder)
+        actions_layout.addWidget(self.btn_select_folder)
+
+        layout.addWidget(actions_box)
+
+    def _browse_file(self) -> None:
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Selecionar Documento PDF, Imagem ou Markdown",
+            "",
+            "Arquivos Suportados (*.pdf *.png *.jpg *.jpeg *.tif *.tiff *.bmp *.webp *.md *.markdown);;Todos os Arquivos (*.*)",
+        )
+        if file_path:
+            self.file_selected.emit(file_path)
+
+    def _browse_folder(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Selecionar Pasta de Processos e Documentos")
+        if folder:
+            self.folder_selected.emit(folder)
+
+    def mousePressEvent(self, event) -> None:
+        # Clique na área do box abre o seletor de arquivos
+        if event.button() == Qt.MouseButton.LeftButton:
+            child = self.childAt(event.pos())
+            if not isinstance(child, QPushButton):
+                self._browse_file()
+                return
+        super().mousePressEvent(event)
+
+    def dragEnterEvent(self, event) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+            self.setProperty("dragover", True)
+            self.style().unpolish(self)
+            self.style().polish(self)
+
+    def dragLeaveEvent(self, event) -> None:
+        self.setProperty("dragover", False)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def dropEvent(self, event) -> None:
+        self.setProperty("dragover", False)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        urls = event.mimeData().urls()
+        if urls:
+            f_path = urls[0].toLocalFile()
+            if f_path:
+                self.file_selected.emit(f_path)
+
+
+class DropzoneCard(QFrame):
+    """Card Bento de Upload contendo cabeçalho e DropzoneBox."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("DropzoneCard")
+        self.setProperty("class", "BentoCard")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(12)
+
+        self.headline = SectionHeadline("UPLOAD DE PROCESSOS E DOCUMENTOS", self)
+        layout.addWidget(self.headline)
+
+        self.dropzone_box = DropzoneBox(self)
+        layout.addWidget(self.dropzone_box)
+
+
+class CenterWorkspace(QWidget):
+    """
+    Área Central Modular Bento conforme especificação da Etapa 4 e protótipo layout_1_modular_bento.html.
+    Gerencia QStackedWidget alternando entre EmptyStage (Dropzone + Histórico Recente)
+    e ViewerStage (Toolbar superior, Palco A4, Grade de Miniaturas e Barra de Status inferior).
+    """
+
+    file_selected = Signal(str)
+    folder_selected = Signal(str)
+    close_document_requested = Signal()
+    page_changed = Signal(int)
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("CenterWorkspace")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+        self.current_file_path: Optional[str] = None
+        self.total_pages: int = 0
+        self.current_page: int = 1
+        self._full_doc_title: str = "Nenhum documento aberto"
+
+        self._init_ui()
+
+    def _init_ui(self) -> None:
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        self.stack = QStackedWidget(self)
+        self.stack.setObjectName("CenterWorkspaceStack")
+
+        # Página 0: EmptyStage (Dropzone + Histórico Recente)
+        self.empty_stage = self._create_empty_stage()
+        self.stack.addWidget(self.empty_stage)
+
+        # Página 1: ViewerStage (Visualizador Completo)
+        self.viewer_stage = self._create_viewer_stage()
+        self.stack.addWidget(self.viewer_stage)
+
+        # Página 2: SettingsStage (Central de Configurações Locais)
+        self.settings_workspace = SettingsWorkspace(self)
+        self.stack.addWidget(self.settings_workspace)
+
+        main_layout.addWidget(self.stack)
+
+    # -------------------------------------------------------------------------
+    # Página 0: EmptyStage
+    # -------------------------------------------------------------------------
+    def _create_empty_stage(self) -> QScrollArea:
+        scroll = QScrollArea(self)
+        scroll.setObjectName("EmptyStageScrollArea")
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+
+        container = QWidget()
+        container.setObjectName("EmptyStageContent")
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(14)
+
+        # 1. Card de Dropzone centralizado
+        self.dropzone_card = DropzoneCard(container)
+        self.dropzone_box = self.dropzone_card.dropzone_box
+        self.btn_select_files = self.dropzone_box.btn_select_files
+        self.btn_select_folder = self.dropzone_box.btn_select_folder
+
+        # Conecta sinais da dropzone aos sinais públicos
+        self.dropzone_box.file_selected.connect(self.file_selected.emit)
+        self.dropzone_box.folder_selected.connect(self.folder_selected.emit)
+
+        layout.addStretch(1)
+        layout.addWidget(self.dropzone_card, alignment=Qt.AlignCenter)
+        layout.addStretch(1)
+
+        # 2. Card de Histórico Recente de Documentos (mantido oculto para compatibilidade)
+        self.history_card = HistorySectionCard(container)
+        self.history_card.view_document_requested.connect(self.file_selected.emit)
+        self.history_card.hide()
+
+        scroll.setWidget(container)
+        return scroll
+
+    # -------------------------------------------------------------------------
+    # Página 1: ViewerStage
+    # -------------------------------------------------------------------------
+    def _create_viewer_stage(self) -> QWidget:
+        widget = QWidget(self)
+        widget.setObjectName("CenterViewerStage")
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        # 1. Toolbar superior do documento
+        self.viewer_toolbar = QWidget(widget)
+        self.viewer_toolbar.setObjectName("ViewerToolbar")
+        self.viewer_toolbar.setMinimumHeight(46)
+        self.viewer_toolbar.setMaximumHeight(52)
+
+        tb_layout = QHBoxLayout(self.viewer_toolbar)
+        tb_layout.setContentsMargins(14, 6, 14, 6)
+        tb_layout.setSpacing(8)
+
+        # Metadados do documento
+        self.lbl_doc_title = QLabel("Nenhum arquivo carregado", self.viewer_toolbar)
+        self.lbl_doc_title.setObjectName("DocTitle")
+        self.lbl_doc_title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.lbl_doc_title.setFont(QFont("Barlow Semi Condensed", 11, QFont.Weight.Bold))
+        tb_layout.addWidget(self.lbl_doc_title, stretch=1)
+
+        self.lbl_search_matches = QLabel("", self.viewer_toolbar)
+        self.lbl_search_matches.setObjectName("ViewerSearchMatches")
+        self.lbl_search_matches.setProperty("class", "SearchMatchBadge")
+        self.lbl_search_matches.setVisible(False)
+        tb_layout.addWidget(self.lbl_search_matches)
+
+        self.badge_status = QLabel("Pronto", self.viewer_toolbar)
+        self.badge_status.setProperty("class", "BadgeSuccess")
+        tb_layout.addWidget(self.badge_status)
+
+        # Paginação (< e >)
+        self.btn_prev_page = QPushButton(self.viewer_toolbar)
+        self.btn_prev_page.setProperty("class", "ViewerBtnIcon")
+        self.btn_prev_page.setFixedSize(30, 30)
+        self.btn_prev_page.setIcon(IconProvider.get_icon("chevron-left", color="#293241", size=15))
+        self.btn_prev_page.setIconSize(QSize(15, 15))
+        self.btn_prev_page.setToolTip("Página Anterior")
+        self.btn_prev_page.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_prev_page.clicked.connect(self._prev_page)
+        tb_layout.addWidget(self.btn_prev_page)
+
+        self.lbl_page_counter = QLabel("0 / 0", self.viewer_toolbar)
+        self.lbl_page_counter.setProperty("class", "PageBadge")
+        self.lbl_page_counter.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        tb_layout.addWidget(self.lbl_page_counter)
+
+        self.btn_next_page = QPushButton(self.viewer_toolbar)
+        self.btn_next_page.setProperty("class", "ViewerBtnIcon")
+        self.btn_next_page.setFixedSize(30, 30)
+        self.btn_next_page.setIcon(IconProvider.get_icon("chevron-right", color="#293241", size=15))
+        self.btn_next_page.setIconSize(QSize(15, 15))
+        self.btn_next_page.setToolTip("Próxima Página")
+        self.btn_next_page.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_next_page.clicked.connect(self._next_page)
+        tb_layout.addWidget(self.btn_next_page)
+
+        div1 = QFrame(self.viewer_toolbar)
+        div1.setProperty("class", "ViewerDivider")
+        tb_layout.addWidget(div1)
+
+        # Zoom (-, 100%, +, reset)
+        self.btn_zoom_out = QPushButton(self.viewer_toolbar)
+        self.btn_zoom_out.setProperty("class", "ViewerBtnIcon")
+        self.btn_zoom_out.setFixedSize(30, 30)
+        self.btn_zoom_out.setIcon(IconProvider.get_icon("zoom-out", color="#293241", size=15))
+        self.btn_zoom_out.setIconSize(QSize(15, 15))
+        self.btn_zoom_out.setToolTip("Diminuir Zoom (-)")
+        self.btn_zoom_out.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_zoom_out.clicked.connect(self._zoom_out)
+        tb_layout.addWidget(self.btn_zoom_out)
+
+        self.lbl_zoom = QLabel("100%", self.viewer_toolbar)
+        self.lbl_zoom.setProperty("class", "ZoomBadge")
+        self.lbl_zoom.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        tb_layout.addWidget(self.lbl_zoom)
+
+        self.btn_zoom_in = QPushButton(self.viewer_toolbar)
+        self.btn_zoom_in.setProperty("class", "ViewerBtnIcon")
+        self.btn_zoom_in.setFixedSize(30, 30)
+        self.btn_zoom_in.setIcon(IconProvider.get_icon("zoom-in", color="#293241", size=15))
+        self.btn_zoom_in.setIconSize(QSize(15, 15))
+        self.btn_zoom_in.setToolTip("Aumentar Zoom (+)")
+        self.btn_zoom_in.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_zoom_in.clicked.connect(self._zoom_in)
+        tb_layout.addWidget(self.btn_zoom_in)
+
+        self.btn_zoom_reset = QPushButton(self.viewer_toolbar)
+        self.btn_zoom_reset.setProperty("class", "ViewerBtnIcon")
+        self.btn_zoom_reset.setFixedSize(30, 30)
+        self.btn_zoom_reset.setIcon(IconProvider.get_icon("maximize-2", color="#293241", size=14))
+        self.btn_zoom_reset.setIconSize(QSize(14, 14))
+        self.btn_zoom_reset.setToolTip("Restaurar Zoom Padrão (100%)")
+        self.btn_zoom_reset.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_zoom_reset.clicked.connect(self._zoom_reset)
+        tb_layout.addWidget(self.btn_zoom_reset)
+
+        div2 = QFrame(self.viewer_toolbar)
+        div2.setProperty("class", "ViewerDivider")
+        tb_layout.addWidget(div2)
+
+        # Botão Ver Grid / Ver Folha A4
+        self.btn_view_mode = QPushButton(" Ver Grid", self.viewer_toolbar)
+        self.btn_view_mode.setObjectName("BtnViewMode")
+        self.btn_view_mode.setIcon(IconProvider.get_icon("grid", color="#3d5a80", size=15))
+        self.btn_view_mode.setIconSize(QSize(15, 15))
+        self.btn_view_mode.setMinimumHeight(32)
+        self.btn_view_mode.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_view_mode.clicked.connect(self._toggle_view_mode)
+        tb_layout.addWidget(self.btn_view_mode)
+
+        # Botão Fechar Documento (apenas ícone X vermelho, sem texto, conforme protótipo)
+        self.btn_close_doc = QPushButton("", self.viewer_toolbar)
+        self.btn_close_doc.setObjectName("BtnCloseDocument")
+        self.btn_close_doc.setProperty("class", "ViewerBtnDanger")
+        self.btn_close_doc.setIcon(IconProvider.get_icon("x", color="#e53e3e", size=14))
+        self.btn_close_doc.setIconSize(QSize(14, 14))
+        self.btn_close_doc.setFixedSize(28, 28)
+        self.btn_close_doc.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_close_doc.setToolTip("Fechar este documento e voltar à tela inicial")
+        self.btn_close_doc.clicked.connect(self._on_close_document_clicked)
+        tb_layout.addWidget(self.btn_close_doc)
+
+        layout.addWidget(self.viewer_toolbar)
+
+        # 2. Stack de Visualização: Palco A4 vs Grid de Miniaturas vs Markdown
+        self.stage_content_stack = QStackedWidget(widget)
+        self.stage_content_stack.setObjectName("StageContentStack")
+
+        self.a4_viewer = A4DocumentViewer(self.stage_content_stack)
+        self.a4_viewer.zoom_changed.connect(self._on_a4_zoom_changed)
+        self.stage_content_stack.addWidget(self.a4_viewer)
+
+        self.page_grid = PageGridWorkspace(self.stage_content_stack)
+        self.page_grid.page_view_requested.connect(self._switch_to_page_in_a4)
+        self.stage_content_stack.addWidget(self.page_grid)
+
+        self.md_viewer = MarkdownDocumentViewer(self.stage_content_stack)
+        self.md_viewer.zoom_changed.connect(self._on_a4_zoom_changed)
+        self.stage_content_stack.addWidget(self.md_viewer)
+
+        layout.addWidget(self.stage_content_stack, stretch=1)
+
+        # 3. Barra de status inferior institucional
+        self.viewer_status_bar = QFrame(widget)
+        self.viewer_status_bar.setObjectName("ViewerStatusBar")
+        self.viewer_status_bar.setProperty("class", "ViewerStatusBar")
+        self.viewer_status_bar.setMinimumHeight(28)
+        self.viewer_status_bar.setMaximumHeight(32)
+
+        status_layout = QHBoxLayout(self.viewer_status_bar)
+        status_layout.setContentsMargins(14, 2, 14, 2)
+        status_layout.setSpacing(10)
+
+        self.lbl_status_spec = QLabel(
+            "300 DPI • Dimensões: 210 x 297 mm (A4) • Camada de Texto: GlyphLessFont (render_mode=3)",
+            self.viewer_status_bar,
+        )
+        self.lbl_status_spec.setFont(QFont("Barlow Semi Condensed", 9))
+        status_layout.addWidget(self.lbl_status_spec)
+
+        status_layout.addStretch(1)
+
+        self.lbl_status_zoom = QLabel("Zoom: 100%", self.viewer_status_bar)
+        self.lbl_status_zoom.setFont(QFont("Barlow Semi Condensed", 9, QFont.Weight.Bold))
+        status_layout.addWidget(self.lbl_status_zoom)
+
+        layout.addWidget(self.viewer_status_bar)
+
+        self.update_theme_icons(getattr(settings, "theme", "light"))
+        return widget
+
+    # -------------------------------------------------------------------------
+    # Métodos Públicos
+    # -------------------------------------------------------------------------
+    def show_empty_stage(self) -> None:
+        """Exibe o EmptyStage (Dropzone + Histórico) e redefine estado do visualizador."""
+        self.stack.setCurrentIndex(0)
+        self.current_file_path = None
+        self.total_pages = 0
+        self.current_page = 1
+        self.refresh_history()
+
+    def show_settings(self) -> None:
+        """Exibe a central de configurações locais no palco central."""
+        self.stack.setCurrentIndex(2)
+
+    def show_document(self, file_path: str, page_count: int, initial_page: int = 1) -> None:
+        """Carrega e exibe um documento no ViewerStage (A4)."""
+        self.current_file_path = file_path
+        self.total_pages = max(1, page_count)
+        self.current_page = max(1, min(initial_page, self.total_pages))
+
+        p = Path(file_path)
+        self._full_doc_title = p.name
+        self._update_elided_doc_title()
+        self._update_pagination_buttons()
+
+        self.btn_view_mode.setVisible(True)
+        self.lbl_status_spec.setText(
+            "300 DPI • Dimensões: 210 x 297 mm (A4) • Camada de Texto: GlyphLessFont (render_mode=3)"
+        )
+        self.stage_content_stack.setCurrentIndex(0)  # Folha A4
+        self.btn_view_mode.setText(" Ver Grid")
+        accent_color = "#aab9cf" if getattr(settings, "theme", "light") == "dark" else "#3d5a80"
+        self.btn_view_mode.setIcon(IconProvider.get_icon("grid", color=accent_color, size=15))
+        self._on_a4_zoom_changed(self.a4_viewer.get_zoom())
+
+        self.stack.setCurrentIndex(1)  # ViewerStage
+
+    def show_markdown_document(self, file_path: str, content: str) -> None:
+        """Carrega e exibe um documento Markdown (.md) no visualizador integrado."""
+        self.current_file_path = file_path
+        self.total_pages = 1
+        self.current_page = 1
+
+        p = Path(file_path)
+        self._full_doc_title = p.name
+        self._update_elided_doc_title()
+        self._update_pagination_buttons()
+
+        self.btn_view_mode.setVisible(False)
+        self.badge_status.setText("Markdown")
+        self.badge_status.setToolTip("Documento Markdown (.md) aberto para leitura offline.")
+        self.lbl_status_spec.setText("Documento Markdown (UTF-8) • Visualização Integrada Offline")
+        self.md_viewer.set_markdown_content(content, file_path)
+        self.stage_content_stack.setCurrentIndex(2)
+        self._on_a4_zoom_changed(self.md_viewer.get_zoom())
+
+        self.stack.setCurrentIndex(1)  # ViewerStage
+
+    def refresh_history(self) -> None:
+        """Atualiza a tabela e métricas do card de histórico recente."""
+        if hasattr(self, "history_card") and self.history_card is not None:
+            try:
+                self.history_card.refresh_history()
+            except Exception:
+                pass
+
+    def set_a4_page(
+        self,
+        pixmap: Union[QPixmap, QImage],
+        entities: Optional[List[NEREntity]] = None,
+        words: Optional[List[dict]] = None,
+    ) -> None:
+        """Renderiza a folha na prancha A4 e atualiza o badge de texto pesquisável."""
+        try:
+            self.a4_viewer.set_page_pixmap(pixmap, entities, words=words)
+        except TypeError:
+            self.a4_viewer.set_page_pixmap(pixmap, entities)
+
+        if words is not None and len(words) > 0:
+            self.badge_status.setText("Pesquisável")
+            self.badge_status.setToolTip("Documento PDF com camada de texto pesquisável.")
+        else:
+            self.badge_status.setText("Pronto")
+            self.badge_status.setToolTip("Página sem camada de texto selecionável.")
+
+    def set_page(
+        self,
+        pixmap: Union[QPixmap, QImage],
+        entities: Optional[List[NEREntity]] = None,
+        words: Optional[List[dict]] = None,
+    ) -> None:
+        """Compatibilidade com StageViewport."""
+        self.set_a4_page(pixmap, entities=entities, words=words)
+
+    def set_search_match_status(self, current: int, total: int, visible: bool = True) -> None:
+        """Atualiza o contador de ocorrências de busca."""
+        if visible and total > 0:
+            self.lbl_search_matches.setText(f"{current} / {total}")
+            self.lbl_search_matches.setVisible(True)
+        else:
+            self.lbl_search_matches.setText("")
+            self.lbl_search_matches.setVisible(False)
+
+    def focus_search_input(self) -> None:
+        """Foca no campo de busca se configurado."""
+        if hasattr(self, "search_input") and self.search_input is not None:
+            self.search_input.setFocus()
+            self.search_input.selectAll()
+
+    show_empty_state = show_empty_stage
+
+    def go_to_page(self, page_num: int) -> None:
+        """Navega para a página especificada."""
+        if 1 <= page_num <= self.total_pages:
+            self.current_page = page_num
+            self._update_pagination_buttons()
+            self.page_changed.emit(self.current_page)
+
+    # -------------------------------------------------------------------------
+    # Ações e Eventos Internos do Leitor
+    # -------------------------------------------------------------------------
+    def _update_pagination_buttons(self) -> None:
+        self.lbl_page_counter.setText(f"{self.current_page} / {self.total_pages}")
+        self.btn_prev_page.setEnabled(self.current_page > 1)
+        self.btn_next_page.setEnabled(self.current_page < self.total_pages)
+
+    def _update_elided_doc_title(self) -> None:
+        avail = max(100, self.lbl_doc_title.width() - 10)
+        fm = QFontMetrics(self.lbl_doc_title.font())
+        elided = fm.elidedText(self._full_doc_title, Qt.TextElideMode.ElideMiddle, avail)
+        self.lbl_doc_title.setText(elided)
+        self.lbl_doc_title.setToolTip(self._full_doc_title)
+
+    def _on_a4_zoom_changed(self, zoom: float) -> None:
+        pct_text = f"{int(zoom * 100)}%"
+        self.lbl_zoom.setText(pct_text)
+        self.lbl_status_zoom.setText(f"Zoom: {pct_text}")
+
+    def _prev_page(self) -> None:
+        if self.current_page > 1:
+            self.current_page -= 1
+            self._update_pagination_buttons()
+            self.page_changed.emit(self.current_page)
+
+    def _next_page(self) -> None:
+        if self.current_page < self.total_pages:
+            self.current_page += 1
+            self._update_pagination_buttons()
+            self.page_changed.emit(self.current_page)
+
+    def _zoom_in(self) -> None:
+        if self.stage_content_stack.currentIndex() == 2:
+            self.md_viewer.set_zoom(self.md_viewer.get_zoom() + 0.15)
+            return
+        z = self.a4_viewer.get_zoom() + 0.15
+        self.a4_viewer.set_zoom(z)
+
+    def _zoom_out(self) -> None:
+        if self.stage_content_stack.currentIndex() == 2:
+            self.md_viewer.set_zoom(self.md_viewer.get_zoom() - 0.15)
+            return
+        z = self.a4_viewer.get_zoom() - 0.15
+        self.a4_viewer.set_zoom(z)
+
+    def _zoom_reset(self) -> None:
+        if self.stage_content_stack.currentIndex() == 2:
+            self.md_viewer.reset_zoom()
+            return
+        self.a4_viewer.reset_zoom()
+
+    def _toggle_view_mode(self) -> None:
+        if not self.current_file_path or self.stage_content_stack.currentIndex() == 2:
+            return
+        accent_color = "#aab9cf" if getattr(settings, "theme", "light") == "dark" else "#3d5a80"
+        if self.stage_content_stack.currentIndex() == 0:
+            self.stage_content_stack.setCurrentIndex(1)  # Grid
+            self.btn_view_mode.setText(" Ver Folha A4")
+            self.btn_view_mode.setIcon(IconProvider.get_icon("file-text", color=accent_color, size=15))
+        else:
+            self.stage_content_stack.setCurrentIndex(0)  # Folha A4
+            self.btn_view_mode.setText(" Ver Grid")
+            self.btn_view_mode.setIcon(IconProvider.get_icon("grid", color=accent_color, size=15))
+
+    def _switch_to_page_in_a4(self, page_num: int) -> None:
+        self.current_page = max(1, min(page_num, self.total_pages))
+        self._update_pagination_buttons()
+        self.stage_content_stack.setCurrentIndex(0)
+        self.btn_view_mode.setText(" Ver Grid")
+        accent_color = "#aab9cf" if getattr(settings, "theme", "light") == "dark" else "#3d5a80"
+        self.btn_view_mode.setIcon(IconProvider.get_icon("grid", color=accent_color, size=15))
+        self.page_changed.emit(self.current_page)
+
+    def update_theme_icons(self, theme_name: str = "light") -> None:
+        """Atualiza cores dos ícones do visualizador e dropzone para alto contraste no tema ativo."""
+        is_dark = (theme_name == "dark")
+        fg = "#f1f5f9" if is_dark else "#293241"
+        accent = "#aab9cf" if is_dark else "#3d5a80"
+        if hasattr(self, "btn_prev_page"):
+            self.btn_prev_page.setIcon(IconProvider.get_icon("chevron-left", color=fg, size=15))
+            self.btn_next_page.setIcon(IconProvider.get_icon("chevron-right", color=fg, size=15))
+            self.btn_zoom_out.setIcon(IconProvider.get_icon("zoom-out", color=fg, size=15))
+            self.btn_zoom_in.setIcon(IconProvider.get_icon("zoom-in", color=fg, size=15))
+            self.btn_zoom_reset.setIcon(IconProvider.get_icon("maximize-2", color=fg, size=14))
+        if hasattr(self, "btn_view_mode"):
+            icon_name = "file-text" if self.stage_content_stack.currentIndex() == 1 else "grid"
+            self.btn_view_mode.setIcon(IconProvider.get_icon(icon_name, color=accent, size=15))
+        if hasattr(self, "dropzone_box"):
+            if hasattr(self.dropzone_box, "btn_select_folder"):
+                self.dropzone_box.btn_select_folder.setIcon(IconProvider.get_icon("folder-plus", color=accent, size=15))
+            if hasattr(self.dropzone_box, "dropzone_icon_lbl"):
+                self.dropzone_box.dropzone_icon_lbl.setPixmap(
+                    IconProvider.get_pixmap("upload-arrow", color=accent, size=26)
+                )
+
+    def _on_close_document_clicked(self) -> None:
+        self.close_document_requested.emit()
+        self.show_empty_stage()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self.stack.currentIndex() == 1:
+            self._update_elided_doc_title()

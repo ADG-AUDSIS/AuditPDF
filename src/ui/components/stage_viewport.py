@@ -55,7 +55,7 @@ class StageViewport(QWidget):
         self.top_bar.setMaximumHeight(54)
 
         top_layout = QHBoxLayout(self.top_bar)
-        top_layout.setContentsMargins(14, 8, 14, 8)
+        top_layout.setContentsMargins(12, 6, 12, 6)
         top_layout.setSpacing(10)
 
         self.btn_toggle_lib = QPushButton(" Biblioteca")
@@ -105,6 +105,7 @@ class StageViewport(QWidget):
 
         # Botão para alternar entre Visão Folha Única A4 e Visão Grid
         self.btn_view_mode = QPushButton(" Ver Grid")
+        self.btn_view_mode.setObjectName("BtnViewMode")
         self.btn_view_mode.setIcon(IconProvider.get_icon("grid", color="#3d5a80", size=16))
         self.btn_view_mode.setIconSize(QSize(16, 16))
         self.btn_view_mode.setMinimumHeight(34)
@@ -112,6 +113,29 @@ class StageViewport(QWidget):
         self.btn_view_mode.setCursor(Qt.PointingHandCursor)
         self.btn_view_mode.clicked.connect(self._toggle_view_mode)
         top_layout.addWidget(self.btn_view_mode)
+
+        # Divisor vertical entre controles de visualização e status/ferramentas
+        top_div = QFrame()
+        top_div.setProperty("class", "ViewerDivider")
+        top_layout.addWidget(top_div)
+
+        # Pílula de Status do Sistema (100% Offline e Memória RAM)
+        self.status_pill = QLabel("🟢 100% Offline • 260 MB RAM")
+        self.status_pill.setObjectName("SystemStatusPill")
+        self.status_pill.setProperty("class", "StatusPill")
+        self.status_pill.setAlignment(Qt.AlignCenter)
+        self.status_pill.setToolTip("Sistema 100% offline em execução local e governança de memória ativa.")
+        top_layout.addWidget(self.status_pill)
+
+        # Botão para alternar Painel Lateral de Ferramentas
+        self.btn_toggle_tools = QPushButton(" Ferramentas")
+        self.btn_toggle_tools.setObjectName("BtnToggleTools")
+        self.btn_toggle_tools.setIcon(IconProvider.get_icon("sliders", color="#3d5a80", size=15))
+        self.btn_toggle_tools.setIconSize(QSize(15, 15))
+        self.btn_toggle_tools.setMinimumHeight(34)
+        self.btn_toggle_tools.setToolTip("Abrir / fechar painel lateral de ferramentas (Ctrl+P / Ctrl+I)")
+        self.btn_toggle_tools.setCursor(Qt.PointingHandCursor)
+        top_layout.addWidget(self.btn_toggle_tools)
 
         main_layout.addWidget(self.top_bar)
 
@@ -259,7 +283,7 @@ class StageViewport(QWidget):
         row_layout.addStretch(1)
 
         center_box = QWidget()
-        center_box.setMaximumWidth(640)
+        center_box.setMaximumWidth(760)
         center_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
         layout = QVBoxLayout(center_box)
@@ -273,7 +297,7 @@ class StageViewport(QWidget):
         title_box.setSpacing(6)
 
         # Losango institucional vetorial proporcional sem achatamento (HiDPI)
-        self.empty_logo_mark = BrandMark(size=76)
+        self.empty_logo_mark = BrandMark(size=72)
         logo_row = QHBoxLayout()
         logo_row.setContentsMargins(0, 0, 0, 0)
         logo_row.addStretch(1)
@@ -284,7 +308,7 @@ class StageViewport(QWidget):
         self.empty_title_lbl = QLabel("AuditPDF")
         self.empty_title_lbl.setObjectName("EmptyStageTitle")
         self.empty_title_lbl.setAlignment(Qt.AlignCenter)
-        self.empty_title_lbl.setMinimumHeight(40)
+        self.empty_title_lbl.setMinimumHeight(38)
         title_box.addWidget(self.empty_title_lbl)
 
         self.empty_subtitle_lbl = QLabel("OCR Inteligente e Análise Documental com IA Local")
@@ -302,17 +326,17 @@ class StageViewport(QWidget):
         dropzone.setObjectName("DropzoneFrame")
         dropzone.setAttribute(Qt.WA_StyledBackground, True)
         dropzone.setMinimumSize(280, 195)
-        dropzone.setMaximumWidth(640)
+        dropzone.setMaximumWidth(760)
         dropzone.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
         dz_layout = QVBoxLayout(dropzone)
         dz_layout.setAlignment(Qt.AlignCenter)
-        dz_layout.setContentsMargins(20, 16, 20, 16)
-        dz_layout.setSpacing(8)
+        dz_layout.setContentsMargins(24, 20, 24, 20)
+        dz_layout.setSpacing(10)
 
         dz_icon = QLabel()
         dz_icon.setAlignment(Qt.AlignCenter)
-        dz_icon.setPixmap(IconProvider.get_pixmap("upload-cloud", color="#3d5a80", size=36))
+        dz_icon.setPixmap(IconProvider.get_pixmap("upload-cloud", color="#3d5a80", size=38))
         dz_layout.addWidget(dz_icon)
 
         dz_text = QLabel("Arraste e solte seus autos do processo ou arquivos PDF aqui")
@@ -329,7 +353,7 @@ class StageViewport(QWidget):
 
         # Botões de Ação na Dropzone
         dz_btns = QHBoxLayout()
-        dz_btns.setSpacing(10)
+        dz_btns.setSpacing(12)
         dz_btns.setAlignment(Qt.AlignCenter)
 
         btn_open_file = QPushButton(" Selecionar Arquivo...")
@@ -353,12 +377,14 @@ class StageViewport(QWidget):
 
         # 3. Cartões de Atalhos Rápidos em QGridLayout Responsivo
         cards_container = QWidget()
-        cards_container.setMaximumWidth(640)
+        cards_container.setMaximumWidth(760)
         cards_container.setMinimumHeight(80)
         cards_container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         cards_grid = QGridLayout(cards_container)
         cards_grid.setContentsMargins(0, 0, 0, 0)
-        cards_grid.setSpacing(10)
+        cards_grid.setSpacing(12)
+        cards_grid.setColumnStretch(0, 1)
+        cards_grid.setColumnStretch(1, 1)
 
         quick_tools = [
             ("ocr", "scan-text", "OCR Inteligente (IA)", "PDF pesquisável (Tesseract + NuExtract3)"),
@@ -374,18 +400,19 @@ class StageViewport(QWidget):
             card_btn.setToolTip(f"{tname} — {tdesc}")
 
             c_layout = QHBoxLayout(card_btn)
-            c_layout.setContentsMargins(10, 6, 10, 6)
-            c_layout.setSpacing(10)
+            c_layout.setContentsMargins(14, 10, 14, 10)
+            c_layout.setSpacing(12)
 
             icon_lbl = QLabel()
             icon_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-            icon_lbl.setFixedSize(26, 26)
+            icon_lbl.setProperty("class", "ToolCardIconBox")
+            icon_lbl.setFixedSize(36, 36)
             icon_lbl.setAlignment(Qt.AlignCenter)
-            icon_lbl.setPixmap(IconProvider.get_pixmap(ticon, color="#3d5a80", size=22))
+            icon_lbl.setPixmap(IconProvider.get_pixmap(ticon, color="#3d5a80", size=20))
             c_layout.addWidget(icon_lbl)
 
             info_layout = QVBoxLayout()
-            info_layout.setSpacing(1)
+            info_layout.setSpacing(2)
             info_layout.setAlignment(Qt.AlignVCenter)
 
             title_l = QLabel(tname)
@@ -437,9 +464,9 @@ class StageViewport(QWidget):
     def _browse_file(self) -> None:
         file_path, _ = QFileDialog.getOpenFileName(
             self,
-            "Selecionar Documento PDF",
+            "Selecionar Documento PDF ou Imagem",
             "",
-            "Arquivos Suportados (*.pdf *.png *.jpg *.jpeg *.tiff);;Todos os Arquivos (*.*)"
+            "Arquivos Suportados (*.pdf *.png *.jpg *.jpeg *.tif *.tiff *.bmp *.webp);;Todos os Arquivos (*.*)"
         )
         if file_path:
             self.file_dropped.emit(file_path)
@@ -451,6 +478,10 @@ class StageViewport(QWidget):
             pdfs = sorted(p.glob("*.pdf"))
             if pdfs:
                 self.file_dropped.emit(str(pdfs[0]))
+
+    def update_system_status(self, ram_mb: int) -> None:
+        """Atualiza o consumo de memória RAM exibido na pílula de status do sistema."""
+        self.status_pill.setText(f"🟢 100% Offline • {ram_mb} MB RAM")
 
     def set_search_match_status(self, current_idx: int, total_matches: int, visible: bool = True) -> None:
         """Atualiza a contagem e visibilidade dos botões de navegação da busca no PDF."""
@@ -520,6 +551,32 @@ class StageViewport(QWidget):
         else:
             self.badge_status.setText("Pronto")
             self.badge_status.setToolTip("Página sem camada de texto selecionável (execute o OCR Híbrido para torná-lo pesquisável)")
+
+    def set_document_loaded(self, file_path: str, total_pages: int, initial_page: int = 1) -> None:
+        """Compatibilidade: carrega e exibe o documento no palco."""
+        self.show_document(file_path, total_pages, initial_page)
+
+    def set_page(
+        self,
+        pixmap: Union[QPixmap, QImage],
+        entities: Optional[List[NEREntity]] = None,
+        words: Optional[List[dict]] = None,
+    ) -> None:
+        """Compatibilidade: atualiza a prancha A4."""
+        self.set_a4_page(pixmap, entities=entities, words=words)
+
+    def set_zoom_label(self, text: str) -> None:
+        """Compatibilidade: atualiza o rótulo textual de zoom."""
+        self.lbl_zoom.setText(text)
+
+    def update_search_matches_counter(self, current_idx: int, total_matches: int, visible: bool = True) -> None:
+        """Compatibilidade: atualiza a contagem e navegação da busca."""
+        self.set_search_match_status(current_idx, total_matches, visible=visible)
+
+    def load_pdf_words(self, words: Optional[List[dict]]) -> None:
+        """Compatibilidade: carrega lista de palavras do PDF no visualizador A4."""
+        if hasattr(self.a4_viewer, "set_page_words"):
+            self.a4_viewer.set_page_words(words or [])
 
     def _toggle_view_mode(self) -> None:
         if not self.current_file_path:

@@ -124,18 +124,41 @@ def map_preprocessed_bbox_to_pdf_rect(
     :return: Tupla (x0, y0, x1, y1) em pontos PDF visuais.
     """
     # 1. Desfaz as transformações de OSD e deskew para obter pixels na imagem bruta
-    if hasattr(prep, "map_bbox_to_raw_pixels"):
+    deskew_deg = float(getattr(prep, "deskew_angle_deg", 0.0) or 0.0)
+    osd_deg = int(getattr(prep, "osd_rotation_deg", 0) or 0)
+    if (
+        abs(deskew_deg) >= 0.5
+        and osd_deg == 0
+        and hasattr(prep, "inverse_matrix")
+        and hasattr(bbox, "x0")
+    ):
+        # Projeta apenas o eixo central horizontal para evitar inflar a altura pela inclinação da caixa
+        import numpy as np
+        mid_y = (float(bbox.y0) + float(bbox.y1)) / 2.0
+        half_h = max(0.5, (float(bbox.y1) - float(bbox.y0)) / 2.0)
+        p_left = prep.inverse_matrix @ np.array([float(bbox.x0), mid_y, 1.0], dtype=np.float64)
+        p_right = prep.inverse_matrix @ np.array([float(bbox.x1), mid_y, 1.0], dtype=np.float64)
+        w_l = p_left[2] if abs(p_left[2]) > 1e-9 else 1.0
+        w_r = p_right[2] if abs(p_right[2]) > 1e-9 else 1.0
+        lx, ly = float(p_left[0] / w_l), float(p_left[1] / w_l)
+        rx, ry = float(p_right[0] / w_r), float(p_right[1] / w_r)
+        rx_min, rx_max = min(lx, rx), max(lx, rx)
+        cy_raw = (ly + ry) / 2.0
+        ry_min, ry_max = cy_raw - half_h, cy_raw + half_h
+    elif hasattr(prep, "map_bbox_to_raw_pixels"):
         rx0, ry0, rx1, ry1 = prep.map_bbox_to_raw_pixels(bbox)
+        rx_min, rx_max = min(float(rx0), float(rx1)), max(float(rx0), float(rx1))
+        ry_min, ry_max = min(float(ry0), float(ry1)), max(float(ry0), float(ry1))
     elif isinstance(bbox, (tuple, list)) and len(bbox) == 4:
         rx0, ry0, rx1, ry1 = bbox[0], bbox[1], bbox[2], bbox[3]
+        rx_min, rx_max = min(float(rx0), float(rx1)), max(float(rx0), float(rx1))
+        ry_min, ry_max = min(float(ry0), float(ry1)), max(float(ry0), float(ry1))
     elif hasattr(bbox, "x0") and hasattr(bbox, "y0") and hasattr(bbox, "x1") and hasattr(bbox, "y1"):
         rx0, ry0, rx1, ry1 = bbox.x0, bbox.y0, bbox.x1, bbox.y1
+        rx_min, rx_max = min(float(rx0), float(rx1)), max(float(rx0), float(rx1))
+        ry_min, ry_max = min(float(ry0), float(ry1)), max(float(ry0), float(ry1))
     else:
-        rx0, ry0, rx1, ry1 = 0.0, 0.0, 0.0, 0.0
-
-    # Normaliza coordenadas garantindo ordem mínima e máxima
-    rx_min, rx_max = min(float(rx0), float(rx1)), max(float(rx0), float(rx1))
-    ry_min, ry_max = min(float(ry0), float(ry1)), max(float(ry0), float(ry1))
+        rx_min, ry_min, rx_max, ry_max = 0.0, 0.0, 0.0, 0.0
 
     # 2. Fator de conversão: pixels brutos -> pontos PDF (72 pt / polegada)
     dpi_val = float(getattr(prep, "dpi", 300) or 300)
@@ -383,9 +406,15 @@ def write_invisible_text_layer(
         font_obj = fitz.Font("helv")
         used_fontname = "helv"
 
-    inserted_count = 0
+    asc = float(getattr(font_obj, "ascender", 1.075) or 1.075)
+    desc = float(getattr(font_obj, "descender", -0.299) or -0.299)
+    total_h_ratio = max(0.1, asc - desc)
 
-    for word in placed_words:
+    inserted_count = 0
+    n_words = len(placed_words)
+
+    for i in range(n_words):
+        word = placed_words[i]
         text = getattr(word, "text", "")
         if not text:
             continue
@@ -401,40 +430,49 @@ def write_invisible_text_layer(
         box_w = max(1.0, float(x1 - x0))
         box_h = max(1.0, float(y1 - y0))
 
-        # Altura tipográfica aproximada baseada na altura da caixa delimitadora
-        fontsize = max(1.0, box_h * 0.85)
+        # Detecção adaptativa de palavra adjacente na mesma linha (preservação de espaço no MuPDF)
+        has_abutting_next = False
+        needed_margin = 0.5
+        for j in range(i + 1, n_words):
+            next_cand = placed_words[j]
+            if not getattr(next_cand, "text", "").strip():
+                continue
+            next_rect = getattr(next_cand, "rect_pdf", None)
+            if not next_rect or len(next_rect) != 4:
+                continue
+            nx0, ny0, nx1, ny1 = next_rect
+            v_overlap = max(0.0, min(y1, ny1) - max(y0, ny0))
+            if v_overlap > 0.5 * min(box_h, ny1 - ny0):
+                gap = nx0 - x1
+                if gap < 2.5:
+                    has_abutting_next = True
+                    needed_margin = max(1.5, 2.5 - gap)
+            break
 
-        # Margem de segurança na borda direita para garantir que palavras consecutivas
-        # com caixas adjacentes não colapsem sem espaço no leitor de PDF (MuPDF / Acrobat)
-        right_margin = min(3.0, max(0.5, box_w * 0.10))
-        max_allowed_w = max(0.5, box_w - right_margin)
+        if has_abutting_next:
+            right_margin = min(box_w * 0.20, needed_margin)
+        else:
+            right_margin = min(0.5, max(0.0, box_w * 0.01))
 
-        # Medição da largura natural do texto na fonte e tamanho selecionados
+        target_w = max(0.5, box_w - right_margin)
+
+        # Cálculo tipográfico exato da altura e linha de base (ascender/descender)
+        fontsize = max(1.0, box_h / total_h_ratio)
+        origin_y = y0 + asc * fontsize
+        origin = fitz.Point(x0, origin_y)
+
+        # Medição da largura natural e cálculo do fator de escala horizontal para preenchimento total
         try:
             natural_w = float(font_obj.text_length(clean_text, fontsize=fontsize))
         except Exception:
             natural_w = 0.0
 
-        # Se a largura da caixa for restrita em relação ao texto, ajusta fontsize para
-        # evitar que a palavra ultrapasse o limite horizontal e colapse o espaçamento no leitor
-        if natural_w > max_allowed_w and natural_w > 0.01:
-            fontsize = max(1.0, fontsize * (max_allowed_w / natural_w))
-            try:
-                natural_w = float(font_obj.text_length(clean_text, fontsize=fontsize))
-            except Exception:
-                pass
-
-        # Cálculo do fator de escala horizontal para preenchimento controlado e contido na caixa
-        target_w = min(max_allowed_w, natural_w) if natural_w > 0.01 else max_allowed_w
         if natural_w > 0.01:
             sx = target_w / natural_w
         else:
             sx = 1.0
         # Limita a uma faixa segura para evitar deformações desmedidas
-        sx = max(0.1, min(sx, 10.0))
-
-        # Origem na linha de base tipográfica (baseline)
-        origin = fitz.Point(x0, y1 - box_h * 0.15)
+        sx = max(0.05, min(sx, 20.0))
 
         # Matriz de transformação geométrica (escala horizontal + rotação se inclinada)
         mat = fitz.Matrix(sx, 1.0)

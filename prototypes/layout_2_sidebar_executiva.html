@@ -1,0 +1,1290 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AuditPDF — Protótipo 2: Sidebar Executiva Grafite</title>
+  <!-- Google Fonts: Barlow Semi Condensed e Hepta Slab conforme DESIGN.md -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400&family=Hepta+Slab:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  
+  <style>
+    :root {
+      /* Paleta Oficial CGM — DESIGN.md seção 3.1 */
+      --amarelo: #d6c841;
+      --verde: #7dcd85;
+      --salmao: #ffac81;
+      --laranja: #fc814a;
+      --azul-claro: #aab9cf;
+      --azul: #3d5a80;
+      --grafite: #293241;
+
+      /* Neutros e tons derivados — DESIGN.md seção 3.2 */
+      --white: #ffffff;
+      --bg-app: #eef2f7;
+      --bg-sunken: #eaeef4;
+      --border: #d9e0ea;
+      --border-strong: #aab9cf;
+      --text-muted: #5b6678;
+      --text-disabled: #8a94a6;
+      --laranja-hover: #ed7038;
+      --laranja-pressed: #d9602b;
+      --laranja-tint: #ffe9de;
+      --amarelo-tint: #f6f1c4;
+      --verde-tint: #e3f5e5;
+      --azul-tint: #e4eaf2;
+      --grafite-hover: #364156;
+
+      /* Papéis Semânticos e Geometria */
+      --surface: #ffffff;
+      --rail-bg: #293241; /* Conforme seção 8.7 do DESIGN.md */
+      --text: #293241;
+      --accent: #fc814a;
+      --on-accent: #293241; /* Regra WCAG: texto grafite sobre laranja */
+      --action: #3d5a80;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-card: 16px; /* BORDAS ARREDONDADAS MARCANTES CONFORME REF 3 */
+      --radius-pill: 20px;
+      --chamfer: 16px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Barlow Semi Condensed', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      background-color: #e4e8f0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+      color: var(--text);
+    }
+
+    /* SWITCHER DE PROTÓTIPOS */
+    .prototype-switcher {
+      background-color: #1a212b;
+      color: var(--white);
+      padding: 8px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 2px solid var(--laranja);
+      font-size: 13px;
+      z-index: 1000;
+    }
+
+    .prototype-switcher .brand-badge {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      color: #ffffff;
+    }
+
+    .prototype-switcher .brand-badge span {
+      color: var(--laranja);
+    }
+
+    .switcher-nav {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .switcher-nav a {
+      color: var(--azul-claro);
+      text-decoration: none;
+      padding: 4px 12px;
+      border-radius: 4px;
+      font-weight: 500;
+      font-size: 12px;
+      transition: all 0.15s ease;
+    }
+
+    .switcher-nav a:hover {
+      background-color: var(--grafite-hover);
+      color: var(--white);
+    }
+
+    .switcher-nav a.active {
+      background-color: var(--laranja);
+      color: var(--grafite);
+      font-weight: 700;
+    }
+
+    /* CONTAINER PRINCIPAL DO APLICATIVO */
+    .app-shell {
+      flex: 1;
+      display: flex;
+      gap: 16px;
+      padding: 16px;
+      max-width: 1680px;
+      margin: 0 auto;
+      width: 100%;
+    }
+
+    /* 1. SIDEBAR LATERAL ESQUERDA (DESIGN.MD 8.7 — RAIL/SIDEBAR EM GRAFITE ESCURO) */
+    .app-sidebar-dark {
+      width: 250px;
+      background: var(--rail-bg);
+      border-radius: var(--radius-card);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 20px 14px;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.08);
+      flex-shrink: 0;
+    }
+
+    .sidebar-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+      margin-bottom: 16px;
+    }
+
+    .cgm-logo-badge {
+      width: 36px;
+      height: 36px;
+      background: var(--laranja);
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 900;
+      font-size: 18px;
+      color: var(--grafite);
+    }
+
+    .sidebar-brand-name {
+      font-size: 19px;
+      font-weight: 800;
+      color: var(--white);
+      letter-spacing: -0.2px;
+    }
+
+    .sidebar-brand-sub {
+      font-size: 10.5px;
+      color: var(--azul-claro);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    .nav-category {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.9px;
+      color: rgba(170, 185, 207, 0.7);
+      margin: 16px 10px 8px 10px;
+    }
+
+    .nav-category:first-of-type {
+      margin-top: 0;
+    }
+
+    .dark-nav-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .dark-nav-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 12px;
+      border-radius: 8px;
+      color: var(--azul-claro);
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 500;
+      transition: all 0.15s ease;
+      cursor: pointer;
+      border-left: 3px solid transparent;
+    }
+
+    .dark-nav-item:hover {
+      background: var(--grafite-hover);
+      color: var(--white);
+    }
+
+    /* Item ativo com barra de 3px laranja conforme DESIGN.MD seção 8.7 */
+    .dark-nav-item.active {
+      background: var(--grafite-hover);
+      color: var(--white);
+      border-left-color: var(--laranja);
+      font-weight: 600;
+    }
+
+    .dark-nav-item svg {
+      width: 18px;
+      height: 18px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 2;
+    }
+
+    .dark-item-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .sidebar-badge-count {
+      background: rgba(255,255,255,0.12);
+      color: var(--white);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 10px;
+    }
+
+    /* CARD DE STATUS OFFLINE NO FUNDO DA SIDEBAR */
+    .sidebar-bottom-status {
+      background: rgba(0,0,0,0.25);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 10px;
+      padding: 12px;
+      margin-top: 16px;
+    }
+
+    .offline-badge-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--verde);
+      margin-bottom: 6px;
+    }
+
+    .offline-pulse {
+      width: 8px;
+      height: 8px;
+      background: var(--verde);
+      border-radius: 50%;
+      box-shadow: 0 0 0 2px rgba(125,205,133,0.3);
+    }
+
+    .ram-text-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--azul-claro);
+      margin-bottom: 4px;
+    }
+
+    .ram-mini-progress {
+      height: 4px;
+      background: rgba(255,255,255,0.15);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+
+    .ram-mini-fill {
+      width: 14%;
+      height: 100%;
+      background: var(--laranja);
+    }
+
+    /* 2. CONTEÚDO PRINCIPAL (TOPBAR + CENTRO + DIREITA) */
+    .app-main-canvas {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* BARRA SUPERIOR FLUTUANTE (Referência 1) */
+    .top-app-bar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 12px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+    }
+
+    .top-title-group h1 {
+      font-family: 'Hepta Slab', serif;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--grafite);
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+    }
+
+    .top-title-group p {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .top-search-field {
+      flex: 1;
+      max-width: 460px;
+      margin: 0 24px;
+      position: relative;
+    }
+
+    .top-search-field input {
+      width: 100%;
+      padding: 8px 14px 8px 36px;
+      background: var(--bg-app);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      outline: none;
+      color: var(--grafite);
+      transition: all 0.2s ease;
+    }
+
+    .top-search-field input:focus {
+      background: var(--white);
+      border-color: var(--azul);
+      box-shadow: 0 0 0 2px var(--azul-tint);
+    }
+
+    .top-search-field svg {
+      position: absolute;
+      left: 11px;
+      top: 50%;
+      transform: translateY(-50%);
+      stroke: var(--text-muted);
+      width: 15px;
+      height: 15px;
+    }
+
+    .top-search-field .kbd {
+      position: absolute;
+      right: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: var(--white);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .top-actions-area {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    /* BOTÃO PRIMÁRIO (DESIGN.MD: LARANJA COM TEXTO GRAFITE 600) */
+    .btn-action-primary {
+      background: var(--laranja);
+      color: var(--grafite);
+      font-weight: 600;
+      font-size: 13.5px;
+      border: none;
+      border-radius: var(--radius-sm);
+      padding: 8px 18px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    .btn-action-primary:hover {
+      background: var(--laranja-hover);
+    }
+
+    .btn-action-primary:active {
+      background: var(--laranja-pressed);
+    }
+
+    /* GRID DAS DUAS COLUNAS PRINCIPAIS (CENTRO E DIREITA) COM TELAS SEPARADAS ARREDONDADAS (Ref 3) */
+    .center-right-grid {
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      gap: 16px;
+      flex: 1;
+      align-items: stretch;
+    }
+
+    /* 3. CENTRO: UPLOAD E HISTÓRICO (Referência 2) */
+    .center-workspace {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* DROPZONE COM CANTO CHANFRADO (DESIGN.MD 7.2) E BORDAS ARREDONDADAS */
+    .dropzone-card-chanfrado {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 24px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+      position: relative;
+    }
+
+    /* DETALHE CHANFRADO NO CANTO SUPERIOR ESQUERDO */
+    .chamfer-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--azul-tint);
+      color: var(--azul);
+      border: 1px solid var(--azul-claro);
+      padding: 3px 10px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 12px;
+    }
+
+    .dropzone-interactive-zone {
+      border: 2px dashed var(--border-strong);
+      background: #fafbfd;
+      border-radius: 12px;
+      padding: 32px 20px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .dropzone-interactive-zone:hover {
+      border-color: var(--laranja);
+      background: var(--laranja-tint);
+    }
+
+    .upload-cloud-icon {
+      width: 56px;
+      height: 56px;
+      background: var(--azul-tint);
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 12px;
+    }
+
+    .upload-cloud-icon svg {
+      width: 28px;
+      height: 28px;
+      stroke: var(--azul);
+      fill: none;
+      stroke-width: 2;
+    }
+
+    .dropzone-lead {
+      font-family: 'Hepta Slab', serif;
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--grafite);
+      margin-bottom: 4px;
+    }
+
+    .dropzone-subtext {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin-bottom: 18px;
+      max-width: 540px;
+    }
+
+    .dropzone-buttons-row {
+      display: flex;
+      gap: 12px;
+    }
+
+    .btn-secondary-outline {
+      background: transparent;
+      color: var(--azul);
+      border: 1px solid var(--azul);
+      font-weight: 600;
+      font-size: 13px;
+      border-radius: var(--radius-sm);
+      padding: 8px 16px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .btn-secondary-outline:hover {
+      background: var(--azul-tint);
+    }
+
+    /* CARD DE HISTÓRICO RECENTE (Referência 2) */
+    .history-card-container {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 20px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+    }
+
+    .history-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .history-header-row h2 {
+      font-family: 'Hepta Slab', serif;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--grafite);
+      text-transform: uppercase;
+    }
+
+    .history-tab-group {
+      display: flex;
+      gap: 6px;
+    }
+
+    .history-tab-btn {
+      border: none;
+      background: var(--bg-sunken);
+      padding: 5px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .history-tab-btn.active {
+      background: var(--azul);
+      color: var(--white);
+    }
+
+    /* TABELA DE AUTOS DE AUDITORIA */
+    .audit-records-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    .audit-records-table thead tr {
+      background: var(--azul-claro);
+      color: var(--grafite);
+      font-weight: 600;
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+
+    .audit-records-table th {
+      padding: 10px 14px;
+      text-align: left;
+      border-right: 1px solid var(--white);
+    }
+
+    .audit-records-table th:last-child {
+      border-right: none;
+    }
+
+    .audit-records-table tbody tr {
+      border-bottom: 1px solid var(--border);
+      transition: background 0.12s ease;
+    }
+
+    .audit-records-table tbody tr:hover {
+      background: #f8fafc;
+    }
+
+    .audit-records-table td {
+      padding: 11px 14px;
+      vertical-align: middle;
+    }
+
+    /* MINIATURA THUMBCARD DO DESIGN.MD (7.2 Canto Chanfrado) */
+    .thumb-processo {
+      width: 32px;
+      height: 40px;
+      background: var(--bg-sunken);
+      border: 1px solid var(--border-strong);
+      border-radius: 3px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 800;
+      color: var(--azul);
+      position: relative;
+      flex-shrink: 0;
+    }
+
+    .process-title-box {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .process-name {
+      font-weight: 600;
+      color: var(--grafite);
+    }
+
+    .process-desc {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    /* TAGS DE STATUS SEMÂNTICAS */
+    .tag-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--grafite);
+    }
+
+    .tag-status-pill.pronto {
+      background: var(--verde);
+    }
+
+    .tag-status-pill.atencao {
+      background: var(--amarelo);
+    }
+
+    .tag-status-pill.processando {
+      background: var(--laranja);
+    }
+
+    .action-links {
+      display: flex;
+      gap: 6px;
+    }
+
+    .btn-action-icon {
+      background: var(--bg-sunken);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 4px 8px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--azul);
+      text-decoration: none;
+      cursor: pointer;
+    }
+
+    .btn-action-icon:hover {
+      background: var(--azul);
+      color: var(--white);
+    }
+
+    /* 4. SIDEBAR À DIREITA (Referência 3: Telas Separadas Arredondadas) */
+    .app-sidebar-right {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+    }
+
+    .right-section-title {
+      font-family: 'Hepta Slab', serif;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--grafite);
+      text-transform: uppercase;
+      position: relative;
+      padding-bottom: 6px;
+      border-bottom: 2px solid var(--laranja);
+    }
+
+    /* CARD DA FILA ATIVA COM STEPPROGRESS DO DESIGN.MD (8.9) */
+    .queue-active-card {
+      background: #fafbfd;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+
+    .queue-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .step-progress-segments {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 8px;
+    }
+
+    .step-segment {
+      flex: 1;
+      height: 6px;
+      border-radius: 3px;
+      background: var(--bg-sunken);
+    }
+
+    .step-segment.done {
+      background: var(--verde);
+    }
+
+    .step-segment.current {
+      background: var(--laranja);
+    }
+
+    .step-labels-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      color: var(--text-muted);
+      font-weight: 600;
+      text-transform: uppercase;
+    }
+
+    /* CARDS DAS 4 FERRAMENTAS OFICIAIS */
+    .tool-select-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .tool-select-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      background: var(--bg-app);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .tool-select-card:hover {
+      border-color: var(--azul);
+      background: var(--white);
+      transform: translateY(-1px);
+      box-shadow: 0 2px 6px rgba(0,0,0,0.04);
+    }
+
+    .tool-select-card.active-tool {
+      border: 2px solid var(--laranja);
+      background: var(--laranja-tint);
+    }
+
+    .tool-top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 3px;
+    }
+
+    .tool-title-name {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--grafite);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .tool-explanation {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      line-height: 1.35;
+    }
+
+    /* BOX DE DICA SALMÃO CONFORME DESIGN.MD SEÇÃO 7.3 */
+    .callout-box-dica {
+      background: var(--salmao);
+      border-radius: var(--radius-sm);
+      padding: 12px;
+      color: var(--grafite);
+      margin-top: auto;
+    }
+
+    .callout-label-dica {
+      font-family: 'Hepta Slab', serif;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 4px;
+    }
+
+    .callout-text-dica {
+      font-size: 11.5px;
+      line-height: 1.35;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- BARRA SUPERIOR DE ALTERNÂNCIA DE PROTÓTIPOS -->
+  <header class="prototype-switcher">
+    <div class="brand-badge">
+      <span>CGM-RIO</span> / AuditPDF UI Prototype
+      <div style="background: rgba(170,185,207,0.2); border: 1px solid var(--azul-claro); padding: 2px 8px; border-radius: 4px; font-size: 11px; color: var(--azul-claro);">
+        Variação 2: Sidebar Executiva Grafite
+      </div>
+    </div>
+    <nav class="switcher-nav">
+      <span style="color: #aab9cf; font-size: 11px; margin-right: 4px;">Alternar Layout:</span>
+      <a href="layout_1_modular_bento.html">Layout 1: Bento Modular</a>
+      <a href="layout_2_sidebar_executiva.html" class="active">Layout 2: Sidebar Executiva</a>
+      <a href="layout_3_tres_colunas_produtividade.html">Layout 3: Tri-Painel Estúdio</a>
+    </nav>
+  </header>
+
+  <!-- MOLDURA PRINCIPAL DO APLICATIVO -->
+  <div class="app-shell">
+
+    <!-- 1. SIDEBAR À ESQUERDA (DESIGN.MD SEÇÃO 8.7: FUNDO GRAFITE ESCURO COM ACENTOS LARANJA) -->
+    <aside class="app-sidebar-dark">
+      <div>
+        <div class="sidebar-header">
+          <div class="cgm-logo-badge">A</div>
+          <div>
+            <div class="sidebar-brand-name">AuditPDF</div>
+            <div class="sidebar-brand-sub">CGM Rio &bull; Auditoria Geral</div>
+          </div>
+        </div>
+
+        <div class="nav-category">Geral</div>
+        <ul class="dark-nav-list">
+          <li>
+            <div class="dark-nav-item active">
+              <div class="dark-item-left">
+                <svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+                <span>Início / Dashboard</span>
+              </div>
+            </div>
+          </li>
+          <li>
+            <div class="dark-nav-item">
+              <div class="dark-item-left">
+                <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
+                <span>Biblioteca de Autos</span>
+              </div>
+              <span class="sidebar-badge-count">142</span>
+            </div>
+          </li>
+          <li>
+            <div class="dark-nav-item">
+              <div class="dark-item-left">
+                <svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+                <span>Fila de Processamento</span>
+              </div>
+              <span class="sidebar-badge-count" style="background: var(--laranja); color: var(--grafite);">1</span>
+            </div>
+          </li>
+        </ul>
+
+        <div class="nav-category">Módulos Especializados</div>
+        <ul class="dark-nav-list">
+          <li>
+            <div class="dark-nav-item">
+              <div class="dark-item-left">
+                <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M7 8h10M7 12h10M7 16h6"></path></svg>
+                <span>OCR Inteligente</span>
+              </div>
+            </div>
+          </li>
+          <li>
+            <div class="dark-nav-item">
+              <div class="dark-item-left">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                <span>Transcrição com IA</span>
+              </div>
+            </div>
+          </li>
+          <li>
+            <div class="dark-nav-item">
+              <div class="dark-item-left">
+                <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="3" x2="9" y2="21"></line></svg>
+                <span>Extração de Tabelas</span>
+              </div>
+            </div>
+          </li>
+          <li>
+            <div class="dark-nav-item">
+              <div class="dark-item-left">
+                <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                <span>AuditNER & LGPD</span>
+              </div>
+            </div>
+          </li>
+        </ul>
+
+        <div class="nav-category">Sistema</div>
+        <ul class="dark-nav-list">
+          <li>
+            <div class="dark-nav-item">
+              <div class="dark-item-left">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+                <span>Configurações</span>
+              </div>
+            </div>
+          </li>
+        </ul>
+      </div>
+
+      <!-- STATUS DA MÁQUINA LOCAL -->
+      <div class="sidebar-bottom-status">
+        <div class="offline-badge-row">
+          <div class="offline-pulse"></div>
+          <span>100% Offline (Local Seguro)</span>
+        </div>
+        <div class="ram-text-row">
+          <span>Memória Pipeline:</span>
+          <strong>295 MB / 2 GB</strong>
+        </div>
+        <div class="ram-mini-progress">
+          <div class="ram-mini-fill"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 2. CANVAS PRINCIPAL -->
+    <main class="app-main-canvas">
+      
+      <!-- BARRA SUPERIOR (Referência 1: Breadcrumb + Busca Central + Ação Rápida) -->
+      <header class="top-app-bar">
+        <div class="top-title-group">
+          <h1>Central de Ingestão de Documentos</h1>
+          <p>Selecione um processo administrativo ou arraste arquivos para análise</p>
+        </div>
+
+        <div class="top-search-field">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="text" placeholder="Buscar por número SEI, credor, data ou conteúdo...">
+          <span class="kbd">Ctrl+K</span>
+        </div>
+
+        <div class="top-actions-area">
+          <button class="btn-action-primary" onclick="alert('Abra um processo pelo dropzone ou seletor.')">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            + Importar Processo
+          </button>
+        </div>
+      </header>
+
+      <!-- ÁREA DE DUAS COLUNAS COM TELAS SEPARADAS ARREDONDADAS (Ref 3) -->
+      <div class="center-right-grid">
+
+        <!-- CENTRO: DROPZONE DE UPLOAD E HISTÓRICO (Referência 2) -->
+        <section class="center-workspace">
+
+          <!-- CARD 1: DROPZONE COM GESTO CHANFRADO DA CGM -->
+          <div class="dropzone-card-chanfrado">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span class="chamfer-badge">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                Triagem Automática Lossless
+              </span>
+              <span style="font-size: 11.5px; color: var(--text-muted);">
+                Streaming em lotes de 50 páginas &bull; Máximo 5.000 pgs
+              </span>
+            </div>
+
+            <div class="dropzone-interactive-zone" onclick="alert('Arraste arquivos PDF ou TIFF para esta área.')">
+              <div class="upload-cloud-icon">
+                <svg viewBox="0 0 24 24">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+              </div>
+              <div class="dropzone-lead">Arraste os Autos do Processo ou PDFs aqui</div>
+              <div class="dropzone-subtext">
+                O AuditPDF injeta camada de texto invisível sobre o original sem rasterização ou perda de qualidade estrutural (PDF/A).
+              </div>
+
+              <div class="dropzone-buttons-row" onclick="event.stopPropagation()">
+                <button class="btn-action-primary" onclick="alert('Abrindo seletor de arquivos...')">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                    <polyline points="14 2 14 8 20 8"></polyline>
+                  </svg>
+                  Selecionar PDFs ou Imagens
+                </button>
+                <button class="btn-secondary-outline" onclick="alert('Selecionando diretório...')">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                  </svg>
+                  Processar Pasta de Autos
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- CARD 2: HISTÓRICO DE DOCUMENTOS (Referência 2) -->
+          <div class="history-card-container">
+            <div class="history-header-row">
+              <div>
+                <h2>Histórico de Documentos Auditados</h2>
+              </div>
+              <div class="history-tab-group">
+                <button class="history-tab-btn active">Todos (28)</button>
+                <button class="history-tab-btn">Concluídos (24)</button>
+                <button class="history-tab-btn">Pendências OCR (3)</button>
+                <button class="history-tab-btn">Em Andamento (1)</button>
+              </div>
+            </div>
+
+            <table class="audit-records-table">
+              <thead>
+                <tr>
+                  <th style="width: 45px;">ID</th>
+                  <th>Processo / Autos</th>
+                  <th style="width: 90px;">Páginas</th>
+                  <th style="width: 90px;">Tamanho</th>
+                  <th style="width: 130px;">Data</th>
+                  <th style="width: 120px;">Status</th>
+                  <th style="width: 140px; text-align: center;">Operações</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-muted);">#022</td>
+                  <td>
+                    <div class="process-title-box">
+                      <div class="thumb-processo">A4</div>
+                      <div>
+                        <div class="process-name">SEI-050012/2026_Contrato_Merenda_SME.pdf</div>
+                        <div class="process-desc">Contrato Administrativo &bull; Fornecimento Alimentação Escolar</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>142 fls</td>
+                  <td>18.4 MB</td>
+                  <td style="font-size: 11.5px; color: var(--text-muted);">11/11/2026 09:42</td>
+                  <td>
+                    <span class="tag-status-pill pronto">
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                      Concluído
+                    </span>
+                  </td>
+                  <td style="text-align: center;">
+                    <div class="action-links" style="justify-content: center;">
+                      <a href="#" class="btn-action-icon">Visualizar</a>
+                      <a href="#" class="btn-action-icon">Exportar</a>
+                    </div>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-muted);">#021</td>
+                  <td>
+                    <div class="process-title-box">
+                      <div class="thumb-processo">A4</div>
+                      <div>
+                        <div class="process-name">Prestacao_Contas_Hospital_Souza_Aguiar.pdf</div>
+                        <div class="process-desc">Notas Fiscais de Medicamentos &bull; 3 trechos com baixa confiança</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>380 fls</td>
+                  <td>45.1 MB</td>
+                  <td style="font-size: 11.5px; color: var(--text-muted);">11/11/2026 08:15</td>
+                  <td>
+                    <span class="tag-status-pill atencao">
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"></polygon><line x1="12" y1="8" x2="12" y2="12"></line></svg>
+                      Atenção OCR
+                    </span>
+                  </td>
+                  <td style="text-align: center;">
+                    <div class="action-links" style="justify-content: center;">
+                      <a href="#" class="btn-action-icon">Revisar</a>
+                      <a href="#" class="btn-action-icon">Excel</a>
+                    </div>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-muted);">#020</td>
+                  <td>
+                    <div class="process-title-box">
+                      <div class="thumb-processo">A4</div>
+                      <div>
+                        <div class="process-name">Folha_Pagamento_Guarda_Municipal_Nov.pdf</div>
+                        <div class="process-desc">Detecção e Tarjamento LGPD &bull; 88 CPFs validados com Módulo 11</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>94 fls</td>
+                  <td>12.8 MB</td>
+                  <td style="font-size: 11.5px; color: var(--text-muted);">10/11/2026 17:30</td>
+                  <td>
+                    <span class="tag-status-pill pronto">
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                      LGPD OK
+                    </span>
+                  </td>
+                  <td style="text-align: center;">
+                    <div class="action-links" style="justify-content: center;">
+                      <a href="#" class="btn-action-icon">Baixar PDF</a>
+                    </div>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-muted);">#019</td>
+                  <td>
+                    <div class="process-title-box">
+                      <div class="thumb-processo">A4</div>
+                      <div>
+                        <div class="process-name">Obras_Corredor_BRT_Transcarioca_Lote2.pdf</div>
+                        <div class="process-desc">Processamento em lote via ChunkStreamer (lote 1 de 2)</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>85 fls</td>
+                  <td>22.0 MB</td>
+                  <td style="font-size: 11.5px; color: var(--text-muted);">10/11/2026 15:10</td>
+                  <td>
+                    <span class="tag-status-pill processando">
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                      Em Fila
+                    </span>
+                  </td>
+                  <td style="text-align: center;">
+                    <div class="action-links" style="justify-content: center;">
+                      <a href="#" class="btn-action-icon">Detalhes</a>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+        </section>
+
+        <!-- 4. SIDEBAR À DIREITA (Referência 3: Telas Separadas Arredondadas & Ferramentas) -->
+        <aside class="app-sidebar-right">
+          <div>
+            <div class="right-section-title">Fila & Telemetria em Tempo Real</div>
+            
+            <!-- PROGRESSO EM 4 ETAPAS DO DESIGN.MD SEÇÃO 8.9 -->
+            <div class="queue-active-card" style="margin-top: 14px;">
+              <div class="queue-header-row">
+                <span style="color: var(--grafite);">Processo em Execução</span>
+                <span style="color: var(--laranja); font-weight: 700;">68%</span>
+              </div>
+              <div style="font-size: 11.5px; color: var(--text-muted); margin-bottom: 8px;">
+                SEI-050012/2026_Aditivo_03.pdf (pg 34/50)
+              </div>
+              <div class="step-progress-segments">
+                <div class="step-segment done" title="1. Preparando (Concluído)"></div>
+                <div class="step-segment done" title="2. OCR Tesseract (Concluído)"></div>
+                <div class="step-segment current" title="3. IA Multimodal (Em andamento)"></div>
+                <div class="step-segment" title="4. Gerando PDF/A"></div>
+              </div>
+              <div class="step-labels-row">
+                <span style="color: var(--verde);">Prep</span>
+                <span style="color: var(--verde);">OCR</span>
+                <span style="color: var(--laranja);">IA</span>
+                <span>PDF/A</span>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="right-section-title">Catálogo de Ferramentas</div>
+            <div style="font-size: 11px; color: var(--text-muted); margin: 6px 0 10px 0;">
+              Selecione a ação padrão para o próximo upload:
+            </div>
+
+            <div class="tool-select-grid">
+              <div class="tool-select-card active-tool">
+                <div class="tool-top-row">
+                  <div class="tool-title-name">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--laranja)" stroke-width="2.5"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M7 8h10M7 12h10M7 16h6"></path></svg>
+                    OCR Inteligente Híbrido
+                  </div>
+                  <span style="background: var(--laranja); color: var(--grafite); font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: 3px;">PADRÃO</span>
+                </div>
+                <div class="tool-explanation">Injeta camada invisível lossless com Tesseract 5 e validação VLM local.</div>
+              </div>
+
+              <div class="tool-select-card">
+                <div class="tool-top-row">
+                  <div class="tool-title-name">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--azul)" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path></svg>
+                    Transcrição com IA
+                  </div>
+                </div>
+                <div class="tool-explanation">Qwen3-VL 4B local sob demanda com as 8 regras institucionais CGM-Rio.</div>
+              </div>
+
+              <div class="tool-select-card">
+                <div class="tool-top-row">
+                  <div class="tool-title-name">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--verde)" stroke-width="2.5"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="3" x2="9" y2="21"></line></svg>
+                    Extrair Tabelas
+                  </div>
+                </div>
+                <div class="tool-explanation">Extração de balancetes para Excel (.xlsx) com tipos numéricos float e =SOMA().</div>
+              </div>
+
+              <div class="tool-select-card">
+                <div class="tool-top-row">
+                  <div class="tool-title-name">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--amarelo)" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                    AuditNER & LGPD
+                  </div>
+                </div>
+                <div class="tool-explanation">Algoritmo Módulo 11 da Receita Federal para CPF/CNPJ e tarjamento digital.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- BOX DE DICA OFICIAL DO GUIA CGM (DESIGN.MD 7.3: FUNDO SALMÃO) -->
+          <div class="callout-box-dica">
+            <div class="callout-label-dica">DICA INSTITUCIONAL</div>
+            <div class="callout-text-dica">
+              Para processos com mais de 500 páginas, o AuditPDF processa em segundo plano via streaming sem travar o visualizador.
+            </div>
+          </div>
+        </aside>
+
+      </div>
+    </main>
+
+  </div>
+
+</body>
+</html>

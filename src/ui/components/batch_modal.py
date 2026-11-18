@@ -1,0 +1,321 @@
+"""
+Modal de Configuração e Execução de Processamento em Lote (BatchModal).
+Suporta execução em lote para as 4 ferramentas do AuditPDF com seletor de pasta de saída.
+Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
+"""
+import os
+import logging
+from pathlib import Path
+from typing import List, Optional, Dict, Any
+
+from PySide6.QtWidgets import (
+    QDialog, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox,
+    QRadioButton, QButtonGroup, QLineEdit, QTableWidget, QTableWidgetItem,
+    QProgressBar, QFileDialog, QMessageBox, QFrame, QHeaderView
+)
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor
+
+from src.core.batch_processor import BatchProcessor, scan_pdf_folder
+from src.core.job_controller import JobWorker, JobController
+from src.ui.components.icon_provider import IconProvider
+from src.config.constants import TOOLS_CATALOG
+from src.config.settings import settings
+from src.config.secrets import get_api_key
+from src.ui.components.external_ai_consent import ExternalAIConsentModal
+
+logger = logging.getLogger("AuditPDF.BatchModal")
+
+
+class BatchModal(QDialog):
+    """Modal institucional para processamento de pastas de processos em lote."""
+
+    def __init__(self, folder_path: str, parent=None):
+        super().__init__(parent)
+        self.folder_path = folder_path
+        self.pdf_files: List[Path] = scan_pdf_folder(folder_path, include_subfolders=True)
+        self.is_running = False
+        self.current_worker: Optional[JobWorker] = None
+
+        self.setWindowTitle("Processamento de Pasta em Lote — AuditPDF")
+        self.setMinimumSize(780, 560)
+        self.setModal(True)
+
+        self._init_ui()
+
+    def _init_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(14)
+
+        # Cabeçalho Informativo
+        top_box = QFrame(self)
+        top_box.setObjectName("BatchHeaderBox")
+        top_layout = QVBoxLayout(top_box)
+
+        lbl_folder = QLabel(f"📁 <b>Pasta Selecionada:</b> {self.folder_path}", top_box)
+        lbl_folder.setStyleSheet("font-size: 13px;")
+        lbl_count = QLabel(f"Foram localizados <b>{len(self.pdf_files)} arquivos (PDF e imagens)</b> prontos para processamento.", top_box)
+        lbl_count.setStyleSheet("font-size: 12px; opacity: 0.8;")
+        top_layout.addWidget(lbl_folder)
+        top_layout.addWidget(lbl_count)
+        layout.addWidget(top_box)
+
+        # Configurações do Lote: Ferramenta e Destino
+        cfg_box = QFrame(self)
+        cfg_box.setObjectName("BatchConfigBox")
+        cfg_layout = QVBoxLayout(cfg_box)
+
+        row_tool = QHBoxLayout()
+        row_tool.addWidget(QLabel("<b>Ferramenta a ser executada no lote:</b>", cfg_box))
+        self.combo_tool = QComboBox(cfg_box)
+        for t_id, t_info in TOOLS_CATALOG.items():
+            self.combo_tool.addItem(f"{t_info['name']} ({t_info['category']})", t_id)
+        row_tool.addWidget(self.combo_tool)
+        row_tool.addStretch()
+        cfg_layout.addLayout(row_tool)
+
+        # Motor de IA para ferramentas baseadas em IA (OCR / Local-AI)
+        self.ai_engine_box = QWidget(cfg_box)
+        ai_row = QHBoxLayout(self.ai_engine_box)
+        ai_row.setContentsMargins(0, 2, 0, 2)
+        ai_row.addWidget(QLabel("<b>Motor de IA:</b>", self.ai_engine_box))
+        self.batch_engine_group = QButtonGroup(self.ai_engine_box)
+        self.rb_batch_local = QRadioButton("IA Local (100% Offline)", self.ai_engine_box)
+        self.rb_batch_api = QRadioButton("API Externa (Gemini/GPT/Claude)", self.ai_engine_box)
+        self.batch_engine_group.addButton(self.rb_batch_local)
+        self.batch_engine_group.addButton(self.rb_batch_api)
+        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        self.rb_batch_api.setVisible(not is_locked)
+        self.rb_batch_api.setEnabled(not is_locked)
+        if not is_locked and getattr(settings, "ai_engine_type", "local") == "api":
+            self.rb_batch_api.setChecked(True)
+        else:
+            self.rb_batch_local.setChecked(True)
+        ai_row.addWidget(self.rb_batch_local)
+        ai_row.addWidget(self.rb_batch_api)
+        ai_row.addStretch()
+        cfg_layout.addWidget(self.ai_engine_box)
+
+        self.combo_tool.currentIndexChanged.connect(self._on_batch_tool_changed)
+        self._on_batch_tool_changed()
+
+        # Destino de Saída
+        cfg_layout.addWidget(QLabel("<b>Destino dos Arquivos Processados:</b>", cfg_box))
+        self.dest_group = QButtonGroup(cfg_box)
+        self.rb_dest_same = QRadioButton("Salvar junto dos arquivos de origem (na mesma pasta de cada documento)", cfg_box)
+        self.rb_dest_custom = QRadioButton("Salvar todos os resultados nesta pasta específica:", cfg_box)
+        self.dest_group.addButton(self.rb_dest_same)
+        self.dest_group.addButton(self.rb_dest_custom)
+        self.rb_dest_same.setChecked(True)
+
+        cfg_layout.addWidget(self.rb_dest_same)
+        cfg_layout.addWidget(self.rb_dest_custom)
+
+        custom_row = QHBoxLayout()
+        self.txt_dest_custom = QLineEdit(cfg_box)
+        self.txt_dest_custom.setPlaceholderText("Escolha a pasta de destino dos resultados...")
+        self.txt_dest_custom.setEnabled(False)
+        self.rb_dest_custom.toggled.connect(self.txt_dest_custom.setEnabled)
+
+        btn_browse = QPushButton(" Escolher Pasta...", cfg_box)
+        btn_browse.setCursor(Qt.PointingHandCursor)
+        btn_browse.setEnabled(False)
+        self.rb_dest_custom.toggled.connect(btn_browse.setEnabled)
+        btn_browse.clicked.connect(self._browse_custom_dest)
+
+        custom_row.addWidget(self.txt_dest_custom)
+        custom_row.addWidget(btn_browse)
+        cfg_layout.addLayout(custom_row)
+
+        layout.addWidget(cfg_box)
+
+        # Tabela de Arquivos do Lote
+        self.table = QTableWidget(len(self.pdf_files), 3, self)
+        self.table.setHorizontalHeaderLabels(["Arquivo (PDF / Imagem)", "Status", "Detalhes / Saída"])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.table.setColumnWidth(0, 260)
+
+        for i, f in enumerate(self.pdf_files):
+            self.table.setItem(i, 0, QTableWidgetItem(f.name))
+            self.table.setItem(i, 1, QTableWidgetItem("Pendente"))
+            self.table.setItem(i, 2, QTableWidgetItem(str(f.parent)))
+
+        layout.addWidget(self.table)
+
+        # Barra de Progresso
+        self.progress_bar = QProgressBar(self)
+        self.progress_bar.setRange(0, max(1, len(self.pdf_files)))
+        self.progress_bar.setValue(0)
+        self.progress_bar.setTextVisible(True)
+        self.progress_bar.setFormat("%v de %m arquivos processados (%p%)")
+        layout.addWidget(self.progress_bar)
+
+        # Botões Inferiores
+        btn_box = QHBoxLayout()
+        self.btn_cancel = QPushButton(" Fechar", self)
+        self.btn_cancel.setCursor(Qt.PointingHandCursor)
+        self.btn_cancel.clicked.connect(self._on_cancel_or_close)
+
+        self.btn_start = QPushButton(" ▶ Iniciar Processamento em Lote", self)
+        self.btn_start.setObjectName("BtnStartBatch")
+        self.btn_start.setCursor(Qt.PointingHandCursor)
+        self.btn_start.clicked.connect(self._start_batch_processing)
+
+        btn_box.addWidget(self.btn_cancel)
+        btn_box.addStretch()
+        btn_box.addWidget(self.btn_start)
+        layout.addLayout(btn_box)
+
+    def _on_batch_tool_changed(self) -> None:
+        tool_id = self.combo_tool.currentData()
+        self.ai_engine_box.setVisible(tool_id in ("ocr", "local-ai"))
+
+    def _browse_custom_dest(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Selecionar Diretório de Destino para Resultados do Lote")
+        if folder:
+            self.txt_dest_custom.setText(folder)
+
+    def _start_batch_processing(self) -> None:
+        if not self.pdf_files:
+            QMessageBox.information(self, "Aviso", "Não há arquivos PDF ou imagens na pasta selecionada.")
+            return
+
+        tool_id = self.combo_tool.currentData()
+        dest_mode = "custom_folder" if self.rb_dest_custom.isChecked() else "same_folder"
+        custom_dir = self.txt_dest_custom.text().strip()
+
+        if dest_mode == "custom_folder" and not custom_dir:
+            QMessageBox.warning(self, "Aviso", "Por favor, selecione a pasta de destino unificada.")
+            return
+
+        batch_options: Dict[str, Any] = {}
+        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        if (not is_locked) and tool_id in ("ocr", "local-ai") and self.rb_batch_api.isChecked():
+            if not ExternalAIConsentModal.request_consent_if_needed(self):
+                return
+            p_type = getattr(settings, "api_provider_type", "gemini") or "gemini"
+            m_name = getattr(settings, "api_model_name", "gemini-2.5-flash") or "gemini-2.5-flash"
+            api_key = get_api_key(f"api_key_{p_type}") or get_api_key() or ""
+            if not api_key and p_type != "ollama":
+                QMessageBox.warning(
+                    self,
+                    "Chave de API Não Localizada",
+                    f"Não foi localizada uma chave de API cadastrada para o provedor {p_type.upper()}.\n\n"
+                    f"Cadastre sua chave em 'Configurações Locais' antes de executar o lote com API externa.",
+                )
+                return
+            batch_options = {
+                "ai_engine": "api",
+                "api_provider": p_type,
+                "api_model": m_name,
+                "api_key": api_key,
+            }
+
+        self.is_running = True
+        self.btn_start.setEnabled(False)
+        self.btn_cancel.setText(" Interromper Lote")
+        self.combo_tool.setEnabled(False)
+        self.ai_engine_box.setEnabled(False)
+        self.rb_dest_same.setEnabled(False)
+        self.rb_dest_custom.setEnabled(False)
+
+        def batch_task(worker: JobWorker):
+            total = len(self.pdf_files)
+            for idx, pdf_file in enumerate(self.pdf_files):
+                if worker.is_cancelled:
+                    break
+
+                out_file = BatchProcessor.resolve_output_filepath(
+                    input_file=pdf_file,
+                    tool_id=tool_id,
+                    destination_mode=dest_mode,
+                    custom_folder=custom_dir,
+                )
+
+                worker.signals.progress.emit(idx, total, f"Processando: {pdf_file.name}")
+
+                res = BatchProcessor.process_single_file(
+                    file_path=pdf_file,
+                    tool_id=tool_id,
+                    output_file=out_file,
+                    options=batch_options,
+                    is_cancelled_fn=lambda: worker.is_cancelled,
+                )
+
+                worker.signals.result_ready.emit({"index": idx, "result": res})
+
+        worker = JobWorker(batch_task)
+        worker.signals.progress.connect(self._on_file_progress)
+        worker.signals.result_ready.connect(self._on_file_result)
+        worker.signals.finished.connect(self._on_batch_finished)
+
+        self.current_worker = worker
+        JobController.start_worker(worker)
+
+    def _on_file_progress(self, current: int, total: int, msg: str) -> None:
+        self.progress_bar.setValue(current)
+        if current < self.table.rowCount():
+            item = self.table.item(current, 1)
+            if item:
+                item.setText("⏳ Processando...")
+                item.setForeground(QColor("#3d5a80"))
+
+    def _on_file_result(self, payload: Any) -> None:
+        if not isinstance(payload, dict):
+            return
+        idx = payload.get("index", 0)
+        res = payload.get("result", {})
+        status = res.get("status", "")
+        details = res.get("details", "")
+
+        status_item = self.table.item(idx, 1)
+        details_item = self.table.item(idx, 2)
+
+        if status_item and details_item:
+            if status == "OK":
+                status_item.setText("✅ Concluído")
+                status_item.setForeground(QColor("#16a34a"))
+                details_item.setText(res.get("output_file", details))
+            elif status == "PASSWORD":
+                status_item.setText("🔒 Senha")
+                status_item.setForeground(QColor("#ea580c"))
+                details_item.setText(details)
+            elif status == "CORRUPTED":
+                status_item.setText("❌ Corrompido")
+                status_item.setForeground(QColor("#dc2626"))
+                details_item.setText(details)
+            elif status == "CANCELLED":
+                status_item.setText("⏹️ Cancelado")
+                status_item.setForeground(QColor("#64748b"))
+                details_item.setText(details)
+            else:
+                status_item.setText("⚠️ Erro")
+                status_item.setForeground(QColor("#dc2626"))
+                details_item.setText(details)
+
+    def _on_batch_finished(self, success: bool, msg: str) -> None:
+        self.is_running = False
+        self.progress_bar.setValue(len(self.pdf_files))
+        self.btn_cancel.setText(" Fechar")
+        self.btn_start.setEnabled(True)
+        self.combo_tool.setEnabled(True)
+        self.ai_engine_box.setEnabled(True)
+        self.rb_dest_same.setEnabled(True)
+        self.rb_dest_custom.setEnabled(True)
+        QMessageBox.information(
+            self,
+            "Lote Concluído",
+            f"O processamento em lote foi finalizado para {len(self.pdf_files)} arquivos.\n"
+            f"Consulte os detalhes na tabela."
+        )
+
+    def _on_cancel_or_close(self) -> None:
+        if self.is_running and self.current_worker:
+            self.current_worker.cancel()
+            self.btn_cancel.setEnabled(False)
+            self.btn_cancel.setText(" Cancelando...")
+        else:
+            self.accept()

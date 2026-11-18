@@ -1,21 +1,126 @@
 """
-Gerenciamento de checkpoints incrementais em JSON para tolerância a falhas (RNF05).
-AuditPDF - CGM-Rio.
+Gerenciamento de checkpoints incrementais atômicos para tolerância a falhas (RNF05).
+Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
+Permite retomada transparente após quedas de energia, cancelamentos ou reinicialização.
 """
+import os
 import json
 import logging
-import os
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 from datetime import datetime, timezone
 
-from src.config.constants import CHECKPOINT_PATH
+from src.config.constants import TEMP_DIR, CHECKPOINT_PATH
+from src.utils.atomic_io import write_json_atomic
 
 logger = logging.getLogger("AuditPDF.Checkpoint")
 
-class CheckpointManager:
-    """Gerencia gravação atômica e recuperação de progresso de lotes."""
+JOBS_DIR = TEMP_DIR / "jobs"
 
+
+class CheckpointManager:
+    """Gerencia gravação atômica, diretórios de jobs e recuperação de progresso."""
+
+    @classmethod
+    def get_job_dir(cls, input_hash: str) -> Path:
+        """Retorna o diretório isolado para o job com base no hash do documento."""
+        h = (input_hash or "unnamed_job")[:16]
+        d = JOBS_DIR / f"job_{h}"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    @classmethod
+    def save_job_state(
+        cls,
+        input_path: str,
+        input_hash: str,
+        output_path: str,
+        total_pages: int,
+        completed_pages: List[int],
+        partial_pdf_path: str,
+        options: Optional[Dict[str, Any]] = None,
+        tool: str = "ocr",
+    ) -> None:
+        """Grava estado atômico de job com lista real de páginas processadas."""
+        job_dir = cls.get_job_dir(input_hash)
+        state_file = job_dir / "state.json"
+
+        data = {
+            "version": "2.0",
+            "tool": tool,
+            "input_path": str(input_path),
+            "input_hash": str(input_hash),
+            "output_path": str(output_path),
+            "total_pages": total_pages,
+            "completed_pages": list(completed_pages),
+            "last_completed_page": max(completed_pages) if completed_pages else 0,
+            "partial_pdf_path": str(partial_pdf_path),
+            "options": options or {},
+            "updated_at_utc": datetime.now(timezone.utc).isoformat(),
+        }
+
+        try:
+            write_json_atomic(state_file, data)
+            logger.info(
+                f"Estado do job gravado: {len(completed_pages)}/{total_pages} folhas concluídas."
+            )
+        except Exception as e:
+            logger.error(f"Erro ao gravar estado do job: {e}")
+
+    @classmethod
+    def find_resumable_job(
+        cls, input_path: str, input_hash: str
+    ) -> Optional[Dict[str, Any]]:
+        """Busca se há um processamento pendente/interrompido para o mesmo documento."""
+        if not input_hash:
+            return None
+        job_dir = cls.get_job_dir(input_hash)
+        state_file = job_dir / "state.json"
+
+        if not state_file.is_file():
+            return None
+
+        try:
+            with open(state_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+
+            # Valida integridade do checkpoint
+            if data.get("input_hash") != input_hash:
+                return None
+
+            partial_pdf = Path(data.get("partial_pdf_path", ""))
+            if not partial_pdf.is_file() or partial_pdf.stat().st_size == 0:
+                return None
+
+            completed = data.get("completed_pages", [])
+            total = data.get("total_pages", 0)
+            if not completed or (total > 0 and len(completed) >= total):
+                return None
+
+            return data
+        except Exception as e:
+            logger.warning(f"Falha ao inspecionar checkpoint pendente: {e}")
+            return None
+
+    @classmethod
+    def clear_job(cls, input_hash: str) -> None:
+        """Remove o diretório do job após a conclusão definitiva com sucesso."""
+        if not input_hash:
+            return
+        job_dir = cls.get_job_dir(input_hash)
+        if job_dir.exists():
+            try:
+                for f in job_dir.iterdir():
+                    try:
+                        f.unlink()
+                    except Exception:
+                        pass
+                job_dir.rmdir()
+                logger.info(f"Diretório de job descartado após conclusão: {job_dir.name}")
+            except Exception as e:
+                logger.debug(f"Aviso ao remover diretório de job: {e}")
+
+    # --- Métodos de compatibilidade retroativa v1 ---
     @staticmethod
     def save_checkpoint(
         job_id: int,
@@ -25,7 +130,7 @@ class CheckpointManager:
         batch_size: int,
         output_partial_file: str,
     ) -> None:
-        """Grava checkpoint atômico em disco."""
+        """Compatibilidade v1: Grava checkpoint legado em CHECKPOINT_PATH."""
         data = {
             "checkpoint_version": "1.0",
             "job_id": job_id,
@@ -37,35 +142,26 @@ class CheckpointManager:
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         }
         try:
-            CHECKPOINT_PATH.parent.mkdir(parents=True, exist_ok=True)
-            # Escrita atômica: salva em .tmp e renomeia
-            tmp_path = CHECKPOINT_PATH.with_suffix(".tmp")
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
-            os.replace(tmp_path, CHECKPOINT_PATH)
-            logger.info(f"Checkpoint gravado com sucesso: folha {last_completed_page}/{total_pages}")
+            write_json_atomic(CHECKPOINT_PATH, data)
         except Exception as e:
-            logger.error(f"Erro ao salvar checkpoint: {e}")
+            logger.error(f"Erro ao salvar checkpoint v1: {e}")
 
     @staticmethod
     def load_checkpoint() -> Optional[Dict[str, Any]]:
-        """Lê o checkpoint atual se existir."""
+        """Compatibilidade v1: Lê checkpoint legado."""
         if not CHECKPOINT_PATH.exists():
             return None
         try:
             with open(CHECKPOINT_PATH, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                return data
-        except Exception as e:
-            logger.error(f"Falha ao carregar checkpoint: {e}")
+                return json.load(f)
+        except Exception:
             return None
 
     @staticmethod
     def clear_checkpoint() -> None:
-        """Remove o checkpoint após a conclusão bem-sucedida do job."""
+        """Compatibilidade v1: Remove checkpoint legado."""
         try:
             if CHECKPOINT_PATH.exists():
                 CHECKPOINT_PATH.unlink()
-                logger.info("Arquivo de checkpoint descartado após sucesso.")
-        except Exception as e:
-            logger.warning(f"Erro ao remover checkpoint: {e}")
+        except Exception:
+            pass

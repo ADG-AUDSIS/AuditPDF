@@ -24,6 +24,7 @@ from src.core.checkpoint_manager import CheckpointManager
 from src.core.chunk_streamer import ChunkStreamer
 from src.core.memory_governor import MemoryGovernor
 from src.db.repository import get_active_prompt_rules
+from src.utils.hasher import compute_file_sha256
 from src.engines.ocr.aligner import (
     align_vlm_to_tesseract_block,
     layout_orphan_block_lines,
@@ -255,14 +256,24 @@ class HybridOcrPipeline:
                             label=b.label,
                             rules_prompt=rules_prompt,
                             thinking_mode=self.thinking_mode,
+                            lang=self.lang,
                         )
                     except TypeError:
-                        vlm_txt = active_vlm.transcribe_crop(
-                            crop_rgb=crop_rgb,
-                            tesseract_hint=b.text,
-                            label=b.label,
-                            rules_prompt=rules_prompt,
-                        )
+                        try:
+                            vlm_txt = active_vlm.transcribe_crop(
+                                crop_rgb=crop_rgb,
+                                tesseract_hint=b.text,
+                                label=b.label,
+                                rules_prompt=rules_prompt,
+                                thinking_mode=self.thinking_mode,
+                            )
+                        except TypeError:
+                            vlm_txt = active_vlm.transcribe_crop(
+                                crop_rgb=crop_rgb,
+                                tesseract_hint=b.text,
+                                label=b.label,
+                                rules_prompt=rules_prompt,
+                            )
                 except Exception as exc_trans:
                     logger.warning(
                         f"Folha {page_number}, bloco {b.block_id}: Falha ao transcrever com VLM ({exc_trans}). "
@@ -316,28 +327,30 @@ class HybridOcrPipeline:
         checkpoint_frequency: Optional[int] = None,
         pages: Optional[List[int]] = None,
         export_only_selected_pages: Optional[bool] = None,
+        resume_state: Optional[Dict[str, Any]] = None,
     ) -> str:
         """
         Executa o pipeline completo de processamento de OCR em streaming sobre o documento.
         Garante isolamento de processos volumosos em lotes de 50 páginas (RNF03),
         persistência atômica de checkpoints incrementais (RNF05) e geração de PDF/A-2b.
-
-        :param input_path: Caminho do arquivo PDF de entrada.
-        :param output_path: Caminho do arquivo PDF pesquisável de destino.
-        :param worker: Objeto de controle assíncrono para telemetria e cancelamento.
-        :param checkpoint_frequency: Frequência customizada de checkpoint (sobrescreve a da classe).
-        :param pages: Lista customizada de páginas 1-based a processar (sobrescreve a da classe).
-        :param export_only_selected_pages: Sobrescreve flag de exportação exclusiva da classe.
-        :return: Caminho do arquivo gerado em caso de sucesso, ou string vazia se cancelado.
         """
         out_file = Path(output_path)
         out_file.parent.mkdir(parents=True, exist_ok=True)
         tmp_file = out_file.parent / f".tmp_ocr_{uuid.uuid4().hex}.pdf"
 
         freq = checkpoint_frequency or self.checkpoint_frequency or CHECKPOINT_FREQUENCY
-
         effective_pages = pages if pages is not None else self.pages
         only_selected = export_only_selected_pages if export_only_selected_pages is not None else self.export_only_selected_pages
+
+        # Identificação unívoca do documento para persistência de checkpoint por job
+        doc_hash = ""
+        try:
+            doc_hash = compute_file_sha256(input_path)
+        except Exception:
+            doc_hash = Path(input_path).name
+
+        job_dir = CheckpointManager.get_job_dir(doc_hash)
+        partial_pdf_path = job_dir / "partial.pdf"
 
         # Carrega regras ativas de conformidade documental cadastradas no banco local
         rules_prompt = ""
@@ -351,7 +364,7 @@ class HybridOcrPipeline:
         except Exception as exc_rules:
             logger.debug(f"Não foi possível carregar regras de prompt ativas: {exc_rules}")
 
-        # Gerenciamento de ciclo de vida do modelo VLM local sob demanda (import tardio evita ciclo)
+        # Gerenciamento de ciclo de vida do modelo VLM local sob demanda
         from src.engines.local_ai_engine import VLMSession, VLMUnavailableError
         vlm_session_managed: Optional[VLMSession] = None
         active_vlm: Optional[VlmProtocol] = self.vlm
@@ -380,7 +393,9 @@ class HybridOcrPipeline:
                         pass
                     vlm_session_managed = None
 
-        src_doc = fitz.open(input_path)
+        from src.engines.pdf_structural import PDFStructuralEngine
+
+        src_doc = PDFStructuralEngine.open_document_as_pdf(input_path)
         total_pages = len(src_doc)
         if effective_pages is not None:
             selected_set = {p for p in effective_pages if 1 <= p <= total_pages}
@@ -388,13 +403,59 @@ class HybridOcrPipeline:
             selected_set = set(range(1, total_pages + 1))
         total_to_ocr = max(1, len(selected_set))
 
+        # Recuperação de estado anterior se retomado
+        completed_pages_list: List[int] = []
         output_doc = fitz.open()
-        completed_pages = 0
+
+        if resume_state and partial_pdf_path.is_file() and partial_pdf_path.stat().st_size > 0:
+            try:
+                output_doc.close()
+                output_doc = fitz.open(str(partial_pdf_path))
+                completed_pages_list = list(resume_state.get("completed_pages", []))
+                logger.info(
+                    f"Retomando OCR: {len(completed_pages_list)} páginas reaproveitadas de checkpoint anterior."
+                )
+            except Exception as e:
+                logger.warning(f"Falha ao reabrir PDF parcial de checkpoint, iniciando novo: {e}")
+                output_doc = fitz.open()
+                completed_pages_list = []
+
+        completed_set = set(completed_pages_list)
+        completed_pages = len(completed_pages_list)
         all_md_pages: List[str] = []
 
         logger.info(
-            f"Iniciando Pipeline de OCR ({self.mode.value.upper()}) para {total_to_ocr} páginas (de {total_pages}) em {input_path}"
+            f"Pipeline OCR ({self.mode.value.upper()}): {total_to_ocr} páginas (de {total_pages}) em {input_path}"
         )
+
+        def _persist_partial_checkpoint(is_final: bool = False):
+            """Grava incrementalmente o PDF parcial e o estado em disco."""
+            try:
+                if len(output_doc) > 0 and not is_final:
+                    tmp_part = partial_pdf_path.with_suffix(".tmp")
+                    output_doc.save(str(tmp_part), deflate=True)
+                    os.replace(str(tmp_part), str(partial_pdf_path))
+
+                CheckpointManager.save_job_state(
+                    input_path=input_path,
+                    input_hash=doc_hash,
+                    output_path=output_path,
+                    total_pages=total_to_ocr,
+                    completed_pages=completed_pages_list,
+                    partial_pdf_path=str(partial_pdf_path),
+                    options={"mode": self.mode.value, "lang": self.lang},
+                )
+                # Mantém legado para testes unitários
+                CheckpointManager.save_checkpoint(
+                    job_id=0,
+                    session_hash=doc_hash,
+                    total_pages=total_to_ocr,
+                    last_completed_page=completed_pages,
+                    batch_size=BATCH_SIZE,
+                    output_partial_file=str(out_file),
+                )
+            except Exception as ex_p:
+                logger.debug(f"Aviso ao salvar checkpoint parcial: {ex_p}")
 
         try:
             for chunk in ChunkStreamer.get_chunks(total_pages, batch_size=BATCH_SIZE):
@@ -416,6 +477,10 @@ class HybridOcrPipeline:
                             output_doc.insert_pdf(src_doc, from_page=page_idx, to_page=page_idx)
                         continue
 
+                    # Se a página já foi processada no checkpoint anterior, pula
+                    if page_num in completed_set:
+                        continue
+
                     # Insere a folha original no documento de saída sem recomprimir imagens (lossless)
                     output_doc.insert_pdf(src_doc, from_page=page_idx, to_page=page_idx)
                     target_page = output_doc[-1]
@@ -431,7 +496,6 @@ class HybridOcrPipeline:
 
                     # Descarte de páginas em branco se solicitado
                     if res.is_blank and self.remove_blank:
-                        # Preserva ao menos uma página para evitar documento inválido de tamanho zero
                         if len(output_doc) > 1 or total_pages > 1:
                             output_doc.delete_page(len(output_doc) - 1)
                             logger.info(f"Folha {page_num} removida por ter sido classificada em branco.")
@@ -439,6 +503,8 @@ class HybridOcrPipeline:
                     if res.markdown_text:
                         all_md_pages.append(f"# Folha {page_num}\n\n{res.markdown_text}")
 
+                    completed_pages_list.append(page_num)
+                    completed_set.add(page_num)
                     completed_pages += 1
 
                     # Notificação de progresso e eventos via worker
@@ -451,16 +517,9 @@ class HybridOcrPipeline:
                         if hasattr(worker, "signals") and hasattr(worker.signals, "page_completed"):
                             worker.signals.page_completed.emit(page_num, "OK")
 
-                    # Persistência de checkpoint incremental a cada frequência definida
+                    # Persistência de checkpoint incremental
                     if completed_pages % freq == 0:
-                        CheckpointManager.save_checkpoint(
-                            job_id=0,
-                            session_hash="",
-                            total_pages=total_to_ocr if effective_pages is not None else total_pages,
-                            last_completed_page=completed_pages,
-                            batch_size=BATCH_SIZE,
-                            output_partial_file=str(out_file),
-                        )
+                        _persist_partial_checkpoint(is_final=False)
 
                 # Coleta ativa de lixo ao término de cada lote de 50 páginas (RNF03)
                 MemoryGovernor.enforce_clean_cycle()
@@ -470,17 +529,9 @@ class HybridOcrPipeline:
             if cancelled:
                 # Preserva o checkpoint parcial para permitir retomada posterior
                 if completed_pages > 0:
-                    CheckpointManager.save_checkpoint(
-                        job_id=0,
-                        session_hash="",
-                        total_pages=total_to_ocr if effective_pages is not None else total_pages,
-                        last_completed_page=completed_pages,
-                        batch_size=BATCH_SIZE,
-                        output_partial_file=str(out_file),
-                    )
+                    _persist_partial_checkpoint(is_final=False)
                 logger.info(
-                    f"Processamento OCR cancelado na folha {completed_pages} de {total_pages}. "
-                    "Checkpoint parcial preservado."
+                    f"Processamento OCR cancelado na folha {completed_pages} de {total_pages}. Checkpoint preservado."
                 )
             else:
                 # Aplicação de metadados ISO 19005-2 (PDF/A-2b)
@@ -497,7 +548,8 @@ class HybridOcrPipeline:
                     md_path.write_text("\n\n---\n\n".join(all_md_pages), encoding="utf-8")
                     logger.info(f"Transcrição Markdown consolidada gerada em: {md_path}")
 
-                # Limpa checkpoint após conclusão bem-sucedida
+                # Limpa checkpoint e pasta do job após conclusão com sucesso
+                CheckpointManager.clear_job(doc_hash)
                 CheckpointManager.clear_checkpoint()
                 logger.info(f"Processamento de OCR concluído com sucesso: {output_path}")
 
@@ -517,6 +569,11 @@ class HybridOcrPipeline:
             os.replace(str(tmp_file), str(out_file))
         elif tmp_file.exists():
             tmp_file.unlink(missing_ok=True)
+
+        if worker:
+            worker.emit_finished(not cancelled, str(out_file) if not cancelled else "")
+
+        return str(out_file) if not cancelled else ""
 
         if worker:
             worker.emit_finished(not cancelled, str(out_file) if not cancelled else "")

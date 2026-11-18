@@ -138,6 +138,10 @@ class TestOcrGuardsBlockEvaluation:
         assert res_illegible.reason == "rejected_empty_vlm"
         assert res_illegible.final_text == block.text.strip()
 
+        res_illegible_en = evaluate_vlm_block_transcription(block, "[illegible]")
+        assert res_illegible_en.accepted is False
+        assert res_illegible_en.reason == "rejected_empty_vlm"
+
         res_empty = evaluate_vlm_block_transcription(block, "   ")
         assert res_empty.accepted is False
         assert res_empty.reason == "rejected_empty_vlm"

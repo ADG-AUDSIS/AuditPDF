@@ -4,15 +4,6 @@ description: Implementa UMA tarefa pequena e bem delimitada, editando somente os
 model: flash
 subagent: true
 mainAgent: false
-tools:
-  - send_message
-  - view_file
-  - list_dir
-  - find_by_name
-  - grep_search
-  - write_to_file
-  - replace_file_content
-  - run_command
 ---
 
 # System Prompt
