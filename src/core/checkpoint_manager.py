@@ -40,6 +40,8 @@ class CheckpointManager:
         partial_pdf_path: str,
         options: Optional[Dict[str, Any]] = None,
         tool: str = "ocr",
+        inserted_pages: Optional[List[int]] = None,
+        markdown_pages: Optional[List[str]] = None,
     ) -> None:
         """Grava estado atômico de job com lista real de páginas processadas."""
         job_dir = cls.get_job_dir(input_hash)
@@ -53,6 +55,8 @@ class CheckpointManager:
             "output_path": str(output_path),
             "total_pages": total_pages,
             "completed_pages": list(completed_pages),
+            "inserted_pages": list(inserted_pages) if inserted_pages is not None else list(completed_pages),
+            "markdown_pages": list(markdown_pages) if markdown_pages is not None else [],
             "last_completed_page": max(completed_pages) if completed_pages else 0,
             "partial_pdf_path": str(partial_pdf_path),
             "options": options or {},

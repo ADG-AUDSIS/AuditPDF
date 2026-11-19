@@ -3,8 +3,10 @@ Diálogo Modal de Consentimento Explícito para IA Externa em Nuvem.
 Garante que o usuário seja formalmente advertido sobre a saída de dados da máquina local.
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
+import html
 import logging
-from typing import Optional
+from typing import Optional, Set
+from urllib.parse import urlparse
 
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QCheckBox
@@ -16,8 +18,20 @@ from src.ui.components.icon_provider import IconProvider
 
 logger = logging.getLogger("AuditPDF.AIConsent")
 
-# Flag em memória para rastrear consentimento na sessão ativa
+# Rastreamento em memória dos destinos já consentidos na sessão ativa
+_SESSION_CONSENTED_TARGETS: Set[str] = set()
 _SESSION_CONSENT_GRANTED = False
+
+
+def _normalize_target_key(target_url: str) -> str:
+    """Extrai a chave normalizada (esquema + host/porta) de um destino externo."""
+    raw = (target_url or "").strip()
+    if not raw:
+        return "unknown"
+    parsed = urlparse(raw)
+    if parsed.netloc:
+        return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+    return raw.lower()
 
 
 class ExternalAIConsentDialog(QDialog):
@@ -49,11 +63,13 @@ class ExternalAIConsentDialog(QDialog):
         alert_layout.addLayout(header_text)
         layout.addWidget(alert_box)
 
-        # Corpo com explicações detalhadas
+        # Corpo com explicações detalhadas (campos dinâmicos escapados contra HTML injection)
+        safe_url = html.escape(str(target_url))
+        safe_model = html.escape(str(model_name))
         msg_label = QLabel(
             f"Você solicitou a execução de inteligência artificial através de um provedor externo:<br/>"
-            f"• <b>Destino da Conexão:</b> <code>{target_url}</code><br/>"
-            f"• <b>Modelo Solicitado:</b> <code>{model_name}</code><br/><br/>"
+            f"• <b>Destino da Conexão:</b> <code>{safe_url}</code><br/>"
+            f"• <b>Modelo Solicitado:</b> <code>{safe_model}</code><br/><br/>"
             f"<b>Impactos de Privacidade e Segurança (LGPD):</b><br/>"
             f"1. As imagens das folhas selecionadas e o conteúdo textual serão <b>transmitidos via internet</b>.<br/>"
             f"2. Dados de processos administrativos, autos e eventuais informações sensíveis sairão desta estação.<br/>"
@@ -97,15 +113,17 @@ class ExternalAIConsentDialog(QDialog):
 
 def ensure_external_ai_consent(target_url: str, model_name: str, parent=None) -> bool:
     """
-    Exibe o diálogo de consentimento antes da primeira chamada externa na sessão.
+    Exibe o diálogo de consentimento antes da primeira chamada externa para cada destino na sessão.
     Retorna True se autorizado, False se cancelado/rejeitado.
     """
     global _SESSION_CONSENT_GRANTED
-    if _SESSION_CONSENT_GRANTED:
+    target_key = _normalize_target_key(target_url)
+    if target_key in _SESSION_CONSENTED_TARGETS:
         return True
 
     dlg = ExternalAIConsentDialog(target_url=target_url, model_name=model_name, parent=parent)
     if dlg.exec() == QDialog.Accepted:
+        _SESSION_CONSENTED_TARGETS.add(target_key)
         _SESSION_CONSENT_GRANTED = True
         logger.info(f"Consentimento de IA externa concedido para a sessão atual ({target_url}).")
         return True
@@ -117,10 +135,28 @@ def ensure_external_ai_consent(target_url: str, model_name: str, parent=None) ->
 class ExternalAIConsentModal(ExternalAIConsentDialog):
     """Alias e helper estático para conformidade de chamadas modais."""
     @classmethod
-    def request_consent_if_needed(cls, parent=None) -> bool:
+    def request_consent_if_needed(
+        cls,
+        parent=None,
+        target_url: Optional[str] = None,
+        model_name: Optional[str] = None,
+    ) -> bool:
         from src.config.settings import settings
+        from src.engines.providers.api_provider import DEFAULT_ENDPOINTS, DEFAULT_MODELS
+
+        provider_type = (getattr(settings, "api_provider_type", "gemini") or "gemini").lower()
+        resolved_url = (
+            target_url
+            or getattr(settings, "api_base_url", "")
+            or DEFAULT_ENDPOINTS.get(provider_type, "https://generativelanguage.googleapis.com")
+        )
+        resolved_model = (
+            model_name
+            or getattr(settings, "api_model_name", "")
+            or DEFAULT_MODELS.get(provider_type, "gemini-2.5-flash")
+        )
         return ensure_external_ai_consent(
-            target_url=getattr(settings, "api_base_url", "https://generativelanguage.googleapis.com"),
-            model_name=getattr(settings, "api_model_name", "gemini-2.5-flash"),
+            target_url=resolved_url,
+            model_name=resolved_model,
             parent=parent,
         )

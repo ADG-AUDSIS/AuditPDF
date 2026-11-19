@@ -16,63 +16,7 @@ from typing import Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
-# Importação dos modelos estruturais do pacote OCR com fallback de contingência
-try:
-    from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrWord, VlmRegion
-except (ImportError, ModuleNotFoundError):
-    try:
-        from .models import BBox, OcrBlock, OcrLine, OcrWord, VlmRegion
-    except (ImportError, ModuleNotFoundError):
-        from dataclasses import dataclass, field
-
-        @dataclass
-        class BBox:
-            x0: float
-            y0: float
-            x1: float
-            y1: float
-
-            @property
-            def width(self) -> float:
-                return max(0.0, self.x1 - self.x0)
-
-            @property
-            def height(self) -> float:
-                return max(0.0, self.y1 - self.y0)
-
-        @dataclass
-        class OcrWord:
-            text: str
-            bbox: BBox
-            confidence: float = 90.0
-            line_index: int = 0
-            source: str = "vlm_aligned"
-
-        @dataclass
-        class OcrLine:
-            words: List[OcrWord] = field(default_factory=list)
-            bbox: Optional[BBox] = None
-            line_index: int = 0
-
-            @property
-            def text(self) -> str:
-                return " ".join(w.text for w in self.words)
-
-        @dataclass
-        class OcrBlock:
-            bbox: BBox
-            lines: List[OcrLine] = field(default_factory=list)
-            words: List[OcrWord] = field(default_factory=list)
-            text: str = ""
-            mean_confidence: float = 90.0
-            is_orphan: bool = False
-            label: str = "impresso"
-
-        @dataclass
-        class VlmRegion:
-            bbox: BBox
-            label: str = "impresso"
-            confidence: float = 90.0
+from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrWord, VlmRegion
 
 logger = logging.getLogger("AuditPDF.OCR.Aligner")
 

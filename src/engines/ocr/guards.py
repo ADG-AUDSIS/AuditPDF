@@ -17,32 +17,7 @@ from typing import Optional, Tuple
 import cv2
 import numpy as np
 
-# Importação dos modelos estruturais do pacote OCR com fallback de contingência
-try:
-    from src.engines.ocr.models import BBox, OcrBlock
-except (ImportError, ModuleNotFoundError):
-    try:
-        from .models import BBox, OcrBlock
-    except (ImportError, ModuleNotFoundError):
-        from dataclasses import field
-        from typing import List
-
-        @dataclass
-        class BBox:
-            x0: float
-            y0: float
-            x1: float
-            y1: float
-
-        @dataclass
-        class OcrBlock:
-            bbox: BBox
-            lines: List = field(default_factory=list)
-            words: List = field(default_factory=list)
-            text: str = ""
-            mean_confidence: float = 90.0
-            is_orphan: bool = False
-            label: str = "impresso"
+from src.engines.ocr.models import BBox, OcrBlock
 
 logger = logging.getLogger("AuditPDF.OCR.Guards")
 

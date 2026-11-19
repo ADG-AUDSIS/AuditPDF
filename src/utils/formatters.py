@@ -35,25 +35,33 @@ def parse_brazilian_currency_to_float(raw_text: str) -> Optional[float]:
     # Remove símbolos de moeda e caracteres não numéricos exceto separadores
     cleaned = re.sub(r"[R\$r\$sS\s]", "", cleaned)
 
-    # Verifica se contém apenas dígitos e separadores
-    if not re.match(r"^[\d\.,]+$", cleaned):
+    # Verifica se contém apenas dígitos e separadores, com ao menos um dígito
+    if not re.match(r"^[\d\.,]+$", cleaned) or not any(ch.isdigit() for ch in cleaned):
         return None
 
     # Normalização padrão Brasil: remove pontos de milhar e troca vírgula decimal por ponto
     if "," in cleaned and "." in cleaned:
-        # Ex: 1.234,56 -> 1234.56
-        cleaned = cleaned.replace(".", "").replace(",", ".")
+        if cleaned.rfind(",") > cleaned.rfind("."):
+            # Padrão BR: 1.234,56 -> 1234.56
+            cleaned = cleaned.replace(".", "").replace(",", ".")
+        else:
+            # Padrão US: 1,234.56 -> 1234.56
+            cleaned = cleaned.replace(",", "")
     elif "," in cleaned and "." not in cleaned:
-        # Ex: 1234,56 -> 1234.56
-        cleaned = cleaned.replace(",", ".")
+        parts = cleaned.split(",")
+        if len(parts) > 2:
+            if len(parts[-1]) == 3:
+                cleaned = "".join(parts)
+            else:
+                cleaned = "".join(parts[:-1]) + "." + parts[-1]
+        else:
+            cleaned = cleaned.replace(",", ".")
     elif "." in cleaned and "," not in cleaned:
-        # Pode ser 1.234 (milhar sem decimal) ou 1234.56 (decimal americano)
-        # Se tem 3 dígitos após o ponto, assume milhar no contexto contábil municipal
         parts = cleaned.split(".")
         if len(parts[-1]) == 3 and len(parts) > 1:
-            cleaned = cleaned.replace(".", "")
-        else:
-            pass # Mantém ponto decimal
+            cleaned = "".join(parts)
+        elif len(parts) > 2:
+            cleaned = "".join(parts[:-1]) + "." + parts[-1]
     
     try:
         val = float(cleaned)

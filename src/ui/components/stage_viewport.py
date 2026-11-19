@@ -2,6 +2,11 @@
 Coluna 3: Palco Central (Stage Viewport).
 Alterna entre Empty Stage com branding oficial, Visualizador A4 e Grid de Páginas.
 AuditPDF - CGM-Rio.
+
+NOTA DE COMPATIBILIDADE (Legado pré-Bento):
+Este componente pertence ao layout original pré-Bento e é mantido exclusivamente para
+compatibilidade retroativa com a suíte de regressão (tests/test_ui_smoke.py).
+A interface gráfica ativa reside em `src/ui/components/center_workspace.py`.
 """
 from typing import Optional, List, Union
 from pathlib import Path
@@ -387,8 +392,8 @@ class StageViewport(QWidget):
         cards_grid.setColumnStretch(1, 1)
 
         quick_tools = [
-            ("ocr", "scan-text", "OCR Inteligente (IA)", "PDF pesquisável (Tesseract + NuExtract3)"),
-            ("local-ai", "bot", "Transcrição com IA", "NuExtract3 Thinking Mode em .md"),
+            ("ocr", "scan-text", "OCR Inteligente (IA)", "PDF pesquisável (Tesseract + VLM Local)"),
+            ("local-ai", "bot", "Transcrição com IA", "Transcrição multimodal em .md"),
         ]
 
         for idx, (tid, ticon, tname, tdesc) in enumerate(quick_tools):
@@ -539,9 +544,10 @@ class StageViewport(QWidget):
         pixmap: Union[QPixmap, QImage],
         entities: Optional[List[NEREntity]] = None,
         words: Optional[List[dict]] = None,
+        page_size_pt: Optional[tuple] = None,
     ) -> None:
         try:
-            self.a4_viewer.set_page_pixmap(pixmap, entities, words=words)
+            self.a4_viewer.set_page_pixmap(pixmap, entities, words=words, page_size_pt=page_size_pt)
         except TypeError:
             self.a4_viewer.set_page_pixmap(pixmap, entities)
 

@@ -3,6 +3,7 @@ Formulários e parâmetros contextuais para as ferramentas essenciais do AuditPD
 Novo escopo estrito: OCR Híbrido, Tabelas para Excel, AuditNER e IA Local.
 AuditPDF - CGM-Rio.
 """
+import html
 from pathlib import Path
 from typing import Dict, Any, List, Tuple, Optional
 from PySide6.QtWidgets import (
@@ -13,7 +14,6 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QSize, Signal
 
 from src.config.constants import (
-    AVAILABLE_VLM_MODELS,
     get_available_vlm_models,
     get_model_display_name,
     resolve_model_path,
@@ -284,7 +284,7 @@ class BaseToolOptionsWidget(QWidget):
         combo_model: Optional[QComboBox] = None,
     ) -> None:
         """Sincroniza seletores de motor, provedor, modelo e chave com as configurações globais."""
-        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        is_locked = bool(getattr(settings, "strict_offline_lock", True))
         current_engine = "local" if is_locked else getattr(settings, "ai_engine_type", "local")
         rb_api.setVisible(not is_locked)
         rb_api.setEnabled(not is_locked)
@@ -316,7 +316,7 @@ class BaseToolOptionsWidget(QWidget):
     ) -> None:
         """
         Inicializa no topo do formulário o painel dinâmico de status da IA Local,
-        o seletor de modelo GGUF (NuExtract3 vs Qwen3-VL 4B) e o checkbox de Thinking Mode.
+        o seletor de modelo GGUF descoberto em models/ e o checkbox de Thinking Mode.
         """
         self._vlm_include_fallback_note = include_fallback_note
         self._default_thinking = bool(default_thinking)
@@ -338,15 +338,20 @@ class BaseToolOptionsWidget(QWidget):
         self.combo_model.setMinimumContentsLength(12)
         self.combo_model.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         available_models = get_available_vlm_models()
-        for label_txt, rel_path in available_models:
-            self.combo_model.addItem(label_txt, rel_path)
+        if available_models:
+            for label_txt, rel_path in available_models:
+                self.combo_model.addItem(label_txt, rel_path)
+            self.combo_model.setEnabled(True)
+        else:
+            self.combo_model.addItem("Nenhum modelo GGUF encontrado em models/", "")
+            self.combo_model.setEnabled(False)
 
-        # Seleciona o modelo salvo nas configurações (ou NuExtract3 por padrão)
+        # Seleciona o modelo salvo nas configurações (ou o primeiro descoberto)
         saved_model = (settings.selected_model_path or "").strip()
         selected_idx = 0
         for i in range(self.combo_model.count()):
-            item_path = str(self.combo_model.itemData(i))
-            if saved_model and (
+            item_path = str(self.combo_model.itemData(i) or "")
+            if saved_model and item_path and (
                 item_path == saved_model
                 or Path(item_path).name.lower() == Path(saved_model).name.lower()
             ):
@@ -368,11 +373,42 @@ class BaseToolOptionsWidget(QWidget):
         self._refresh_vlm_status()
 
     def _on_vlm_model_changed(self, index: int) -> None:
-        model_rel = self.combo_model.currentData() or AVAILABLE_VLM_MODELS[0][1]
-        settings.selected_model_path = str(model_rel)
-        settings.vlm_model_variant = "NuExtract3" if "nuextract3" in str(model_rel).lower() else "4B"
-        settings.save()
+        model_rel = self.combo_model.currentData() or ""
+        if model_rel:
+            settings.selected_model_path = str(model_rel)
+            settings.vlm_model_variant = get_model_display_name(model_rel)
+            settings.save()
         self._refresh_vlm_status()
+
+    def _sync_vlm_model_combo(self) -> None:
+        """Sincroniza o seletor de modelo VLM local com a pasta models/ e settings."""
+        if not hasattr(self, "combo_model"):
+            return
+        self.combo_model.blockSignals(True)
+        try:
+            self.combo_model.clear()
+            available_models = get_available_vlm_models()
+            if available_models:
+                for label_txt, rel_path in available_models:
+                    self.combo_model.addItem(label_txt, rel_path)
+                self.combo_model.setEnabled(True)
+            else:
+                self.combo_model.addItem("Nenhum modelo GGUF encontrado em models/", "")
+                self.combo_model.setEnabled(False)
+
+            saved_model = (settings.selected_model_path or "").strip()
+            selected_idx = 0
+            for i in range(self.combo_model.count()):
+                item_path = str(self.combo_model.itemData(i) or "")
+                if saved_model and item_path and (
+                    item_path == saved_model
+                    or Path(item_path).name.lower() == Path(saved_model).name.lower()
+                ):
+                    selected_idx = i
+                    break
+            self.combo_model.setCurrentIndex(selected_idx)
+        finally:
+            self.combo_model.blockSignals(False)
 
     def _refresh_vlm_status(self) -> None:
         if not hasattr(self, "lbl_status"):
@@ -381,20 +417,36 @@ class BaseToolOptionsWidget(QWidget):
             self.combo_model.currentData()
             if hasattr(self, "combo_model")
             else settings.selected_model_path
-        ) or AVAILABLE_VLM_MODELS[0][1]
-        model_name = get_model_display_name(model_rel)
+        ) or settings.selected_model_path or ""
+        model_name = html.escape(str(get_model_display_name(model_rel)))
+        accel_pref = (
+            self.combo_accel.currentData()
+            if hasattr(self, "combo_accel") and self.combo_accel.currentData()
+            else getattr(settings, "vlm_acceleration", "auto")
+        ) or "auto"
         try:
-            avail = VLMSession.check_availability(model_path=resolve_model_path(model_rel))
+            avail = VLMSession.check_availability(
+                model_path=resolve_model_path(model_rel),
+                acceleration=str(accel_pref),
+            )
             if avail.get("available", False):
-                gpu_txt = "GPU detectada (CUDA acelerado)" if avail.get("gpu_supported") else "Apenas CPU (sem GPU dedicada)"
-                ram_txt = f"{avail.get('free_ram_mb', 0):.0f} MB livres"
+                eff_dev = avail.get("effective_device")
+                accel_mode = avail.get("acceleration", accel_pref)
+                if eff_dev == "gpu" or (eff_dev is None and avail.get("gpu_supported") and accel_mode != "cpu"):
+                    raw_gpu_txt = "GPU detectada (CUDA acelerado)"
+                elif accel_mode == "cpu":
+                    raw_gpu_txt = "Somente CPU"
+                else:
+                    raw_gpu_txt = "Apenas CPU (sem GPU dedicada)"
+                gpu_txt = html.escape(raw_gpu_txt)
+                ram_txt = html.escape(f"{avail.get('free_ram_mb', 0):.0f} MB livres")
                 status_text = (
                     f"<b>Status da IA Local ({model_name}):</b> Pronto para inferência.<br/>"
                     f"RAM livre: {ram_txt} | Aceleração: {gpu_txt}"
                 )
             else:
-                reason = avail.get("reason", "Modelo ou dependências não localizados")
-                ram_txt = f"{avail.get('free_ram_mb', 0):.0f} MB livres"
+                reason = html.escape(str(avail.get("reason", "Modelo ou dependências não localizados")))
+                ram_txt = html.escape(f"{avail.get('free_ram_mb', 0):.0f} MB livres")
                 fallback_suffix = (
                     " O processamento utilizará o modo Rápido (Tesseract)."
                     if getattr(self, "_vlm_include_fallback_note", True)
@@ -405,7 +457,8 @@ class BaseToolOptionsWidget(QWidget):
                     f"RAM livre: {ram_txt}.{fallback_suffix}"
                 )
         except Exception as e:
-            status_text = f"<b>Status da IA Local ({model_name}):</b> Não foi possível verificar ({e})."
+            safe_err = html.escape(str(e))
+            status_text = f"<b>Status da IA Local ({model_name}):</b> Não foi possível verificar ({safe_err})."
 
         self.lbl_status.setText(status_text)
 
@@ -539,7 +592,7 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         self.ocr_engine_group.addButton(self.rb_ocr_engine_local)
         self.ocr_engine_group.addButton(self.rb_ocr_engine_api)
 
-        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        is_locked = bool(getattr(settings, "strict_offline_lock", True))
         current_engine = "local" if is_locked else getattr(settings, "ai_engine_type", "local")
         self.rb_ocr_engine_api.setVisible(not is_locked)
         self.rb_ocr_engine_api.setEnabled(not is_locked)
@@ -632,7 +685,7 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         self.combo_mode = QComboBox()
         self.combo_mode.setMinimumContentsLength(12)
         self.combo_mode.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.combo_mode.addItem("Híbrido IA (Recomendado — Tesseract + NuExtract3 / VLM)", "hybrid")
+        self.combo_mode.addItem("Híbrido IA (Recomendado — Tesseract + VLM)", "hybrid")
         self.combo_mode.addItem("Rápido (Somente Tesseract)", "fast")
         self.combo_mode.addItem("Máxima Precisão (IA em todos os blocos)", "accurate")
         self.combo_mode.setVisible(False)
@@ -684,13 +737,17 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         self.combo_accel.addItem("Automático (GPU se disponível, senão CPU)", "auto")
         self.combo_accel.addItem("Somente CPU", "cpu")
         self.combo_accel.addItem("GPU (CUDA)", "gpu")
+        saved_accel = (getattr(settings, "vlm_acceleration", "auto") or "auto").strip().lower()
+        accel_idx = self.combo_accel.findData(saved_accel)
+        if accel_idx >= 0:
+            self.combo_accel.setCurrentIndex(accel_idx)
         self.combo_accel.setVisible(False)
 
         # 5. Seletor de Destino
         self._init_output_selector(layout, ".pdf", "Arquivo PDF (*.pdf)", "_pesquisavel")
 
     def _on_ocr_engine_toggled(self) -> None:
-        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        is_locked = bool(getattr(settings, "strict_offline_lock", True))
         if is_locked and self.rb_ocr_engine_api.isChecked():
             self.rb_ocr_engine_local.setChecked(True)
         is_api = (not is_locked) and self.rb_ocr_engine_api.isChecked()
@@ -707,6 +764,12 @@ class OCROptionsWidget(BaseToolOptionsWidget):
             self._on_ocr_engine_toggled,
             combo_model=self.combo_ocr_model,
         )
+        self._sync_vlm_model_combo()
+        if hasattr(self, "combo_accel"):
+            saved_accel = (getattr(settings, "vlm_acceleration", "auto") or "auto").strip().lower()
+            accel_idx = self.combo_accel.findData(saved_accel)
+            self.combo_accel.setCurrentIndex(accel_idx if accel_idx >= 0 else 0)
+        self._refresh_vlm_status()
 
     def _on_ocr_provider_changed(self, index: int) -> None:
         prov = self.combo_ocr_provider.currentData()
@@ -751,7 +814,7 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         force_ocr_bool = (self.combo_existing_text.currentData() is True) or (self.combo_existing_text.currentIndex() == 1) or self.chk_force_ocr.isChecked()
         model_val = self.combo_model.currentData() or settings.selected_model_path
 
-        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        is_locked = bool(getattr(settings, "strict_offline_lock", True))
         is_api = (not is_locked) and self.rb_ocr_engine_api.isChecked()
         prov = self.combo_ocr_provider.currentData() if is_api else "local"
         raw_ocr_model = self.txt_ocr_model.text().strip()
@@ -791,7 +854,7 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         }
 
     def reset_options(self) -> None:
-        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        is_locked = bool(getattr(settings, "strict_offline_lock", True))
         self.rb_ocr_engine_api.setVisible(not is_locked)
         self.rb_ocr_engine_api.setEnabled(not is_locked)
         self.rb_ocr_engine_local.setChecked(True)
@@ -812,9 +875,12 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         self.chk_blank.setChecked(False)
         self.chk_pdfa.setChecked(True)
         self.chk_export_md.setChecked(False)
-        self.combo_accel.setCurrentIndex(0)
+        saved_accel = (getattr(settings, "vlm_acceleration", "auto") or "auto").strip().lower()
+        accel_idx = self.combo_accel.findData(saved_accel)
+        self.combo_accel.setCurrentIndex(accel_idx if accel_idx >= 0 else 0)
         self.output_path_edit.clear()
         self._on_mode_changed(0)
+        self._refresh_vlm_status()
 
 
 # 2. Tabelas para Excel
@@ -1019,7 +1085,7 @@ class AIOptionsWidget(BaseToolOptionsWidget):
         self.engine_group.addButton(self.rb_engine_local)
         self.engine_group.addButton(self.rb_engine_api)
 
-        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        is_locked = bool(getattr(settings, "strict_offline_lock", True))
         current_engine = "local" if is_locked else getattr(settings, "ai_engine_type", "local")
         self.rb_engine_api.setVisible(not is_locked)
         self.rb_engine_api.setEnabled(not is_locked)
@@ -1140,7 +1206,7 @@ class AIOptionsWidget(BaseToolOptionsWidget):
         self._init_output_selector(layout, ".md", "Documento Markdown (*.md)", "_transcricao")
 
     def _on_engine_toggled(self) -> None:
-        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        is_locked = bool(getattr(settings, "strict_offline_lock", True))
         if is_locked and self.rb_engine_api.isChecked():
             self.rb_engine_local.setChecked(True)
         is_api = (not is_locked) and self.rb_engine_api.isChecked()
@@ -1157,6 +1223,8 @@ class AIOptionsWidget(BaseToolOptionsWidget):
             self._on_engine_toggled,
             combo_model=self.combo_tool_model,
         )
+        self._sync_vlm_model_combo()
+        self._refresh_vlm_status()
 
     def _on_tool_provider_changed(self, index: int) -> None:
         prov = self.combo_tool_provider.currentData()
@@ -1177,7 +1245,7 @@ class AIOptionsWidget(BaseToolOptionsWidget):
         active_codes = [c for c, chk in self.rule_checkboxes.items() if chk.isChecked()]
         scope_val = self.combo_page_scope.currentData() or "all"
         model_val = self.combo_model.currentData() or settings.selected_model_path
-        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        is_locked = bool(getattr(settings, "strict_offline_lock", True))
         is_api = (not is_locked) and self.rb_engine_api.isChecked()
         prov = self.combo_tool_provider.currentData() if is_api else "local"
         raw_tool_model = self.txt_tool_model.text().strip()
@@ -1205,11 +1273,12 @@ class AIOptionsWidget(BaseToolOptionsWidget):
             "custom_prompt": self.prompt_edit.toPlainText().strip(),
             "lang": self.combo_lang.currentData() or ("eng" if self.combo_lang.currentIndex() == 1 else "por"),
             "thinking_mode": self.chk_thinking.isChecked() if hasattr(self, "chk_thinking") else False,
+            "acceleration": getattr(settings, "vlm_acceleration", "auto") or "auto",
             "output_path": self.output_path_edit.text().strip(),
         }
 
     def reset_options(self) -> None:
-        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        is_locked = bool(getattr(settings, "strict_offline_lock", True))
         default_engine = "local" if is_locked else getattr(settings, "ai_engine_type", "local")
         self.rb_engine_api.setVisible(not is_locked)
         self.rb_engine_api.setEnabled(not is_locked)

@@ -2,6 +2,11 @@
 Coluna 1: Trilho lateral de ícones de navegação (Nav Rail - 64px).
 AuditPDF - CGM-Rio.
 Utiliza ícones vetoriais SVG e branding oficial do losango.
+
+NOTA DE COMPATIBILIDADE (Legado pré-Bento):
+Este componente pertence ao layout original pré-Bento e é mantido exclusivamente para
+compatibilidade retroativa com a suíte de regressão (tests/test_ui_smoke.py).
+A interface gráfica ativa reside em `src/ui/components/left_sidebar.py`.
 """
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QFrame, QSizePolicy
 from PySide6.QtCore import Qt, Signal, QSize

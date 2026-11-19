@@ -21,7 +21,7 @@ especificação com: objetivo, arquivos envolvidos e critério de aceite.
 3. Leia o arquivo antes de editá-lo. Faça mudanças mínimas e cirúrgicas.
    Preserve comentários e docstrings existentes que não tenham relação com a
    tarefa.
-4. Respeite as diretrizes técnicas do projeto em `AGENT.md` (100% offline,
+4. Respeite as diretrizes técnicas do projeto em `AGENTS.md` (operação local padrão,
    teto de RAM, tipagem `float` no Excel etc.). Consulte-o se a tarefa tocar
    nesses pontos.
 5. Não escreva testes (isso é papel do testador) e não faça commit.

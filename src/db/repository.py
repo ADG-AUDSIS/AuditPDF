@@ -62,25 +62,68 @@ def get_session_metrics() -> Dict[str, Any]:
         }
 
 def save_pages_metadata(session_id: int, pages: List[Dict[str, Any]]) -> None:
-    """Persiste ou substitui metadados estruturais das páginas da sessão."""
+    """Persiste ou substitui metadados estruturais das páginas da sessão em lote (executemany)."""
+    rows = [
+        (
+            session_id,
+            p["page_number"],
+            p.get("original_index", p["page_number"] - 1),
+            p.get("rotation", 0),
+            1 if p.get("is_blank", False) else 0,
+            1 if p.get("is_deleted", False) else 0,
+            p.get("thumbnail_path", ""),
+            p.get("extracted_text", None),
+        )
+        for p in pages
+    ]
     with get_db_cursor() as cursor:
         cursor.execute("DELETE FROM pages WHERE session_id = ?", (session_id,))
-        for p in pages:
-            cursor.execute(
+        if rows:
+            cursor.executemany(
                 """
                 INSERT INTO pages (session_id, page_number, original_index, rotation, is_blank, is_deleted, thumbnail_path, extracted_text)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
+                rows,
+            )
+
+
+def save_ner_entities(session_id: int, entities: List[Any]) -> None:
+    """Persiste em lote (executemany) as entidades mapeadas pelo AuditNER vinculadas às páginas da sessão."""
+    with get_db_cursor() as cursor:
+        cursor.execute("SELECT id, page_number FROM pages WHERE session_id = ?", (session_id,))
+        page_id_map = {int(r["page_number"]): int(r["id"]) for r in cursor.fetchall()}
+        if not page_id_map:
+            return
+
+        cursor.execute(
+            "DELETE FROM ner_entities WHERE page_id IN (SELECT id FROM pages WHERE session_id = ?)",
+            (session_id,),
+        )
+        rows = []
+        for ent in entities:
+            page_id = page_id_map.get(int(getattr(ent, "page_number", 0)))
+            if page_id is None:
+                continue
+            bbox = getattr(ent, "bbox", (0.0, 0.0, 0.0, 0.0))
+            bbox_coords = f"({bbox[0]:.1f}, {bbox[1]:.1f}, {bbox[2]:.1f}, {bbox[3]:.1f})"
+            rows.append(
                 (
-                    session_id,
-                    p["page_number"],
-                    p.get("original_index", p["page_number"] - 1),
-                    p.get("rotation", 0),
-                    1 if p.get("is_blank", False) else 0,
-                    1 if p.get("is_deleted", False) else 0,
-                    p.get("thumbnail_path", ""),
-                    p.get("extracted_text", None)
+                    page_id,
+                    str(getattr(ent, "entity_type", "")),
+                    str(getattr(ent, "raw_value", "")),
+                    str(getattr(ent, "normalized_value", "")),
+                    1 if getattr(ent, "is_valid_mod11", False) else 0,
+                    bbox_coords,
                 )
+            )
+        if rows:
+            cursor.executemany(
+                """
+                INSERT INTO ner_entities (page_id, entity_type, raw_value, normalized_value, is_valid_mod11, bbox_coords)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                rows,
             )
 
 def get_session_pages(session_id: int) -> List[Dict[str, Any]]:

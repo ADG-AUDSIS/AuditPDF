@@ -226,38 +226,44 @@ class TestThinkingModeAndMmprojResolution:
         assert "# Relatório" in cleaned_doc
         assert "brasão." in cleaned_doc
 
-    def test_resolve_mmproj_path_dynamic(self):
-        """Resolve projetor multimodal dinamicamente para NuExtract3 e Qwen 4B, inclusive com nomes relativos."""
-        # 1. Caminho com subpasta
-        p_nuextract = resolve_mmproj_path("models/NuExtract3-Q5_K_M.gguf")
-        assert p_nuextract.is_file()
-        assert "NuExtract3-Q5_K_M-mmproj-BF16" in p_nuextract.name
+    def test_resolve_mmproj_path_dynamic(self, tmp_path, monkeypatch):
+        """Resolve projetor multimodal dinamicamente para qualquer modelo GGUF em models/."""
+        models_dir = tmp_path / "models"
+        models_dir.mkdir()
+        monkeypatch.setattr("src.config.constants.BASE_DIR", tmp_path)
+        monkeypatch.setattr("src.config.constants.MODELS_DIR", models_dir)
 
-        p_4b = resolve_mmproj_path("models/4B.gguf")
-        assert p_4b.is_file()
-        assert "4B-mmproj" in p_4b.name
+        m_alpha = models_dir / "ModeloAlpha-Q5_K_M.gguf"
+        p_alpha = models_dir / "ModeloAlpha-Q5_K_M-mmproj-BF16.gguf"
+        m_beta = models_dir / "ModeloBeta.gguf"
+        p_beta = models_dir / "ModeloBeta-mmproj.gguf"
+        m_gama = models_dir / "ModeloGama.gguf"
+        p_gama = models_dir / "mmproj-ModeloGama.gguf"
+
+        for f in (m_alpha, p_alpha, m_beta, p_beta, m_gama, p_gama):
+            f.write_bytes(b"GGUF\x00\x00\x00\x00")
+
+        # 1. Caminho com subpasta
+        assert resolve_mmproj_path("models/ModeloAlpha-Q5_K_M.gguf") == p_alpha
+        assert resolve_mmproj_path("models/ModeloBeta.gguf") == p_beta
+        assert resolve_mmproj_path("models/ModeloGama.gguf") == p_gama
 
         # 2. Apenas o nome do arquivo (sem prefixo de diretório)
-        p_4b_filename = resolve_mmproj_path("4B.gguf")
-        assert p_4b_filename.is_file()
-        assert "4B-mmproj" in p_4b_filename.name
-
-        p_nu_filename = resolve_mmproj_path("NuExtract3-Q5_K_M.gguf")
-        assert p_nu_filename.is_file()
-        assert "NuExtract3-Q5_K_M-mmproj-BF16" in p_nu_filename.name
+        assert resolve_mmproj_path("ModeloBeta.gguf") == p_beta
+        assert resolve_mmproj_path("ModeloAlpha-Q5_K_M.gguf") == p_alpha
 
         # 3. Apenas stem
-        p_4b_stem = resolve_mmproj_path("4B")
-        assert p_4b_stem.is_file()
-        assert "4B-mmproj" in p_4b_stem.name
+        assert resolve_mmproj_path("ModeloBeta") == p_beta
 
-        # 4. None retorna o mmproj padrão
+        # 4. None resolve dinamicamente para o primeiro modelo descoberto
         p_none = resolve_mmproj_path(None)
         assert p_none.is_file()
+        assert "mmproj" in p_none.name.lower()
 
-        # 5. Fallback para modelo inexistente
-        p_fallback = resolve_mmproj_path("models/inexistente.gguf")
-        assert p_fallback is not None
+        # 5. Modelo inexistente não rouba o mmproj de outro modelo
+        p_missing = resolve_mmproj_path("models/inexistente.gguf")
+        assert p_missing.name == "inexistente-mmproj.gguf"
+        assert not p_missing.is_file()
 
     def test_compat_create_chat_completion_positional_messages(self):
         """Valida que o wrapper de compatibilidade aceita mensagens posicionais (*args)."""
@@ -467,4 +473,92 @@ class TestVlmHandwritingOptimization:
         assert regions[0].label == "manuscrito"
         assert regions[1].label == "assinatura"
         assert regions[2].label == "carimbo"
+
+
+class TestVlmHardwareAccelerationDetection:
+    """Valida reconhecimento automático GPU/CPU, modos explícitos e fallback seguro."""
+
+    def test_resolve_effective_acceleration_auto_cpu_gpu(self, monkeypatch):
+        """Modo auto seleciona GPU quando suportada e CPU caso contrário; modos explícitos respeitam hardware."""
+        monkeypatch.setattr(VLMSession, "detect_gpu_support", staticmethod(lambda: True))
+        assert VLMSession.resolve_effective_acceleration("auto") == ("auto", -1, True)
+        assert VLMSession.resolve_effective_acceleration("cpu") == ("cpu", 0, True)
+        assert VLMSession.resolve_effective_acceleration("gpu") == ("gpu", -1, True)
+
+        monkeypatch.setattr(VLMSession, "detect_gpu_support", staticmethod(lambda: False))
+        assert VLMSession.resolve_effective_acceleration("auto") == ("auto", 0, False)
+        assert VLMSession.resolve_effective_acceleration("cpu") == ("cpu", 0, False)
+        assert VLMSession.resolve_effective_acceleration("gpu") == ("gpu", 0, False)
+
+    def test_detect_gpu_support_initializes_backend_and_checks_sys_info(self, monkeypatch):
+        """detect_gpu_support inicializa backend e usa llama_print_system_info como fallback."""
+        import sys
+        import types
+
+        calls = []
+        fake_llama_mod = types.ModuleType("llama_cpp")
+        fake_llama_mod.llama_backend_init = lambda: calls.append("init")
+        fake_llama_mod.llama_supports_gpu_offload = lambda: True
+        monkeypatch.setitem(sys.modules, "llama_cpp", fake_llama_mod)
+
+        assert VLMSession.detect_gpu_support() is True
+        assert calls == ["init"]
+
+        # Sem llama_supports_gpu_offload, inspeciona llama_print_system_info
+        fake_llama_info = types.ModuleType("llama_cpp")
+        fake_llama_info.llama_backend_init = lambda: calls.append("init2")
+        fake_llama_info.llama_print_system_info = lambda: b"CPU : AVX2 = 1 | CUDA = 1 | "
+        monkeypatch.setitem(sys.modules, "llama_cpp", fake_llama_info)
+
+        assert VLMSession.detect_gpu_support() is True
+        assert calls == ["init", "init2"]
+
+    def test_vlm_session_enter_auto_gpu_and_cpu_fallback(self, tmp_path, monkeypatch):
+        """VLMSession.__enter__ ativa GPU em auto quando suportado e faz fallback para CPU se Llama falhar na GPU."""
+        import sys
+        import types
+
+        model_file = tmp_path / "fake_model.gguf"
+        mmproj_file = tmp_path / "fake_mmproj.gguf"
+        model_file.write_bytes(b"gguf")
+        mmproj_file.write_bytes(b"mmproj")
+
+        llama_calls = []
+
+        class FakeHandler:
+            def __init__(self, **kwargs):
+                pass
+
+        class FakeLlama:
+            def __init__(self, **kwargs):
+                llama_calls.append(kwargs.get("n_gpu_layers"))
+                if kwargs.get("n_gpu_layers", 0) != 0:
+                    raise RuntimeError("CUDA out of memory")
+
+            def create_chat_completion(self, *args, **kwargs):
+                return {"choices": [{"message": {"content": "ok"}}]}
+
+        fake_llama_mod = types.ModuleType("llama_cpp")
+        fake_llama_mod.Llama = FakeLlama
+        fake_llama_mod.llama_backend_init = lambda: None
+        fake_llama_mod.llama_supports_gpu_offload = lambda: True
+
+        fake_chat_fmt = types.ModuleType("llama_cpp.llama_chat_format")
+        fake_chat_fmt.MTMDChatHandler = FakeHandler
+
+        monkeypatch.setitem(sys.modules, "llama_cpp", fake_llama_mod)
+        monkeypatch.setitem(sys.modules, "llama_cpp.llama_chat_format", fake_chat_fmt)
+
+        session = VLMSession(
+            model_path=model_file,
+            mmproj_path=mmproj_file,
+            acceleration="auto",
+            require_available_ram=False,
+        )
+        with session:
+            assert session.model is not None
+
+        # Primeiro tentou GPU (-1) e fez fallback automático para CPU (0)
+        assert llama_calls == [-1, 0]
+
 

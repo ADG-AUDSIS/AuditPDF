@@ -14,6 +14,10 @@ logger = logging.getLogger("AuditPDF.ModelDiscovery")
 
 GGUF_MAGIC = b"GGUF"
 
+# Cache de descoberta indexado pelo caminho resolvido do diretório -> (snapshot, lista_descoberta)
+_DISCOVERY_CACHE: Dict[str, Tuple[Tuple[Tuple[str, int, int], ...], List[Tuple[str, str]]]] = {}
+_LAST_LOGGED_MODELS: Dict[str, Tuple[str, ...]] = {}
+
 
 def is_valid_gguf(file_path: Path) -> bool:
     """Verifica se o arquivo existe e possui o cabeçalho binário oficial GGUF."""
@@ -48,6 +52,7 @@ def find_matching_mmproj(model_path: Path, search_dir: Optional[Path] = None) ->
         p_dir / f"{stem}-mmproj-BF16.gguf",
         p_dir / f"{stem}-mmproj.gguf",
         p_dir / f"{stem}.mmproj.gguf",
+        p_dir / f"mmproj-{stem}.gguf",
     ]
     for cand in direct_candidates:
         if is_valid_gguf(cand):
@@ -55,21 +60,23 @@ def find_matching_mmproj(model_path: Path, search_dir: Optional[Path] = None) ->
 
     # 2. Busca por glob com stem
     try:
-        matched = sorted(p_dir.glob(f"{stem}*-mmproj*.gguf"))
-        for m in matched:
-            if is_valid_gguf(m):
-                return m
+        for pattern in (f"{stem}*-mmproj*.gguf", f"{stem}*mmproj*.gguf", f"mmproj*{stem}*.gguf"):
+            matched = sorted(p_dir.glob(pattern))
+            for m in matched:
+                if is_valid_gguf(m):
+                    return m
     except Exception:
         pass
 
-    # 3. Busca por prefixo antes do primeiro hífen (ex: NuExtract3 ou 4B)
+    # 3. Busca por prefixo antes do primeiro hífen
     prefix = stem.split("-")[0]
-    if prefix and prefix != stem:
+    if prefix and len(prefix) >= 2 and prefix != stem:
         try:
-            matched_prefix = sorted(p_dir.glob(f"{prefix}*-mmproj*.gguf"))
-            for m in matched_prefix:
-                if is_valid_gguf(m):
-                    return m
+            for pattern in (f"{prefix}*-mmproj*.gguf", f"mmproj*{prefix}*.gguf"):
+                matched_prefix = sorted(p_dir.glob(pattern))
+                for m in matched_prefix:
+                    if is_valid_gguf(m):
+                        return m
         except Exception:
             pass
 
@@ -77,41 +84,56 @@ def find_matching_mmproj(model_path: Path, search_dir: Optional[Path] = None) ->
 
 
 def get_model_pretty_label(model_name: str, has_mmproj: bool) -> str:
-    """Gera um nome amigável para exibição nos componentes gráficos."""
-    name_lower = model_name.lower()
+    """Gera o nome de exibição nos componentes gráficos a partir do nome real do arquivo."""
     suffix = "" if has_mmproj else " (Sem Visão / mmproj ausente)"
-
-    if "nuextract3" in name_lower:
-        return f"NuExtract3 Q5_K_M{suffix}"
-    if "4b" in name_lower or "qwen" in name_lower:
-        return f"Qwen3-VL 4B{suffix}"
-    if "ministral" in name_lower:
-        return f"Ministral Local{suffix}"
-    if "llama" in name_lower:
-        return f"Llama Vision Local{suffix}"
-
-    clean_name = model_name.replace(".gguf", "").replace("-", " ").title()
-    return f"{clean_name}{suffix}"
+    stem = Path(model_name).stem.strip() or "VLM Local"
+    return f"{stem}{suffix}"
 
 
-def discover_vlm_models(models_dir: Optional[Path] = None) -> List[Tuple[str, str]]:
+def _dir_snapshot(gguf_files: List[Path]) -> Tuple[Tuple[str, int, int], ...]:
+    """Captura assinatura leve (nome, tamanho, mtime_ns) dos arquivos .gguf sem abrir conteúdo."""
+    items: List[Tuple[str, int, int]] = []
+    for p in gguf_files:
+        try:
+            st = p.stat()
+            items.append((p.name, int(st.st_size), int(st.st_mtime_ns)))
+        except OSError:
+            items.append((p.name, -1, -1))
+    return tuple(items)
+
+
+def discover_vlm_models(
+    models_dir: Optional[Path] = None,
+    force_refresh: bool = False,
+) -> List[Tuple[str, str]]:
     """
-    Varre a pasta models/ e retorna lista de tuplas (Label de Exibição, Caminho Relativo ou Absoluto).
-    Qualquer arquivo .gguf colocado pelo usuário que não seja um mmproj é catalogado.
+    Varre a pasta models/ e retorna lista de tuplas (Label de Exibição, Caminho Relativo).
+    Qualquer arquivo .gguf válido colocado pelo usuário que não seja um mmproj é catalogado.
+    Utiliza cache leve baseado em metadados de diretório para evitar re-leitura e logs repetidos.
     """
     target_dir = models_dir or MODELS_DIR
-    discovered: List[Tuple[str, str]] = []
+    try:
+        cache_key = str(target_dir.resolve())
+    except OSError:
+        cache_key = str(target_dir)
 
     if not target_dir.is_dir():
-        logger.warning(f"Diretório de modelos não localizado: {target_dir}")
-        return [
-            ("NuExtract3 Q5_K_M", "models/NuExtract3-Q5_K_M.gguf"),
-            ("Qwen3-VL 4B", "models/4B.gguf"),
-        ]
+        if _LAST_LOGGED_MODELS.get(cache_key) != ("__missing__",):
+            _LAST_LOGGED_MODELS[cache_key] = ("__missing__",)
+            logger.warning(f"Diretório de modelos não localizado: {target_dir}")
+        _DISCOVERY_CACHE.pop(cache_key, None)
+        return []
 
-    # Lista todos os arquivos .gguf
+    # Lista todos os arquivos .gguf e verifica assinatura antes de abrir cabeçalhos binários
     gguf_files = sorted(target_dir.glob("*.gguf"))
+    snapshot = _dir_snapshot(gguf_files)
 
+    if not force_refresh and cache_key in _DISCOVERY_CACHE:
+        cached_snapshot, cached_list = _DISCOVERY_CACHE[cache_key]
+        if cached_snapshot == snapshot:
+            return list(cached_list)
+
+    discovered: List[Tuple[str, str]] = []
     for f_path in gguf_files:
         name_lower = f_path.name.lower()
         # Ignora arquivos que são explicitamente projetores de visão
@@ -129,15 +151,14 @@ def discover_vlm_models(models_dir: Optional[Path] = None) -> List[Tuple[str, st
         rel_path = f"models/{f_path.name}"
         discovered.append((label, rel_path))
 
-    # Se nenhum foi encontrado (ex: pasta models/ vazia), provê os nomes de referência
-    if not discovered:
-        discovered = [
-            ("NuExtract3 Q5_K_M", "models/NuExtract3-Q5_K_M.gguf"),
-            ("Qwen3-VL 4B", "models/4B.gguf"),
-        ]
-    else:
-        # Garante NuExtract3 no topo se presente
-        discovered.sort(key=lambda item: 0 if "nuextract3" in item[0].lower() else 1)
+    # Prioriza modelos completos (com projetor multimodal) e ordena pelo nome real
+    discovered.sort(key=lambda item: (0 if "(Sem Visão" not in item[0] else 1, item[0].lower()))
 
-    logger.info(f"Modelos VLM descobertos em {target_dir}: {[d[0] for d in discovered]}")
+    _DISCOVERY_CACHE[cache_key] = (snapshot, list(discovered))
+    labels_tuple = tuple(d[0] for d in discovered)
+    if _LAST_LOGGED_MODELS.get(cache_key) != labels_tuple:
+        _LAST_LOGGED_MODELS[cache_key] = labels_tuple
+        logger.info(f"Modelos VLM descobertos em {target_dir}: {list(labels_tuple)}")
+    else:
+        logger.debug(f"Modelos VLM descobertos em {target_dir} (inalterado): {list(labels_tuple)}")
     return discovered

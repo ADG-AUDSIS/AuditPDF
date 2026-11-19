@@ -1,57 +1,85 @@
-# AuditPDF — OCR Inteligente com IA Local e Análise Documental
-### Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)
-#### Auditoria-Geral (ADG) / Subcontroladoria de Auditoria e Conformidade (SUBAC)
+# AuditPDF
 
-[![Licença: AGPL v3](https://img.shields.io/badge/Licen%C3%A7a-GNU%20AGPL%20v3%2B-blue.svg)](LICENSE)
+**Leitura inteligente, transcrição com IA local, extração de tabelas e proteção de dados sensíveis em documentos PDF.**
+
+[![Licença: GNU AGPL v3+](https://img.shields.io/badge/Licen%C3%A7a-GNU%20AGPL%20v3%2B-blue.svg)](LICENSE)
 [![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-green.svg)](pyproject.toml)
-[![Framework: PySide6](https://img.shields.io/badge/GUI-PySide6%20%28Qt6%29-orange.svg)](src/ui/)
-[![Modo: 100% Offline](https://img.shields.io/badge/Seguran%C3%A7a-100%25%20Offline%20%28LGPD%29-darkgreen.svg)](#100-offline-e-soberania-de-dados)
+[![Interface: PySide6 (Qt6)](https://img.shields.io/badge/Interface-PySide6%20(Qt6)-orange.svg)](src/ui/)
+[![Plataforma: Windows 10/11](https://img.shields.io/badge/Plataforma-Windows%2010%20%7C%2011%20(64--bit)-lightgrey.svg)](#requisitos-do-sistema)
 
 ---
 
-## 1. Visão Geral
+## Sobre o AuditPDF
 
-O **AuditPDF** é uma solução desktop corporativa *standalone*, unificada e **100% offline**, desenvolvida para os auditores e técnicos da CGM-Rio. A plataforma consolida um pipeline de **OCR Inteligente Híbrido (Tesseract 5 + VLM Local NuExtract3 / Qwen3-VL)** integrado a ferramentas especializadas de **Análise Documental Contábil e Conformidade com a LGPD**, assegurando calculabilidade matemática imediata e rastreabilidade total em autos do SEI-Rio.
+O **AuditPDF** é uma ferramenta desktop de código aberto desenvolvida originalmente pela equipe técnica da **Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)** para facilitar a leitura, a conferência contábil e a revisão de processos administrativos e documentos digitalizados.
 
-### Principais Destaques e Diferenciais
-- **100% On-Premise e Soberania de Dados (RNF01):** Zero telemetria, zero comunicação externa por padrão e total isolamento de rede, em estrita conformidade com a Lei Geral de Proteção de Dados (Lei nº 13.709/2018).
-- **Interface Bento Grid com Dark Mode:** Layout modular e responsivo organizado em Top Bar, Left Sidebar, Center Workspace e Right Inspector, com suporte a Tema Claro institucional e Tema Escuro (*Dark Mode*).
-- **As 4 Ferramentas Oficiais:**
-  1. `ocr` — **OCR Inteligente Híbrido:** Roteamento de trechos degradados e manuscritos para o modelo de visão com injeção de camada invisível `GlyphLessFont` (`render_mode=3`) em conformidade com PDF/A (ISO 19005) sem perda de qualidade visual.
-  2. `local-ai` — **Transcrição com IA:** Transcrição semântica estruturada em Markdown via NuExtract3 com *Thinking Mode* e as 8 regras institucionais da CGM-Rio.
-  3. `tables` — **Extrair Tabelas:** Detecção morfológica Lattice e Stream com valores contábeis tratados como tipo `float` nativo IEEE-754 no Excel (`.xlsx`) e fórmula `=SOMA()` calculável de imediato.
-  4. `auditner` — **AuditNER & LGPD:** Validação matemática de CPFs e CNPJs pelo algoritmo do Módulo 11 da Receita Federal, localização de valores/datas e tarjamento digital definitivo (*redaction*).
-- **Processamento em Lote de Pastas (Batch Processing):** Varredura inteligente de pastas com destinos customizáveis e resiliência total contra arquivos protegidos por senha, corrompidos ou vazios.
-- **Teto Rigoroso de Memória RAM (< 2,0 GB):** Streaming em lotes de 50 páginas gerenciado por `ChunkStreamer` e monitoramento em tempo real via `MemoryGovernor` com acionamento ativo de `gc.collect()`.
-- **Retomada Automática de Falhas:** Salvamento atômico de checkpoints a cada 20 páginas em disco para continuidade de auditorias longas sem retrabalho.
-- **Auto-Discovery de Modelos Neurais:** Detecção automática de qualquer modelo em formato GGUF colocado na pasta `models/`.
-- **Trilha de Auditoria Imutável (RNF06):** Registro sequencial em SQLite WAL com hash criptográfico SHA-256 e tempo de execução por tarefa.
+Embora tenha nascido para atender à rotina de auditoria pública, o projeto é software livre e está aberto a qualquer pessoa, órgão público, empresa, pesquisador ou estudante que deseje baixar, usar, estudar ou aprimorar a aplicação.
+
+Por padrão, todo o processamento acontece diretamente no seu computador: documentos, planilhas e registros de uso ficam armazenados localmente, sem exigir conexão com a internet ou envio de arquivos para terceiros. Quando o usuário precisar de mais poder computacional para documentos não sigilosos, também é possível configurar conexões opcionais com provedores externos de IA.
 
 ---
 
-## 2. Requisitos de Sistema
+## O que o AuditPDF faz
 
-- **Sistema Operacional:** Windows 10 (Build 1909+) ou Windows 11 (64-bit).
-- **Processador:** Intel Core i5 / AMD Ryzen 5 ou superior (arquitetura x86_64 com SSE4.2 / AVX2).
-- **Memória RAM:**
-  - *Modo Rápido (Tesseract puro):* mínimo de 4 GB física.
-  - *Modo Híbrido / VLM Local:* requer **≥ 5 GB de RAM livre no sistema** antes de carregar o modelo neural via `mmap`. Caso não haja memória livre suficiente, o sistema realiza degradação graciosa automática para o Modo Rápido sem travar.
-- **Armazenamento:** 6 GB livres em disco (incluindo os modelos binários GGUF).
-- **Privilégios:** Nível de **Usuário Padrão** (não necessita de permissões de Administrador / sem tela UAC).
+### As 4 ferramentas principais
+
+1. **OCR Inteligente Híbrido (`ocr`)**  
+   Transforma PDFs digitalizados e imagens (`PNG`, `JPG`, `JPEG`, `TIFF`, `BMP`, `WEBP`) em documentos pesquisáveis (com metadados de preservação PDF/A-2b) sem recomprimir ou perder a qualidade das páginas originais. Combina a agilidade do **Tesseract OCR 5** com modelos multimodais locais nos trechos mais difíceis — como assinaturas, carimbos e anotações manuscritas —, além de oferecer alinhamento automático de páginas inclinadas e remoção opcional de folhas em branco.
+
+2. **Transcrição com IA (`local-ai`)**  
+   Lê despachos manuscritos, recibos antigos e documentos complexos e gera uma transcrição limpa e estruturada em **Markdown (`.md`)**, visualizável dentro do próprio aplicativo. Conta com 8 diretrizes configuráveis de formatação (como preservar o alinhamento de tabelas, ignorar cabeçalhos repetitivos e padronizar valores monetários) e suporte a instruções personalizadas.
+
+3. **Extrair Tabelas para Excel (`tables`)**  
+   Identifica quadros financeiros e demonstrativos — tanto tabelas com grades visíveis (*Lattice*) quanto tabelas alinhadas apenas por espaçamento (*Stream*) —, preserva células mescladas e exporta planilhas `.xlsx` prontas para cálculo imediato no Excel. Valores em Reais (`R$`) e números negativos entre parênteses são convertidos em números reais com formatação contábil brasileira e opção de linha total com `=SOMA()`.
+
+4. **AuditNER & LGPD (`auditner`)**  
+   Localiza automaticamente dados sensíveis e informações relevantes no processo: CPFs e CNPJs (com validação matemática dos dígitos verificadores para reduzir falsos positivos), valores em Reais, datas (numéricas e por extenso), números de processo, e-mails, telefones e nomes. Permite destacar ocorrências na tela, exportar um inventário em Excel (com CPFs mascarados) ou gerar uma cópia do PDF com **tarjamento digital definitivo** sobre os dados escolhidos.
+
+### Recursos práticos para o dia a dia
+
+- **Processamento de pastas em lote:** selecione ou arraste uma pasta inteira (incluindo subpastas) para processar dezenas ou centenas de arquivos em sequência. Documentos protegidos por senha, vazios ou corrompidos são sinalizados e ignorados sem interromper a fila.
+- **Retomada automática em documentos longos:** o progresso é salvo em disco a cada 20 páginas processadas. Se o programa fechar ou faltar energia durante uma tarefa extensa, basta abrir o mesmo arquivo para retomar de onde parou.
+- **Uso equilibrado de memória:** arquivos volumosos são lidos em blocos de 50 páginas para manter os buffers de processamento abaixo de 2 GB de RAM. Se o computador não tiver memória livre suficiente para os modelos de visão locais, o aplicativo muda automaticamente para o modo rápido com Tesseract para concluir o trabalho sem travamentos.
+- **Interface clara e adaptável:** organizada em painéis laterais e palco central de leitura A4, com grade de miniaturas, busca rápida de comandos e texto (`Ctrl+K` / `Ctrl+F`), histórico local de execuções e alternância entre **Tema Claro** e **Tema Escuro**.
 
 ---
 
-## 3. Instalação e Inicialização
+## Requisitos do sistema
 
-### 3.1 Instalação Automatizada em 1 Clique (Recomendado no Windows)
-O AuditPDF inclui um script de bootstrap automatizado que verifica o ambiente, cria o `.venv`, instala dependências e inicia a aplicação:
+| Requisito | Modo Rápido (somente Tesseract) | Modo Híbrido / IA Local (VLM) |
+|---|---|---|
+| **Sistema Operacional** | Windows 10 (Build 1909+) ou Windows 11 (64-bit) | Windows 10 (Build 1909+) ou Windows 11 (64-bit) |
+| **Processador** | Intel Core i5 / AMD Ryzen 5 ou equivalente (x86_64) | Intel Core i5 / AMD Ryzen 5+ com instruções AVX2 |
+| **Memória RAM** | 4 GB de RAM física | Mínimo de **5 GB de RAM livre** ao carregar o modelo |
+| **Espaço em Disco** | ~2 GB livres | ~6 GB livres (incluindo pesos GGUF em `models/`) |
+| **Permissões** | Usuário padrão (não requer privilégios de Administrador) | Usuário padrão (não requer privilégios de Administrador) |
+| **Dependências Externas** | Python 3.12+ e Tesseract OCR 5 (com idioma `por`) | Mesmas do Modo Rápido + `llama-cpp-python` |
 
-- **Iniciar aplicação:** Duplo clique no script `iniciar_auditpdf.bat` (ou execute `.\iniciar_auditpdf.bat` no terminal).
-- **Executar bateria de testes:** `.\iniciar_auditpdf.bat --test`
-- **Reinstalar dependências:** `.\iniciar_auditpdf.bat --reinstall`
+---
 
-### 3.2 Instalação Manual via Terminal
-```bash
+## Instalação e inicialização
+
+### 1. Inicialização rápida no Windows (Recomendado)
+
+O repositório inclui o script [`iniciar_auditpdf.bat`](iniciar_auditpdf.bat), que verifica Python e Tesseract, cria o ambiente virtual `.venv`, instala os pacotes necessários (aproveitando o wheel pré-compilado em `resources/wheels/` quando disponível) e abre o aplicativo:
+
+```cmd
+:: Iniciar a aplicação (duplo clique no arquivo ou via terminal)
+.\iniciar_auditpdf.bat
+
+:: Verificar ambiente sem abrir a interface
+.\iniciar_auditpdf.bat --check
+
+:: Forçar reinstalação das dependências
+.\iniciar_auditpdf.bat --reinstall
+
+:: Executar a suíte rápida de testes automatizados
+.\iniciar_auditpdf.bat --test
+```
+
+### 2. Instalação manual via terminal
+
+```powershell
 # 1. Clonar o repositório
 git clone https://github.com/CGM-Rio/AuditPDF.git
 cd AuditPDF
@@ -60,68 +88,122 @@ cd AuditPDF
 python -m venv .venv
 .venv\Scripts\activate
 
-# 3. Instalação completa com suporte a IA local e ferramentas de desenvolvimento
+# 3. Instalar dependências principais, suporte a IA local e ferramentas de desenvolvimento
 pip install -e ".[ai,dev]"
 
-# 4. Executar a aplicação
+# 4. Iniciar a aplicação
 python main.py
 ```
 
-### 3.3 Configuração do Tesseract OCR 5
-O AuditPDF requer o binário do Tesseract OCR 5 com o pacote de idioma português (`por`).
-Instale rapidamente via Windows Package Manager:
-```bash
+> **Dica no Windows:** se a instalação do `llama-cpp-python` via `pip` tentar compilar do zero e falhar por ausência do CMake/Visual Studio Build Tools, utilize o pacote pré-compilado incluso no repositório:
+> ```powershell
+> pip install resources\wheels\llama_cpp_python-0.3.36-py3-none-win_amd64.whl
+> ```
+
+### 3. Configurando o Tesseract OCR 5
+
+O AuditPDF utiliza o **Tesseract OCR 5** com o pacote de idioma português (`por`). No Windows, você pode instalá-lo via `winget`:
+
+```powershell
 winget install UB-Mannheim.TesseractOCR
 ```
-O caminho do executável pode ser customizado via variável `TESSERACT_CMD` no arquivo `.env` ou diretamente na Central de Configurações da interface.
+
+Caso o Tesseract esteja instalado em uma pasta personalizada, basta informá-la na tela de **Configurações Locais** do aplicativo ou definir a variável `TESSERACT_CMD` em um arquivo `.env` (use [`.env.example`](.env.example) como referência).
 
 ---
 
-## 4. Modelos Neurais Locais (`models/`)
+## Modelos de IA local e provedores opcionais
 
-Os pesos binários quantizados devem residir no diretório `models/`:
-- **NuExtract3 (Padrão Oficial Recomendado):**
-  - `models/NuExtract3-Q5_K_M.gguf` (~2,4 GB)
-  - `models/NuExtract3-Q5_K_M-mmproj-BF16.gguf` (~600 MB)
-- **Qwen3-VL 4B Instruct (Alternativo):**
-  - `models/4B.gguf` (~2,9 GB)
-  - `models/4B-mmproj.gguf` (~836 MB)
+### Modelos locais na pasta `models/`
 
-> O AuditPDF conta com **Auto-Discovery**: qualquer arquivo `.gguf` acompanhado de seu projetor multimodal (`-mmproj*.gguf`) colocado na pasta `models/` é detectado e disponibilizado automaticamente na interface.
+Os arquivos de pesos neurais (`.gguf`) não são versionados no Git por excederem os limites de tamanho do repositório. O AuditPDF possui detecção automática (`Auto-Discovery`) na pasta [`models/`](models/): basta copiar o modelo base e seu projetor multimodal correspondente para que apareçam na interface.
+
+Modelos compatíveis recomendados (consulte [`models/README.md`](models/README.md)):
+
+- **NuExtract3 (Padrão Recomendado)**
+  ```text
+  Link: https://huggingface.co/numind/NuExtract3-GGUF
+  Baixe:
+          NuExtract3-Q5_K_M.gguf
+          mmproj-NuExtract3-BF16.gguf (salve em models/ como NuExtract3-Q5_K_M-mmproj-BF16.gguf)
+  ```
+
+- **Qwen3-VL-4B-Instruct (Alternativo)**
+  ```text
+  Link: https://huggingface.co/noctrex/Huihui-Qwen3-VL-4B-Instruct-abliterated-GGUF
+  Baixe:
+          Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf
+          mmproj-F16.gguf (salve em models/ como Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M-mmproj-F16.gguf)
+  ```
+
+Qualquer outro par válido `{Nome}.gguf` e `{Nome}-mmproj*.gguf` adicionado em `models/` também é reconhecido automaticamente.
+
+Se não houver modelos na pasta `models/`, o AuditPDF continua funcionando normalmente no **Modo Rápido** usando apenas o Tesseract 5.
+
+### Uso opcional de API externa
+
+Em equipamentos sem memória disponível para executar modelos multimodais locais — e apenas quando os documentos não contiverem dados sigilosos ou pessoais restritos — é possível ativar na tela de **Configurações Locais** o uso de provedores externos:
+
+- **Google Gemini**, **OpenAI**, **Anthropic Claude**, **Ollama / vLLM** em servidor próprio ou endpoints compatíveis com a API OpenAI.
+- As chaves de API são armazenadas no cofre de credenciais do sistema operacional (Windows Credential Manager, com fallback local cifrado via DPAPI).
+- Antes de qualquer envio externo na sessão, o aplicativo exibe um aviso explícito solicitando autorização.
+- Para ambientes com restrição rígida de rede, a opção **"Travar modo 100% Offline"** nas configurações oculta e desabilita qualquer envio para serviços externos.
 
 ---
 
-## 5. Bateria de Testes Automatizados
+## Estrutura do repositório
 
-Para executar os testes automatizados da aplicação:
+```text
+AuditPDF/
+├── main.py                     # Ponto de entrada da aplicação desktop
+├── pyproject.toml              # Metadados, dependências e configuração do pytest
+├── iniciar_auditpdf.bat        # Script de instalação e inicialização no Windows
+├── .env.example                # Modelo opcional de variáveis de ambiente
+├── models/                     # Diretório para pesos GGUF locais (ver models/README.md)
+├── resources/                  # Ícones SVG, fontes, identidade visual, tema QSS e wheel Windows
+├── src/
+│   ├── config/                 # Constantes, settings.json (Pydantic) e cofre de credenciais
+│   ├── core/                   # Controlador de jobs, streaming em lotes, checkpoints e memória
+│   ├── db/                     # Persistência local SQLite (modo WAL), regras e histórico
+│   ├── engines/                # Motores de OCR híbrido, IA local/externa, tabelas, Excel e NER
+│   ├── ui/                     # Janela principal, painéis, visualizadores A4/Markdown e tema
+│   └── utils/                  # Escrita atômica, formatação, hashing e utilitários
+└── tests/                      # Testes automatizados unitários, de integração e interface
+```
 
-```bash
-# Executa a suíte rápida de testes unitários e de interface gráfica (sem carregar VLM pesado):
-python -m pytest -q -m "not slow"
+---
 
-# Executa o teste de aceitação com inferência real do modelo neural local:
-python -m pytest -q -m slow
+## Executando os testes
 
-# Executa todos os testes da aplicação:
+```powershell
+# Suíte rápida (unitários, integração e UI, sem carregar modelos GGUF pesados)
+python -m pytest -m "not slow" -q
+
+# Testes de inferência real com modelo VLM na pasta models/
+python -m pytest -m slow -q
+
+# Bateria completa com saída detalhada
 python -m pytest tests -v
 ```
 
 ---
 
-## 6. Solução de Problemas Comuns (Troubleshooting)
+## Solução de problemas comuns
 
-| Sintoma | Causa Provável | Solução |
+| Situação | Causa provável | Como resolver |
 |---|---|---|
-| **"Tesseract OCR não encontrado"** | Binário ausente ou caminho não indexado | Instale o Tesseract via winget ou aponte o caminho correto na Central de Configurações (`tesseract.exe`). |
-| **Fallback para Modo Rápido** | Menos de 5 GB de RAM livre no sistema | O sistema protege a estação contra estouro de memória; feche programas pesados ou prossiga no Modo Rápido (Tesseract puro). |
-| **Erro ao salvar planilha Excel** | Arquivo `.xlsx` já aberto no Microsoft Excel | Feche a planilha no Excel para liberar a trava de escrita do Windows e execute a ferramenta novamente. |
-| **PDF protegido por senha** | Arquivo criptografado pelo órgão emissor | O sistema solicitará a senha de abertura interativamente; em lotes, o arquivo é sinalizado e pulado com segurança. |
-| **Documento digitalizado torto** | Escaneamento desalinhado | Mantenha a opção de pré-processamento **Auto-Deskew** ativada para alinhamento automático via transformada de Hough. |
+| **Aviso de Tesseract não encontrado** | Binário ausente ou fora do `PATH` do Windows | Instale o Tesseract 5 via `winget` (com idioma `por`) ou aponte o `tesseract.exe` nas **Configurações Locais**. |
+| **OCR mudou automaticamente para o Modo Rápido** | Menos de 5 GB de RAM livre ou ausência de arquivos `.gguf` em `models/` | Feche programas pesados para liberar memória ou confirme os pares `.gguf` + `-mmproj*.gguf` em `models/`. |
+| **Erro de permissão ao exportar `.xlsx` ou `.pdf`** | O arquivo de saída já está aberto no Excel ou leitor de PDF | Feche o arquivo de destino para liberar o bloqueio de escrita do Windows e execute novamente. |
+| **PDF protegido por senha** | Documento criptografado na origem | Ao abrir um arquivo individual, o sistema pedirá a senha; em lotes de pastas, o arquivo é sinalizado e pulado. |
+| **Documento digitalizado inclinado** | Folha escaneada torta | Mantenha ativada a opção **Corrigir inclinação (Auto-Deskew)** no painel da ferramenta OCR. |
 
 ---
 
-## 7. Licença e Termos de Uso
+## Documentação técnica e licença
 
-O **AuditPDF** é software livre distribuído sob os termos da licença **GNU Affero General Public License v3.0 ou posterior (GNU AGPL v3+)**, conforme publicado pela Free Software Foundation. Consulte o arquivo [`LICENSE`](LICENSE) para o texto completo.
+- **Especificação visual e tokens de tema:** [`DESIGN.md`](DESIGN.md)
+- **Guia de engenharia para contribuidores e agentes:** [`AGENTS.md`](AGENTS.md)
+- **Avisos e licenças de bibliotecas, fontes e modelos:** [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
 
-Avisos sobre componentes e bibliotecas de terceiros estão detalhados em [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+O **AuditPDF** é software livre distribuído sob os termos da licença **GNU Affero General Public License v3.0 ou posterior (`AGPL-3.0-or-later`)**, disponível na íntegra no arquivo [`LICENSE`](LICENSE). Qualquer pessoa ou instituição pode baixar, usar, modificar e redistribuir o código respeitando os termos dessa licença.

@@ -17,9 +17,8 @@ import numpy as np
 from PIL import Image
 
 from src.config.constants import (
+    BATCH_SIZE,
     RAM_HARD_LIMIT_MB,
-    VLM_MODEL_PATH,
-    VLM_MMPROJ_PATH,
     VLM_MIN_FREE_RAM_MB,
     VLM_OVERHEAD_RAM_MB,
     VLM_CTX,
@@ -394,15 +393,28 @@ class VLMSession:
         self,
         model_path: Optional[Union[str, Path]] = None,
         mmproj_path: Optional[Union[str, Path]] = None,
-        acceleration: str = "auto",
-        n_ctx: int = VLM_CTX,
+        acceleration: Optional[str] = None,
+        n_ctx: Optional[int] = None,
         min_free_ram_mb: float = VLM_MIN_FREE_RAM_MB,
         require_available_ram: bool = True,
     ):
+        if not model_path:
+            from src.config.settings import settings
+            model_path = getattr(settings, "selected_model_path", "") or None
         self.model_path = resolve_model_path(model_path)
         self.mmproj_path = Path(mmproj_path) if mmproj_path else resolve_mmproj_path(self.model_path)
-        self.acceleration = acceleration
-        self.n_ctx = n_ctx
+        if acceleration is None:
+            from src.config.settings import settings
+            raw_accel = getattr(settings, "vlm_acceleration", "auto") or "auto"
+        else:
+            raw_accel = acceleration
+        norm_accel = str(raw_accel).strip().lower()
+        self.acceleration = norm_accel if norm_accel in ("auto", "cpu", "gpu") else "auto"
+        if n_ctx is None:
+            from src.config.settings import settings
+            self.n_ctx = int(getattr(settings, "vlm_ctx_size", VLM_CTX) or VLM_CTX)
+        else:
+            self.n_ctx = int(n_ctx)
         self.min_free_ram_mb = min_free_ram_mb
         self.require_available_ram = require_available_ram
 
@@ -417,11 +429,52 @@ class VLMSession:
         """
         try:
             import llama_cpp
+            if hasattr(llama_cpp, "llama_backend_init"):
+                try:
+                    llama_cpp.llama_backend_init()
+                except Exception:
+                    pass
             if hasattr(llama_cpp, "llama_supports_gpu_offload"):
                 return bool(llama_cpp.llama_supports_gpu_offload())
+            if hasattr(llama_cpp, "llama_print_system_info"):
+                raw_info = llama_cpp.llama_print_system_info()
+                info_str = (
+                    raw_info.decode("utf-8", errors="ignore")
+                    if isinstance(raw_info, (bytes, bytearray))
+                    else str(raw_info)
+                ).upper()
+                return any(
+                    flag in info_str
+                    for flag in ("CUDA = 1", "VULKAN = 1", "METAL = 1", "SYCL = 1", "HIPBLAS = 1")
+                )
             return False
         except Exception:
             return False
+
+    @classmethod
+    def resolve_effective_acceleration(
+        cls,
+        acceleration: Optional[str] = None,
+    ) -> Tuple[str, int, bool]:
+        """
+        Resolve o modo efetivo de aceleração ('auto', 'cpu', 'gpu'),
+        o valor de n_gpu_layers (-1 para GPU ou 0 para CPU) e a disponibilidade de GPU.
+        """
+        if acceleration is None:
+            from src.config.settings import settings
+            raw_accel = getattr(settings, "vlm_acceleration", "auto") or "auto"
+        else:
+            raw_accel = acceleration
+        accel_mode = str(raw_accel).strip().lower()
+        if accel_mode not in ("auto", "cpu", "gpu"):
+            accel_mode = "auto"
+
+        gpu_supported = cls.detect_gpu_support()
+        if accel_mode == "cpu":
+            return ("cpu", 0, gpu_supported)
+        if accel_mode == "gpu":
+            return ("gpu", -1 if gpu_supported else 0, gpu_supported)
+        return ("auto", -1 if gpu_supported else 0, gpu_supported)
 
     @staticmethod
     def estimate_model_ram_mb(
@@ -450,17 +503,23 @@ class VLMSession:
         model_path: Optional[Union[str, Path]] = None,
         mmproj_path: Optional[Union[str, Path]] = None,
         min_free_ram_mb: float = VLM_MIN_FREE_RAM_MB,
+        acceleration: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Verifica a prontidão da estação de trabalho para execução do motor VLM local.
         Retorna dicionário estruturado para consumo pela interface gráfica e pelo orquestrador.
         """
+        if not model_path:
+            from src.config.settings import settings
+            model_path = getattr(settings, "selected_model_path", "") or None
         m_path = resolve_model_path(model_path)
-        p_path = Path(mmproj_path) if mmproj_path else resolve_mmproj_path(m_path)
-        model_exists = m_path.is_file()
-        mmproj_exists = p_path.is_file()
+        has_valid_model_path = bool(m_path and str(m_path) not in ("", "."))
+        p_path = Path(mmproj_path) if mmproj_path else (resolve_mmproj_path(m_path) if has_valid_model_path else Path(""))
+        model_exists = has_valid_model_path and m_path.is_file()
+        mmproj_exists = bool(p_path and str(p_path) not in ("", ".")) and p_path.is_file()
         free_ram_mb = MemoryGovernor.get_available_system_ram_mb()
-        gpu_supported = cls.detect_gpu_support()
+        accel_mode, n_gpu_layers, gpu_supported = cls.resolve_effective_acceleration(acceleration)
+        effective_device = "gpu" if n_gpu_layers != 0 else "cpu"
 
         effective_min_ram = (
             cls.estimate_model_ram_mb(m_path, p_path, min_free_ram_mb)
@@ -483,15 +542,21 @@ class VLMSession:
                 "free_ram_mb": free_ram_mb,
                 "required_ram_mb": effective_min_ram,
                 "gpu_supported": gpu_supported,
+                "acceleration": accel_mode,
+                "effective_device": effective_device,
                 "reason": "Biblioteca llama_cpp não está instalada no ambiente.",
             }
 
         if not model_exists or not mmproj_exists:
-            missing = []
-            if not model_exists:
-                missing.append(f"modelo ({m_path.name})")
-            if not mmproj_exists:
-                missing.append(f"projetor visual ({p_path.name})")
+            if not has_valid_model_path:
+                reason = "Nenhum modelo VLM (.gguf) localizado na pasta models/."
+            else:
+                missing = []
+                if not model_exists:
+                    missing.append(f"modelo ({m_path.name})")
+                if not mmproj_exists:
+                    missing.append(f"projetor visual ({p_path.name})")
+                reason = f"Arquivos GGUF ausentes: {', '.join(missing)}."
             return {
                 "available": False,
                 "model_exists": model_exists,
@@ -499,7 +564,9 @@ class VLMSession:
                 "free_ram_mb": free_ram_mb,
                 "required_ram_mb": effective_min_ram,
                 "gpu_supported": gpu_supported,
-                "reason": f"Arquivos GGUF ausentes: {', '.join(missing)}.",
+                "acceleration": accel_mode,
+                "effective_device": effective_device,
+                "reason": reason,
             }
 
         if free_ram_mb < effective_min_ram:
@@ -510,6 +577,8 @@ class VLMSession:
                 "free_ram_mb": free_ram_mb,
                 "required_ram_mb": effective_min_ram,
                 "gpu_supported": gpu_supported,
+                "acceleration": accel_mode,
+                "effective_device": effective_device,
                 "reason": f"Memória RAM livre insuficiente ({free_ram_mb:.0f} MB < {effective_min_ram:.0f} MB).",
             }
 
@@ -520,6 +589,8 @@ class VLMSession:
             "free_ram_mb": free_ram_mb,
             "required_ram_mb": effective_min_ram,
             "gpu_supported": gpu_supported,
+            "acceleration": accel_mode,
+            "effective_device": effective_device,
             "reason": "Pronto para inferência multimodal.",
         }
 
@@ -535,7 +606,14 @@ class VLMSession:
             raise VLMUnavailableError("Biblioteca llama_cpp não está instalada no ambiente.") from e
 
         # 2. Validação da presença dos binários de pesos
-        if not self.model_path.is_file() or not self.mmproj_path.is_file():
+        if (
+            not self.model_path
+            or str(self.model_path) in ("", ".")
+            or not self.model_path.is_file()
+            or not self.mmproj_path
+            or str(self.mmproj_path) in ("", ".")
+            or not self.mmproj_path.is_file()
+        ):
             raise VLMUnavailableError(
                 f"Pesos do modelo VLM ({self.model_path}) ou projetor multimodal ({self.mmproj_path}) não encontrados."
             )
@@ -573,28 +651,47 @@ class VLMSession:
                 ) from exc_qwen
 
         # 6. Configuração de aceleração de GPU
-        gpu_ok = self.detect_gpu_support()
-        if self.acceleration == "gpu" or (self.acceleration == "auto" and gpu_ok):
-            n_gpu_layers = -1
-            logger.info("Aceleração GPU ativada para VLM (n_gpu_layers = -1).")
+        accel_mode, n_gpu_layers, gpu_ok = self.resolve_effective_acceleration(self.acceleration)
+        if n_gpu_layers != 0:
+            logger.info(f"Aceleração GPU ativada para VLM (modo={accel_mode}, n_gpu_layers={n_gpu_layers}).")
         else:
-            n_gpu_layers = 0
-            logger.info("Executando VLM via CPU (n_gpu_layers = 0).")
+            if accel_mode == "gpu" and not gpu_ok:
+                logger.warning("Modo GPU selecionado, porém offload de GPU indisponível no ambiente; executando em CPU (n_gpu_layers = 0).")
+            else:
+                logger.info(f"Executando VLM via CPU (modo={accel_mode}, n_gpu_layers = 0).")
 
         # 7. Carga da instância Llama
         try:
             from llama_cpp import Llama
             self.chat_handler = handler
             threads = min(8, os.cpu_count() or 4)
-            self.model = Llama(
-                model_path=str(self.model_path),
-                chat_handler=handler,
-                n_ctx=self.n_ctx,
-                n_threads=threads,
-                n_gpu_layers=n_gpu_layers,
-                use_mmap=True,
-                verbose=False,
-            )
+            try:
+                self.model = Llama(
+                    model_path=str(self.model_path),
+                    chat_handler=handler,
+                    n_ctx=self.n_ctx,
+                    n_threads=threads,
+                    n_gpu_layers=n_gpu_layers,
+                    use_mmap=True,
+                    verbose=False,
+                )
+            except Exception as gpu_err:
+                if n_gpu_layers != 0:
+                    logger.warning(
+                        f"Falha ao inicializar VLM com GPU (n_gpu_layers={n_gpu_layers}): {gpu_err}. "
+                        "Realizando fallback automático para CPU (n_gpu_layers=0)."
+                    )
+                    self.model = Llama(
+                        model_path=str(self.model_path),
+                        chat_handler=handler,
+                        n_ctx=self.n_ctx,
+                        n_threads=threads,
+                        n_gpu_layers=0,
+                        use_mmap=True,
+                        verbose=False,
+                    )
+                else:
+                    raise
 
             # Compatibilidade transparente para chamadas diretas a model.create_chat_completion com thinking_mode
             orig_chat_completion = self.model.create_chat_completion
@@ -887,7 +984,11 @@ class LocalAIEngine:
         return m_path.is_file()
 
     @classmethod
-    def load_model(cls, model_path: Optional[Union[str, Path]] = None) -> Any:
+    def load_model(
+        cls,
+        model_path: Optional[Union[str, Path]] = None,
+        acceleration: Optional[str] = None,
+    ) -> Any:
         """Carrega o modelo GGUF sob demanda mantendo compatibilidade retroativa."""
         m_path = resolve_model_path(model_path)
         if not cls.is_model_available(m_path):
@@ -896,10 +997,11 @@ class LocalAIEngine:
             )
 
         if cls._session_instance is not None and cls._current_model_path == str(m_path):
-            return cls._session_instance.model
+            if acceleration is None or cls._session_instance.acceleration == str(acceleration).strip().lower():
+                return cls._session_instance.model
 
         cls.unload_model()
-        session = VLMSession(model_path=m_path, require_available_ram=False)
+        session = VLMSession(model_path=m_path, acceleration=acceleration, require_available_ram=False)
         session.__enter__()
         cls._session_instance = session
         cls._model_instance = session.model
@@ -928,6 +1030,7 @@ class LocalAIEngine:
         model_path: Optional[Union[str, Path]] = None,
         thinking_mode: bool = False,
         lang: str = "por",
+        acceleration: Optional[str] = None,
     ) -> str:
         """
         Executa transcrição semântica aplicando as diretrizes institucionais do repositório.
@@ -949,23 +1052,37 @@ class LocalAIEngine:
             f"Task instruction: {user_content}"
         )
 
+        if not model_path:
+            from src.config.settings import settings
+            model_path = getattr(settings, "selected_model_path", "") or None
         m_path = resolve_model_path(model_path)
-        mmproj_path = resolve_mmproj_path(m_path)
+        mmproj_path = resolve_mmproj_path(m_path) if str(m_path) not in ("", ".") else Path("")
 
         # Se o binário do modelo ou do projetor não estiverem presentes
-        if not m_path.is_file() or not Path(mmproj_path).is_file():
+        if (
+            str(m_path) in ("", ".")
+            or not m_path.is_file()
+            or str(mmproj_path) in ("", ".")
+            or not Path(mmproj_path).is_file()
+        ):
+            target_hint = "pasta `models/`" if str(m_path) in ("", ".") else f"`{m_path}` e `{mmproj_path}`"
             return (
                 f"### Transcrição Assistida por IA (Diretrizes CGM-Rio)\n\n"
                 f"> [!NOTE]\n"
                 f"> O motor de IA Local está pronto. Para habilitar a inferência completa em estações de trabalho, "
-                f"insira os arquivos quantizados do modelo em `{m_path}` e `{mmproj_path}`.\n\n"
+                f"insira os arquivos quantizados do modelo (.gguf + mmproj) na {target_hint}.\n\n"
                 f"**Diretrizes Institucionais Aplicadas no Pipeline:**\n"
                 + "\n".join([f"- **{r.get('code', 'REG')}**: {r.get('title', '')}" for r in active_rules])
                 + f"\n\n**Instrução do Auditor:** {user_content}"
             )
 
         try:
-            with VLMSession(model_path=m_path, mmproj_path=mmproj_path, require_available_ram=True) as session:
+            with VLMSession(
+                model_path=m_path,
+                mmproj_path=mmproj_path,
+                acceleration=acceleration,
+                require_available_ram=True,
+            ) as session:
                 data_uri, _, _ = encode_image_to_data_uri(image_bytes, max_megapixels=1.0)
                 messages = [
                     {"role": "system", "content": full_system_prompt},
@@ -1013,6 +1130,7 @@ class LocalAIEngine:
         mmproj_path: Optional[Union[str, Path]] = None,
         thinking_mode: bool = False,
         lang: str = "por",
+        acceleration: Optional[str] = None,
     ) -> str:
         """
         Transcreve um documento completo mantendo uma única VLMSession aberta durante todo o job.
@@ -1056,6 +1174,7 @@ class LocalAIEngine:
             with VLMSession(
                 model_path=model_path,
                 mmproj_path=mmproj_path,
+                acceleration=acceleration,
                 require_available_ram=True,
             ) as session:
                 for idx, page_num in enumerate(target_pages):
@@ -1104,6 +1223,8 @@ class LocalAIEngine:
                     cleaned = strip_thinking_content(page_raw, thinking_mode=thinking_mode)
                     page_text = strip_forbidden_doc_tags(strip_markdown_fences(cleaned)).strip()
                     transcribed_sections.append(f"## Página {page_num}\n\n{page_text}")
+                    if (idx + 1) % BATCH_SIZE == 0:
+                        MemoryGovernor.enforce_clean_cycle()
         except VLMUnavailableError as exc_vlm:
             logger.warning(
                 f"Transcrição do documento cancelada por indisponibilidade de recursos VLM: {exc_vlm}"
@@ -1113,6 +1234,7 @@ class LocalAIEngine:
             )
         finally:
             doc.close()
+            MemoryGovernor.enforce_clean_cycle()
 
         final_markdown = "\n\n---\n\n".join(transcribed_sections)
 

@@ -44,6 +44,9 @@ class A4DocumentViewer(QScrollArea):
         self.setWidget(self.container)
 
         self._base_pixmap: Optional[QPixmap] = None
+        self._scaled_pixmap_cache: Optional[QPixmap] = None
+        self._cached_zoom: float = -1.0
+        self._pdf_page_size_pt: Optional[Tuple[float, float]] = None
         self._current_zoom: float = 1.0
         self._entities: List[NEREntity] = []
 
@@ -61,6 +64,16 @@ class A4DocumentViewer(QScrollArea):
         self._copy_shortcut = QShortcut(QKeySequence.Copy, self, self.copy_selected_text)
         self._select_all_shortcut = QShortcut(QKeySequence.SelectAll, self, self.select_all_text)
 
+    def _get_logical_page_size(self) -> Tuple[float, float]:
+        """Retorna as dimensões lógicas da página em pontos PDF (72 DPI) para escala e coordenadas."""
+        if self._pdf_page_size_pt is not None:
+            w, h = self._pdf_page_size_pt
+            if w > 0 and h > 0:
+                return (float(w), float(h))
+        if self._base_pixmap is not None and not self._base_pixmap.isNull():
+            return (float(self._base_pixmap.width()), float(self._base_pixmap.height()))
+        return (1.0, 1.0)
+
     def _widget_pos_to_pdf_pt(self, x: float, y: float) -> Tuple[float, float]:
         """Converte coordenadas do widget a4_sheet para coordenadas em pontos do PDF."""
         if (
@@ -70,8 +83,9 @@ class A4DocumentViewer(QScrollArea):
             or self.a4_sheet.height() <= 0
         ):
             return (0.0, 0.0)
-        px = x * (self._base_pixmap.width() / float(self.a4_sheet.width()))
-        py = y * (self._base_pixmap.height() / float(self.a4_sheet.height()))
+        logical_w, logical_h = self._get_logical_page_size()
+        px = x * (logical_w / float(self.a4_sheet.width()))
+        py = y * (logical_h / float(self.a4_sheet.height()))
         return (px, py)
 
     def _find_word_at_point(self, px: float, py: float) -> Optional[int]:
@@ -224,12 +238,16 @@ class A4DocumentViewer(QScrollArea):
         pixmap: Union[QPixmap, QImage],
         entities: Optional[List[NEREntity]] = None,
         words: Optional[List[dict]] = None,
+        page_size_pt: Optional[Tuple[float, float]] = None,
     ) -> None:
         """Define a imagem da folha (QPixmap ou QImage) e redesenha com os eventuais overlays."""
         if isinstance(pixmap, QImage):
             self._base_pixmap = QPixmap.fromImage(pixmap)
         else:
             self._base_pixmap = pixmap
+        self._scaled_pixmap_cache = None
+        self._cached_zoom = -1.0
+        self._pdf_page_size_pt = page_size_pt
         self._entities = entities or []
         if words is not None:
             self._words = list(words)
@@ -292,8 +310,9 @@ class A4DocumentViewer(QScrollArea):
             and self._base_pixmap.width() > 0
             and self._base_pixmap.height() > 0
         ):
-            scale_x = self.a4_sheet.width() / float(self._base_pixmap.width())
-            scale_y = self.a4_sheet.height() / float(self._base_pixmap.height())
+            logical_w, logical_h = self._get_logical_page_size()
+            scale_x = self.a4_sheet.width() / logical_w
+            scale_y = self.a4_sheet.height() / logical_h
             x0, y0, _, _ = self._search_rects[self._active_search_index]
             rx = int(x0 * scale_x)
             ry = int(y0 * scale_y)
@@ -338,16 +357,23 @@ class A4DocumentViewer(QScrollArea):
 
     def _render_view(self) -> None:
         if self._base_pixmap is None or self._base_pixmap.isNull():
+            self._scaled_pixmap_cache = None
+            self._cached_zoom = -1.0
             self.a4_sheet.clear()
             self.a4_sheet.setText("Nenhum documento carregado.")
             return
 
-        target_w = max(1, int(self._base_pixmap.width() * self._current_zoom))
-        target_h = max(1, int(self._base_pixmap.height() * self._current_zoom))
+        logical_w, logical_h = self._get_logical_page_size()
+        target_w = max(1, int(round(logical_w * self._current_zoom)))
+        target_h = max(1, int(round(logical_h * self._current_zoom)))
 
-        scaled = self._base_pixmap.scaled(
-            target_w, target_h, Qt.KeepAspectRatio, Qt.SmoothTransformation
-        )
+        if self._scaled_pixmap_cache is None or self._cached_zoom != self._current_zoom:
+            self._scaled_pixmap_cache = self._base_pixmap.scaled(
+                target_w, target_h, Qt.KeepAspectRatio, Qt.SmoothTransformation
+            )
+            self._cached_zoom = self._current_zoom
+
+        scaled = self._scaled_pixmap_cache
 
         has_entities = bool(self._entities)
         has_search = bool(self._search_rects)
@@ -363,8 +389,8 @@ class A4DocumentViewer(QScrollArea):
             painter = QPainter(annotated)
             painter.setRenderHint(QPainter.Antialiasing)
 
-            scale_x = scaled.width() / float(self._base_pixmap.width())
-            scale_y = scaled.height() / float(self._base_pixmap.height())
+            scale_x = scaled.width() / logical_w
+            scale_y = scaled.height() / logical_h
 
             # 1. Destaques de Entidades NER
             for ent in self._entities:

@@ -22,7 +22,7 @@ a especificação da tarefa (objetivo, arquivos envolvidos, critério de aceite)
    mudança fora do escopo ou em arquivos não listados?
 3. Procure bugs, casos de borda não tratados, regressões, problemas de
    thread-safety Qt, vazamento de recursos (`fitz.Document` não fechado) e
-   violações das diretrizes de `AGENT.md` (100% offline, teto de 2 GB de RAM,
+   violações das diretrizes de `AGENTS.md` (operação local padrão, teto de 2 GB de RAM,
    valores monetários como `float` no Excel, operações lossless).
 4. Seja objetivo: cada problema deve citar arquivo e linha (ou trecho do diff)
    e explicar por que é um problema. Não reescreva o código; no máximo sugira a

@@ -1,137 +1,188 @@
-# Declarações e Licenças de Terceiros — AuditPDF
+# Avisos e Licenças de Terceiros — AuditPDF
 
-**Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)**  
-**Auditoria-Geral (ADG) / Subcontroladoria de Auditoria e Conformidade (SUBAC)**
-
-O **AuditPDF** incorpora e utiliza bibliotecas, fontes tipográficas, modelos de inteligência artificial e componentes de código aberto desenvolvidos por terceiros. Este documento declara os direitos autorais, avisos e licenças correspondentes a cada componente, em conformidade com as exigências legais de distribuição.
+O **AuditPDF** incorpora, interage ou oferece suporte opcional a bibliotecas de código aberto, fontes tipográficas, ícones vetoriais, ferramentas de empacotamento e modelos de inteligência artificial desenvolvidos por terceiros. Este documento consolida os avisos de direitos autorais, licenças (identificadores SPDX) e observações de conformidade aplicáveis à distribuição pública do repositório oficial.
 
 ---
 
-## 1. Licença do Projeto AuditPDF
+## 1. Licença Principal e Escopo Público do AuditPDF
 
-- **Software:** AuditPDF  
-- **Titular dos Direitos Autorais:** Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)  
-- **Licença:** **GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)**  
-- **Texto da Licença:** Consulte o arquivo [`LICENSE`](LICENSE) na raiz do repositório.
+- **Software:** AuditPDF
+- **Titular Original dos Direitos Autorais:** Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)
+- **Licença:** **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)**
+- **Texto Integral:** [`LICENSE`](LICENSE)
+
+**Disponibilidade Pública Irrestrita:** O código-fonte do AuditPDF é software livre aberto ao público em geral. Qualquer pessoa física, órgão público, empresa, pesquisador ou instituição que obtiver o projeto a partir do repositório oficial pode executar, estudar, modificar e redistribuir o software livremente, respeitando as condições de reciprocidade (*copyleft*) e preservação de avisos da GNU AGPL v3+.
+
+**Marcas e Símbolos Oficiais:** Nos termos da Seção 7(e) da GNU AGPL v3, a licença do código-fonte não concede autorização para uso dos brasões, logotipos ou marcas institucionais oficiais da Prefeitura da Cidade do Rio de Janeiro ou da CGM-Rio (como os ativos em `resources/branding/`) para promover ou endossar versões derivadas distribuídas por terceiros.
 
 ---
 
-## 2. Bibliotecas de Terceiros e Dependências de Software
+## 2. Bibliotecas Python de Execução (`dependencies` em `pyproject.toml`)
 
-### PyMuPDF (fitz)
-- **Autor / Mantenedor:** Artifex Software, Inc.
-- **Licença:** GNU Affero General Public License v3.0 (AGPL v3+)
-- **Website:** [https://github.com/pymupdf/PyMuPDF](https://github.com/pymupdf/PyMuPDF)
-- **Uso:** Inspeção estrutural de PDFs, zoom de alta resolução, busca textual vetorial e renderização de miniaturas.
+As dependências abaixo são instaladas via `pip` ao configurar ou empacotar o AuditPDF a partir de [`pyproject.toml`](pyproject.toml):
 
-### PySide6 (Qt6 for Python)
-- **Autor / Mantenedor:** The Qt Company Ltd.
-- **Licença:** GNU Lesser General Public License v3.0 (LGPL v3)
-- **Website:** [https://www.qt.io/qt-for-python](https://www.qt.io/qt-for-python)
-- **Uso:** Framework de interface gráfica para desktop (PySide6 / Qt 6.7+).
+### PyMuPDF (`fitz`)
+- **Mantenedor:** Artifex Software, Inc.
+- **Licença (SPDX):** `AGPL-3.0-or-later` (licenciamento dual com opção comercial da Artifex; utilizado neste projeto sob AGPLv3+)
+- **Repositório:** <https://github.com/pymupdf/PyMuPDF>
+- **Uso no Projeto:** Leitura e gravação estrutural de PDFs, renderização de páginas e miniaturas, busca textual, tarjamento digital e inserção da camada de texto invisível.
 
-### llama-cpp-python
-- **Autor / Mantenedor:** Georgi Gerganov, Andrei Betlen e contribuidores
-- **Licença:** MIT License
-- **Website:** [https://github.com/abetlen/llama-cpp-python](https://github.com/abetlen/llama-cpp-python)
-- **Uso:** Motor de inferência C/C++ de modelos de linguagem e visão (VLM) em formato GGUF com aceleração por CPU/GPU.
+### PySide6 (Qt for Python)
+- **Mantenedor:** The Qt Company Ltd.
+- **Licença (SPDX):** `LGPL-3.0-only` (disponibilizado sob `LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only`; utilizado em conformidade com LGPLv3)
+- **Website:** <https://www.qt.io/qt-for-python>
+- **Uso no Projeto:** Interface gráfica desktop em Qt6 (janelas, painéis, estilização QSS, renderização SVG e `QThreadPool`).
 
-### Tesseract OCR
-- **Autor / Mantenedor:** Ray Smith, Google LLC, Equipe Tesseract e UB-Mannheim
-- **Licença:** Apache License 2.0
-- **Website:** [https://github.com/tesseract-ocr/tesseract](https://github.com/tesseract-ocr/tesseract)
-- **Uso:** Motor de reconhecimento óptico de caracteres e análise de layout hOCR/TSV.
-
-### OpenCV (opencv-python-headless)
-- **Autor / Mantenedor:** Open Source Computer Vision Library (OpenCV team)
-- **Licença:** Apache License 2.0
-- **Website:** [https://opencv.org/](https://opencv.org/)
-- **Uso:** Pré-processamento morfológico de imagens, auto-deskew por transformada de Hough e detecção de tabelas Lattice/Stream.
+### OpenCV (`opencv-python-headless`)
+- **Mantenedor:** OpenCV Team / Intel / Itseez e contribuidores
+- **Licença (SPDX):** `Apache-2.0`
+- **Website:** <https://opencv.org/>
+- **Uso no Projeto:** Pré-processamento de imagens para OCR (auto-deskew via transformada de Hough, detecção de páginas em branco) e análise morfológica de tabelas.
 
 ### openpyxl
-- **Autor / Mantenedor:** Eric Gazoni, Charlie Clark
-- **Licença:** MIT License
-- **Website:** [https://openpyxl.readthedocs.io/](https://openpyxl.readthedocs.io/)
-- **Uso:** Geração e formatação nativa de planilhas contábeis Microsoft Excel (`.xlsx`) com fórmulas IEEE-754 e células mescladas.
+- **Mantenedor:** Eric Gazoni, Charlie Clark e contribuidores
+- **Licença (SPDX):** `MIT`
+- **Website:** <https://openpyxl.readthedocs.io/>
+- **Uso no Projeto:** Geração de planilhas Microsoft Excel (`.xlsx`) com valores numéricos nativos, células mescladas e fórmulas `=SOMA()`.
 
-### Pillow (PIL Fork)
-- **Autor / Mantenedor:** Jeffrey A. Clark (Alex) e contribuidores do Pillow
-- **Licença:** HPND License (Historical Permission Notice and Disclaimer)
-- **Website:** [https://python-pillow.org/](https://python-pillow.org/)
-- **Uso:** Manipulação e conversão de formatos de imagem rasterizada.
+### pytesseract
+- **Mantenedor:** Matthias Lee, Samuel Hoffstaetter e contribuidores
+- **Licença (SPDX):** `Apache-2.0`
+- **Repositório:** <https://github.com/madmaze/pytesseract>
+- **Uso no Projeto:** Interface Python para invocação do executável Tesseract OCR 5 via hOCR/TSV e extração de texto.
 
-### keyring
-- **Autor / Mantenedor:** Jason R. Coombs e contribuidores
-- **Licença:** MIT License
-- **Website:** [https://github.com/jaraco/keyring](https://github.com/jaraco/keyring)
-- **Uso:** Armazenamento seguro de chaves de API no cofre de credenciais nativo do sistema operacional (Windows Credential Manager).
-
-### Pydantic & Pydantic-Settings
-- **Autor / Mantenedor:** Samuel Colvin e contribuidores da Pydantic
-- **Licença:** MIT License
-- **Website:** [https://docs.pydantic.dev/](https://docs.pydantic.dev/)
-- **Uso:** Validação estrita de esquemas de dados, tipagem e configurações JSON.
+### Pydantic e Pydantic-Settings
+- **Mantenedor:** Samuel Colvin e contribuidores Pydantic
+- **Licença (SPDX):** `MIT`
+- **Website:** <https://docs.pydantic.dev/>
+- **Uso no Projeto:** Validação de esquemas e persistência tipada das configurações em `settings.json`.
 
 ### psutil
-- **Autor / Mantenedor:** Jay Loden, Dave Daeschler, Giampaolo Rodola
-- **Licença:** BSD 3-Clause License
-- **Website:** [https://github.com/giampaolo/psutil](https://github.com/giampaolo/psutil)
-- **Uso:** Monitoramento de memória RAM (RSS) em tempo real pelo `MemoryGovernor`.
+- **Mantenedor:** Giampaolo Rodola, Jay Loden, Dave Daeschler e contribuidores
+- **Licença (SPDX):** `BSD-3-Clause`
+- **Repositório:** <https://github.com/giampaolo/psutil>
+- **Uso no Projeto:** Leitura em tempo real de uso de memória RAM do processo e memória disponível do sistema (`MemoryGovernor`).
+
+### python-docx
+- **Mantenedor:** Steve Canny e contribuidores
+- **Licença (SPDX):** `MIT`
+- **Repositório:** <https://github.com/python-openxml/python-docx>
+- **Uso no Projeto:** Dependência declarada para manipulação auxiliar de documentos Word (`.docx`).
+
+### Pillow (PIL Fork)
+- **Mantenedor:** Jeffrey A. Clark (Alex) e contribuidores do Pillow
+- **Licença (SPDX):** `MIT-CMU` (Historical Permission Notice and Disclaimer — HPND / Pillow License)
+- **Website:** <https://python-pillow.org/>
+- **Uso no Projeto:** Conversão e redimensionamento de imagens rasterizadas para pré-processamento e inferência multimodal.
+
+### keyring
+- **Mantenedor:** Jason R. Coombs e contribuidores
+- **Licença (SPDX):** `MIT`
+- **Repositório:** <https://github.com/jaraco/keyring>
+- **Uso no Projeto:** Armazenamento seguro de chaves de API opcionais no cofre de credenciais do sistema operacional (Windows Credential Manager).
 
 ---
 
-## 3. Fontes Tipográficas Embutidas
+## 3. Motor Opcional de Inferência Local (`[project.optional-dependencies].ai`)
+
+### llama-cpp-python (e `llama.cpp` embutido)
+- **Mantenedores:** Andrei Betlen (`llama-cpp-python`) / Georgi Gerganov e contribuidores (`llama.cpp`)
+- **Licença (SPDX):** `MIT`
+- **Repositório:** <https://github.com/abetlen/llama-cpp-python>
+- **Uso no Projeto:** Inferência local em CPU/GPU de modelos de visão e linguagem em formato GGUF. Para facilitar a instalação no Windows x64 sem compilador C++, o repositório inclui o pacote binário pré-compilado em [`resources/wheels/llama_cpp_python-0.3.36-py3-none-win_amd64.whl`](resources/wheels/llama_cpp_python-0.3.36-py3-none-win_amd64.whl), redistribuído sob os mesmos termos da licença MIT original.
+
+---
+
+## 4. Ferramentas de Desenvolvimento e Empacotamento (`[project.optional-dependencies].dev`)
+
+### pytest
+- **Mantenedor:** Holger Krekel e equipe pytest-dev
+- **Licença (SPDX):** `MIT`
+- **Website:** <https://docs.pytest.org/>
+- **Uso:** Execução da suíte de testes automatizados em `tests/`.
+
+### PyInstaller
+- **Mantenedor:** PyInstaller Development Team
+- **Licença (SPDX):** `GPL-2.0-or-later WITH Bootloader-exception`
+- **Website:** <https://pyinstaller.org/>
+- **Uso:** Ferramenta opcional para empacotamento standalone em Windows. A exceção do bootloader permite a distribuição sob a licença principal do aplicativo (`AGPL-3.0-or-later`).
+
+---
+
+## 5. Dependência Externa do Sistema Operacional
+
+### Tesseract OCR 5
+- **Mantenedores:** Ray Smith, Google LLC, comunidade Tesseract OCR e mantenedores de binários Windows (UB-Mannheim)
+- **Licença (SPDX):** `Apache-2.0`
+- **Repositório:** <https://github.com/tesseract-ocr/tesseract>
+- **Observação de Distribuição:** Não é embutido no repositório Git; deve ser instalado separadamente no sistema operacional pelo usuário ou administrador da estação de trabalho.
+
+---
+
+## 6. Ativos Embutidos no Repositório (`resources/`)
 
 ### GlyphLessFont (`resources/fonts/GlyphLessFont.ttf`)
-- **Origem:** Derivada da fonte `pdf.ttf` integrante do projeto Tesseract OCR (Google LLC).
-- **Licença:** **Apache License 2.0**
-- **Finalidade:** Injeção de camada de texto invisível e pesquisável (`render_mode=3`) em conformidade com o padrão ISO 19005 (PDF/A), preservando 100% da resolução visual da folha original (lossless).
+- **Origem:** Derivada da fonte `pdf.ttf` do projeto Tesseract OCR (Google LLC)
+- **Licença (SPDX):** `Apache-2.0`
+- **Finalidade:** Fonte invisível usada na injeção da camada de texto pesquisável (`render_mode=3`) sem alterar a aparência das páginas digitalizadas.
 
-### Barlow Semi Condensed
-- **Designers:** Jeremy Tribby e contribuidores
-- **Licença:** **SIL Open Font License, Version 1.1 (OFL 1.1)**
-- **Website:** [https://fonts.google.com/specimen/Barlow+Semi+Condensed](https://fonts.google.com/specimen/Barlow+Semi+Condensed)
-- **Finalidade:** Tipografia institucional do Design System CGM-Rio nos componentes da interface.
+### Barlow Semi Condensed (`resources/fonts/Barlow_Semi_Condensed/`)
+- **Copyright:** Copyright 2017 The Barlow Project Authors (<https://github.com/jpt/barlow>)
+- **Licença (SPDX):** `OFL-1.1` (SIL Open Font License, Version 1.1)
+- **Texto da Licença:** [`resources/fonts/Barlow_Semi_Condensed/OFL.txt`](resources/fonts/Barlow_Semi_Condensed/OFL.txt)
 
-### Hepta Slab
-- **Designer:** Mike LaGattuta
-- **Licença:** **SIL Open Font License, Version 1.1 (OFL 1.1)**
-- **Website:** [https://fonts.google.com/specimen/Hepta+Slab](https://fonts.google.com/specimen/Hepta+Slab)
-- **Finalidade:** Tipografia de títulos e numerais de destaque contábil.
+### Hepta Slab (`resources/fonts/Hepta_Slab/`)
+- **Copyright:** Copyright 2018 The Hepta Slab Project Authors (<https://github.com/mjlagattuta/Hepta-Slab>)
+- **Licença (SPDX):** `OFL-1.1` (SIL Open Font License, Version 1.1)
+- **Texto da Licença:** [`resources/fonts/Hepta_Slab/OFL.txt`](resources/fonts/Hepta_Slab/OFL.txt)
 
----
-
-## 4. Modelos Neurais de Linguagem e Visão (VLM)
-
-### NuExtract3 (NuMind)
-- **Desenvolvedor:** NuMind Inc.
-- **Licença:** **Apache License 2.0**
-- **Arquivos:** `NuExtract3-Q5_K_M.gguf` e `NuExtract3-Q5_K_M-mmproj-BF16.gguf`
-- **Uso:** Modelo VLM oficial recomendado para OCR híbrido inteligente e transcrição semântica multimodal com suporte a `thinking_mode`.
-
-### Qwen3-VL 4B Instruct (Alibaba Cloud)
-- **Desenvolvedor:** Alibaba Cloud / Equipe Qwen
-- **Licença:** **Apache License 2.0**
-- **Arquivos:** `4B.gguf` e `4B-mmproj.gguf`
-- **Uso:** Modelo VLM alternativo de alta precisão para visão e linguagem multimodal.
+### Ícones Vetoriais SVG (`resources/icons/`)
+- **Origem:** Ícones de traço vetorial estilo Lucide / Feather gerados via [`src/ui/components/generate_icons.py`](src/ui/components/generate_icons.py)
+- **Licença (SPDX):** `ISC` (Lucide Contributors) e `MIT` (Feather Icons, Cole Bemis)
+- **Website:** <https://lucide.dev/>
 
 ---
 
-## 5. Resumo das Licenças Aplicadas
+## 7. Modelos Multimodais Locais Opcionais (`models/`)
 
-| Componente | Tipo | Licença | Termo Copyleft |
+Os pesos binários em formato `.gguf` **não são distribuídos neste repositório Git** (ignorados no [`.gitignore`](.gitignore)) e devem ser obtidos separadamente pelo usuário conforme os termos de cada projeto:
+
+- **NuExtract3** — NuMind · Licença: `Apache-2.0`
+  ```text
+  Link: https://huggingface.co/numind/NuExtract3-GGUF
+  Baixe:
+          NuExtract3-Q5_K_M.gguf
+          mmproj-NuExtract3-BF16.gguf (salve em models/ como NuExtract3-Q5_K_M-mmproj-BF16.gguf)
+  ```
+
+- **Qwen3-VL-4B-Instruct** — Alibaba Cloud / Equipe Qwen (quantização GGUF por `noctrex`) · Licença: `Apache-2.0`
+  ```text
+  Link: https://huggingface.co/noctrex/Huihui-Qwen3-VL-4B-Instruct-abliterated-GGUF
+  Baixe:
+          Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf
+          mmproj-F16.gguf (salve em models/ como Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M-mmproj-F16.gguf)
+  ```
+
+> Modelos de terceiros adicionados manualmente pelo usuário na pasta `models/` permanecem regidos pelas licenças definidas por seus respectivos autores. Caso o usuário habilite provedores externos opcionais (Google Gemini, OpenAI, Anthropic ou Ollama), o uso dessas APIs sujeita-se aos termos de serviço do respectivo provedor.
+
+---
+
+## 8. Resumo Consolidado (SPDX)
+
+| Componente | Categoria | Licença (SPDX) | Copyleft / Observação |
 |---|---|---|---|
-| **AuditPDF** | Aplicação Principal | GNU AGPL v3+ | Sim (Código Aberto) |
-| **PyMuPDF** | Biblioteca Python/C | GNU AGPL v3+ | Sim (Recíproca AGPL) |
-| **PySide6 / Qt6** | GUI Framework | GNU LGPL v3 | Sim (LGPL para bibliotecas dinâmicas) |
-| **llama-cpp-python** | Motor VLM C++ | MIT | Não (Permissiva) |
-| **Tesseract OCR** | Motor OCR C++ | Apache 2.0 | Não (Permissiva com Patentes) |
-| **GlyphLessFont** | Fonte Tipográfica | Apache 2.0 | Não (Permissiva) |
-| **OpenCV** | Visão Computacional | Apache 2.0 | Não (Permissiva) |
-| **openpyxl** | Manipulação Excel | MIT | Não (Permissiva) |
-| **Pillow** | Processamento Imagem | HPND | Não (Permissiva) |
-| **keyring** | Cofre de Senhas | MIT | Não (Permissiva) |
-| **Barlow Semi Condensed** | Fonte Tipográfica | OFL 1.1 | Permissiva para Fontes |
-| **Hepta Slab** | Fonte Tipográfica | OFL 1.1 | Permissiva para Fontes |
-| **NuExtract3** | Pesos VLM GGUF | Apache 2.0 | Não (Permissiva) |
-| **Qwen3-VL 4B** | Pesos VLM GGUF | Apache 2.0 | Não (Permissiva) |
+| **AuditPDF** | Aplicação Principal | `AGPL-3.0-or-later` | Copyleft de rede; uso público aberto |
+| **PyMuPDF (`fitz`)** | Biblioteca Python/C | `AGPL-3.0-or-later` | Copyleft recíproco compatível |
+| **PySide6 (Qt6)** | Interface Gráfica | `LGPL-3.0-only` | Copyleft restrito à biblioteca dinâmica |
+| **PyInstaller** *(dev)* | Empacotador *(opcional)* | `GPL-2.0-or-later WITH Bootloader-exception` | Exceção explícita para distribuição |
+| **OpenCV** | Visão Computacional | `Apache-2.0` | Permissiva com concessão de patentes |
+| **pytesseract** | Wrapper OCR | `Apache-2.0` | Permissiva com concessão de patentes |
+| **Tesseract OCR 5** *(ext.)* | Binário do Sistema | `Apache-2.0` | Instalado separadamente |
+| **GlyphLessFont** | Fonte Embutida | `Apache-2.0` | Permissiva |
+| **llama-cpp-python** *(ai)* | Inferência GGUF | `MIT` | Permissiva (inclui wheel Win64) |
+| **openpyxl / python-docx / Pydantic / keyring / pytest** | Bibliotecas Python | `MIT` | Permissiva |
+| **Pillow** | Processamento de Imagem | `MIT-CMU` | Permissiva |
+| **psutil** | Telemetria de Sistema | `BSD-3-Clause` | Permissiva |
+| **Ícones SVG** | Ativos Visuais | `ISC` / `MIT` | Permissiva |
+| **Barlow Semi Condensed / Hepta Slab** | Fontes Embutidas | `OFL-1.1` | Livre para uso e incorporação em software |
+| **NuExtract3 / Qwen3-VL-4B-Instruct** *(ext.)* | Pesos VLM GGUF | `Apache-2.0` | Obtidos separadamente pelo usuário |

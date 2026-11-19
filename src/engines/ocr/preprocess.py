@@ -7,6 +7,7 @@ AuditPDF - CGM-Rio.
 """
 import os
 import re
+import math
 import shutil
 import logging
 from dataclasses import dataclass
@@ -17,7 +18,7 @@ import fitz
 import pytesseract
 from PIL import Image
 
-from src.config.constants import resolve_tesseract_cmd
+from src.config.constants import resolve_tesseract_cmd, MAX_RENDER_PIXELS
 from src.engines.ocr.models import BBox, VlmRegion, OcrBlock
 from src.utils.image_helpers import pixmap_to_opencv
 
@@ -93,7 +94,10 @@ def detect_deskew_angle(cv_img: np.ndarray) -> float:
 
         angles = []
         for line in lines:
-            x1, y1, x2, y2 = line[0]
+            coords = np.asarray(line).reshape(-1)
+            if coords.size < 4:
+                continue
+            x1, y1, x2, y2 = int(coords[0]), int(coords[1]), int(coords[2]), int(coords[3])
             if x2 == x1:
                 continue
             angle = np.degrees(np.arctan2(y2 - y1, x2 - x1))
@@ -257,6 +261,33 @@ def has_meaningful_ink(crop_bgr: np.ndarray, min_ink_ratio: float = 0.01) -> Tup
     return (ink_ratio >= min_ink_ratio, ink_ratio)
 
 
+def clamp_safe_dpi(
+    page_rect: fitz.Rect,
+    requested_dpi: int,
+    max_pixels: int = MAX_RENDER_PIXELS,
+) -> int:
+    """
+    Limita proporcionalmente o DPI de renderização para evitar estouro de RAM
+    (PDF Decompression Bomb / páginas fora de escala), mantendo mínimo de 72 DPI.
+    """
+    dpi = max(72, int(requested_dpi))
+    w_pt = abs(float(page_rect.width))
+    h_pt = abs(float(page_rect.height))
+    if w_pt <= 0.0 or h_pt <= 0.0 or max_pixels <= 0:
+        return dpi
+
+    est_pixels = (w_pt / 72.0 * dpi) * (h_pt / 72.0 * dpi)
+    if est_pixels > max_pixels:
+        scale = math.sqrt(float(max_pixels) / est_pixels)
+        safe_dpi = max(72, int(dpi * scale))
+        logger.warning(
+            f"Página fora de escala ({w_pt:.0f}x{h_pt:.0f} pt a {dpi} DPI ≈ {est_pixels:,.0f} px > "
+            f"{max_pixels:,} px). Reduzindo DPI efetivo para {safe_dpi}."
+        )
+        return safe_dpi
+    return dpi
+
+
 def prepare_page(
     page: fitz.Page,
     dpi: int = 300,
@@ -270,8 +301,10 @@ def prepare_page(
     e retificação de inclinação (deskew), mantendo as matrizes de transformação afim
     para mapeamento reverso exato de coordenadas.
     """
+    effective_dpi = clamp_safe_dpi(page.rect, dpi)
+
     # Renderização da prancha do PDF para bitmap rasterizado sem transparência
-    pix = page.get_pixmap(dpi=dpi, alpha=False)
+    pix = page.get_pixmap(dpi=effective_dpi, alpha=False)
     cv_bgr = pixmap_to_opencv(pix)
 
     # Identificação rápida de folha em branco
@@ -282,7 +315,7 @@ def prepare_page(
         return PreparedPage(
             cv_bgr=cv_bgr,
             rgb=rgb,
-            dpi=dpi,
+            dpi=effective_dpi,
             width_px=w,
             height_px=h,
             osd_rotation_deg=0,
@@ -320,7 +353,7 @@ def prepare_page(
     return PreparedPage(
         cv_bgr=curr_bgr,
         rgb=rgb,
-        dpi=dpi,
+        dpi=effective_dpi,
         width_px=w,
         height_px=h,
         osd_rotation_deg=osd_deg,

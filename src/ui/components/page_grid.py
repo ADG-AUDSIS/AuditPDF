@@ -3,7 +3,8 @@ Grid interativo e responsivo de miniaturas de páginas (SAD v1.0 / 5.3.2).
 AuditPDF - CGM-Rio.
 Utiliza ícones vetoriais SVG e reflui colunas dinamicamente conforme a largura da janela.
 """
-from typing import Dict, Optional, Union
+from collections import OrderedDict
+from typing import Callable, Dict, Optional, Set, Union
 from PySide6.QtWidgets import (
     QWidget, QScrollArea, QGridLayout, QLabel, QPushButton,
     QVBoxLayout, QHBoxLayout, QFrame
@@ -84,6 +85,13 @@ class PageThumbnailCard(QFrame):
             self.thumb_label.setText("")
             self.thumb_label.setPixmap(self._cached_pixmap)
 
+    def evict_pixmap(self) -> None:
+        """Libera o QPixmap em RAM quando o card sai da área visível, preservando metadados."""
+        if self._cached_pixmap is not None:
+            self._cached_pixmap = None
+            self.thumb_label.clear()
+            self.thumb_label.setText("...")
+
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         """Duplo clique no card abre a página no visualizador A4."""
         if event.button() == Qt.LeftButton:
@@ -94,10 +102,11 @@ class PageThumbnailCard(QFrame):
 
 
 class PageGridWorkspace(QScrollArea):
-    """Grid assíncrono e responsivo de miniaturas de páginas."""
+    """Grid assíncrono e responsivo de miniaturas de páginas com virtualização de texturas."""
     page_view_requested = Signal(int)
     page_rotate_requested = Signal(int)
     page_delete_requested = Signal(int)
+    _MAX_RESIDENT_TEXTURES = 60
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -114,13 +123,24 @@ class PageGridWorkspace(QScrollArea):
         self.setWidget(self.container)
         self.cards: Dict[int, PageThumbnailCard] = {}
         self._current_cols: int = 4
+        self._texture_cache: "OrderedDict[int, QImage]" = OrderedDict()
+        self._thumbnail_loader: Optional[Callable[[int], Optional[Union[QPixmap, QImage]]]] = None
+        self.verticalScrollBar().valueChanged.connect(self._update_visible_textures)
+
+    def set_thumbnail_loader(
+        self, loader_fn: Optional[Callable[[int], Optional[Union[QPixmap, QImage]]]]
+    ) -> None:
+        """Registra carregador sob demanda de miniaturas para virtualização de documentos longos."""
+        self._thumbnail_loader = loader_fn
 
     def clear(self) -> None:
-        """Limpa o grid e libera os widgets com segurança."""
+        """Limpa o grid e libera os widgets e texturas em cache com segurança."""
         for card in self.cards.values():
+            card.evict_pixmap()
             self.grid_layout.removeWidget(card)
             card.deleteLater()
         self.cards.clear()
+        self._texture_cache.clear()
 
     def _compute_optimal_columns(self) -> int:
         """Calcula dinamicamente a quantidade de colunas com base na largura útil do viewport."""
@@ -146,6 +166,60 @@ class PageGridWorkspace(QScrollArea):
         new_cols = self._compute_optimal_columns()
         if new_cols != self._current_cols:
             self._reflow_grid(new_cols)
+        self._update_visible_textures()
+
+    def _visible_page_window(self) -> Set[int]:
+        """Retorna o conjunto de páginas na janela visível do scroll (± 3 linhas de buffer)."""
+        total = len(self.cards)
+        if total == 0:
+            return set()
+        cols = max(1, self._current_cols)
+        row_step = 222 + 14  # altura do card + espaçamento vertical
+        scroll_y = self.verticalScrollBar().value() if self.verticalScrollBar() else 0
+        vp_h = self.viewport().height() if self.viewport() and self.viewport().height() > 0 else 600
+        first_row = max(0, (scroll_y - 18) // row_step - 3)
+        last_row = max(first_row, (scroll_y + vp_h - 18) // row_step + 3)
+
+        start_page = first_row * cols + 1
+        end_page = min(total, (last_row + 1) * cols)
+        return set(range(start_page, end_page + 1))
+
+    def _cache_texture(self, page_number: int, pixmap: Union[QPixmap, QImage]) -> None:
+        """Armazena textura compacta em cache LRU limitado a _MAX_RESIDENT_TEXTURES."""
+        if isinstance(pixmap, QImage):
+            qimg = pixmap
+        elif isinstance(pixmap, QPixmap) and not pixmap.isNull():
+            qimg = pixmap.toImage()
+        else:
+            return
+        if qimg.isNull():
+            return
+        self._texture_cache[page_number] = qimg
+        self._texture_cache.move_to_end(page_number)
+        while len(self._texture_cache) > self._MAX_RESIDENT_TEXTURES:
+            self._texture_cache.popitem(last=False)
+
+    def _update_visible_textures(self) -> None:
+        """Mantém pixmaps residentes apenas para a janela visível quando total > _MAX_RESIDENT_TEXTURES."""
+        if len(self.cards) <= self._MAX_RESIDENT_TEXTURES:
+            return
+        visible_pages = self._visible_page_window()
+        for page_num, card in self.cards.items():
+            if page_num not in visible_pages:
+                card.evict_pixmap()
+            elif card._cached_pixmap is None:
+                cached = self._texture_cache.get(page_num)
+                if cached is not None:
+                    self._texture_cache.move_to_end(page_num)
+                    card.set_pixmap(cached)
+                elif self._thumbnail_loader is not None:
+                    try:
+                        loaded = self._thumbnail_loader(page_num)
+                        if loaded is not None:
+                            self._cache_texture(page_num, loaded)
+                            card.set_pixmap(loaded)
+                    except Exception:
+                        pass
 
     def populate_pages(
         self,
@@ -155,12 +229,15 @@ class PageGridWorkspace(QScrollArea):
         """Popula o grid com os cards de páginas de forma responsiva."""
         self.clear()
         self._current_cols = self._compute_optimal_columns()
+        virtualize = total_pages > self._MAX_RESIDENT_TEXTURES
 
         for i in range(1, total_pages + 1):
             row = (i - 1) // self._current_cols
             col = (i - 1) % self._current_cols
 
             pix = thumbnails.get(i) if thumbnails else None
+            if pix is not None and virtualize:
+                self._cache_texture(i, pix)
             card = PageThumbnailCard(page_number=i, pixmap=pix)
             card.view_clicked.connect(self.page_view_requested.emit)
             card.rotate_clicked.connect(self.page_rotate_requested.emit)
@@ -169,7 +246,18 @@ class PageGridWorkspace(QScrollArea):
             self.grid_layout.addWidget(card, row, col)
             self.cards[i] = card
 
+        if virtualize:
+            self._update_visible_textures()
+
     def update_thumbnail(self, page_number: int, pixmap: Union[QPixmap, QImage]) -> None:
         """Atualiza a imagem de miniatura de uma folha específica (aceita QPixmap ou QImage)."""
-        if page_number in self.cards:
+        if page_number not in self.cards:
+            return
+        if len(self.cards) > self._MAX_RESIDENT_TEXTURES:
+            self._cache_texture(page_number, pixmap)
+            if page_number in self._visible_page_window():
+                self.cards[page_number].set_pixmap(pixmap)
+            else:
+                self.cards[page_number].evict_pixmap()
+        else:
             self.cards[page_number].set_pixmap(pixmap)

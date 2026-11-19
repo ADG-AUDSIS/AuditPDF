@@ -181,7 +181,8 @@ class SettingsWorkspace(QWidget):
         self.ai_mode_group.addButton(self.rb_mode_local)
         self.ai_mode_group.addButton(self.rb_mode_api)
 
-        current_engine = getattr(settings, "ai_engine_type", "local")
+        is_locked = bool(getattr(settings, "strict_offline_lock", True))
+        current_engine = "local" if is_locked else getattr(settings, "ai_engine_type", "local")
         if current_engine == "api":
             self.rb_mode_api.setChecked(True)
         else:
@@ -273,16 +274,15 @@ class SettingsWorkspace(QWidget):
         layout.addWidget(api_form)
 
         # Alterna visibilidade conforme o modo
-        self.rb_mode_api.toggled.connect(lambda checked: api_form.setEnabled(checked and not self.chk_offline_lock.isChecked()))
-        api_form.setEnabled(self.rb_mode_api.isChecked())
+        api_form.setEnabled(self.rb_mode_api.isChecked() and not is_locked)
         self.combo_api_provider.currentIndexChanged.connect(self._on_provider_changed)
 
         # Trava institucional
         self.chk_offline_lock = QCheckBox("Travar modo 100% Offline (Oculta e desativa qualquer saída para a nuvem)", card)
-        is_locked = bool(getattr(settings, "strict_offline_lock", False))
         self.chk_offline_lock.setChecked(is_locked)
         self._apply_offline_lock_ui(is_locked)
         self.chk_offline_lock.toggled.connect(self._on_offline_lock_toggled)
+        self.rb_mode_api.toggled.connect(self._on_ai_mode_toggled)
         layout.addWidget(self.chk_offline_lock)
 
         return card
@@ -290,7 +290,11 @@ class SettingsWorkspace(QWidget):
     def _apply_offline_lock_ui(self, locked: bool) -> None:
         """Aplica visualmente o bloqueio estrito 100% Offline nos controles de API externa."""
         if locked:
+            self.rb_mode_local.blockSignals(True)
+            self.rb_mode_api.blockSignals(True)
             self.rb_mode_local.setChecked(True)
+            self.rb_mode_api.blockSignals(False)
+            self.rb_mode_local.blockSignals(False)
             self.rb_mode_api.setEnabled(False)
             self.rb_mode_api.setVisible(False)
             if hasattr(self, "api_form"):
@@ -302,6 +306,16 @@ class SettingsWorkspace(QWidget):
             if hasattr(self, "api_form"):
                 self.api_form.setVisible(True)
                 self.api_form.setEnabled(self.rb_mode_api.isChecked())
+
+    def _on_ai_mode_toggled(self, checked: bool) -> None:
+        """Alterna o formulário de API externa e sincroniza o motor preferencial."""
+        is_locked = self.chk_offline_lock.isChecked() if hasattr(self, "chk_offline_lock") else True
+        is_api = bool(checked and not is_locked)
+        if hasattr(self, "api_form"):
+            self.api_form.setEnabled(is_api)
+        settings.ai_engine_type = "api" if is_api else "local"
+        settings.save()
+        self.settings_saved.emit()
 
     def _on_offline_lock_toggled(self, checked: bool) -> None:
         """Trava ou destrava imediatamente o modo 100% Offline e sincroniza a aplicação."""
@@ -444,8 +458,23 @@ class SettingsWorkspace(QWidget):
         self.combo_default_model = QComboBox(card)
         self.combo_default_model.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         discovered = get_available_vlm_models()
-        for lbl, p in discovered:
-            self.combo_default_model.addItem(lbl, p)
+        if discovered:
+            for lbl, p in discovered:
+                self.combo_default_model.addItem(lbl, p)
+            self.combo_default_model.setEnabled(True)
+        else:
+            self.combo_default_model.addItem("Nenhum modelo GGUF encontrado em models/", "")
+            self.combo_default_model.setEnabled(False)
+        saved_model = (getattr(settings, "selected_model_path", "") or "").strip()
+        if saved_model:
+            for idx in range(self.combo_default_model.count()):
+                item_p = str(self.combo_default_model.itemData(idx) or "")
+                if item_p and (
+                    item_p == saved_model
+                    or Path(item_p).name.lower() == Path(saved_model).name.lower()
+                ):
+                    self.combo_default_model.setCurrentIndex(idx)
+                    break
         model_layout.addWidget(self.combo_default_model)
 
         btn_reload_models = QPushButton(" 🔄 Atualizar Pasta models/", card)
@@ -461,14 +490,43 @@ class SettingsWorkspace(QWidget):
         ctx_row = QHBoxLayout()
         ctx_row.addWidget(QLabel("Janela de Contexto:", card))
         self.combo_ctx = QComboBox(card)
-        self.combo_ctx.addItems(["4.096 tokens", "8.192 tokens (Recomendado)", "16.384 tokens"])
-        self.combo_ctx.setCurrentIndex(1)
+        self.combo_ctx.addItem("4.096 tokens", 4096)
+        self.combo_ctx.addItem("8.192 tokens (Recomendado)", 8192)
+        self.combo_ctx.addItem("16.384 tokens", 16384)
+        saved_ctx = int(getattr(settings, "vlm_ctx_size", 8192) or 8192)
+        ctx_idx = self.combo_ctx.findData(saved_ctx)
+        self.combo_ctx.setCurrentIndex(ctx_idx if ctx_idx >= 0 else 1)
         ctx_row.addWidget(self.combo_ctx)
         ctx_row.addStretch()
         param_layout.addLayout(ctx_row)
 
-        self.chk_thinking_default = QCheckBox("Thinking Mode ativo para NuExtract3 por padrão (temp=0.6)", card)
-        self.chk_thinking_default.setChecked(True)
+        # Aceleração de Hardware (Automático GPU/CPU, Somente CPU, Somente GPU)
+        accel_row = QHBoxLayout()
+        accel_row.addWidget(QLabel("Aceleração de Hardware (VLM):", card))
+        self.combo_accel = QComboBox(card)
+        self.combo_accel.setObjectName("ComboVlmAcceleration")
+        self.combo_accel.addItem("Automático (GPU se disponível, senão CPU)", "auto")
+        self.combo_accel.addItem("Somente CPU", "cpu")
+        self.combo_accel.addItem("Somente GPU (CUDA)", "gpu")
+        self.combo_vlm_acceleration = self.combo_accel
+
+        saved_accel = (getattr(settings, "vlm_acceleration", "auto") or "auto").strip().lower()
+        accel_idx = self.combo_accel.findData(saved_accel)
+        self.combo_accel.setCurrentIndex(accel_idx if accel_idx >= 0 else 0)
+        accel_row.addWidget(self.combo_accel)
+        accel_row.addStretch()
+        param_layout.addLayout(accel_row)
+
+        self.lbl_accel_status = QLabel("", card)
+        self.lbl_accel_status.setObjectName("LblAccelStatus")
+        self.lbl_accel_status.setProperty("class", "CatalogueSubtitle")
+        self.lbl_accel_status.setWordWrap(True)
+        param_layout.addWidget(self.lbl_accel_status)
+        self._update_accel_status_label()
+        self.combo_accel.currentIndexChanged.connect(self._on_accel_changed)
+
+        self.chk_thinking_default = QCheckBox("Thinking Mode ativo na IA local por padrão (temp=0.6)", card)
+        self.chk_thinking_default.setChecked(bool(getattr(settings, "thinking_mode_default", True)))
         param_layout.addWidget(self.chk_thinking_default)
         layout.addLayout(param_layout)
 
@@ -478,7 +536,8 @@ class SettingsWorkspace(QWidget):
         tess_layout.addWidget(QLabel("Binário Tesseract OCR:", card))
 
         tess_row = QHBoxLayout()
-        current_tess = resolve_tesseract_cmd() or ""
+        saved_tess = (getattr(settings, "tesseract_cmd_path", "") or "").strip()
+        current_tess = saved_tess or (resolve_tesseract_cmd() or "")
         self.txt_tesseract = QLineEdit(current_tess, card)
         tess_row.addWidget(self.txt_tesseract)
 
@@ -501,22 +560,30 @@ class SettingsWorkspace(QWidget):
         self.rb_dest_custom = QRadioButton("Salvar todas as saídas em uma pasta específica:", card)
         self.batch_dest_group.addButton(self.rb_dest_same)
         self.batch_dest_group.addButton(self.rb_dest_custom)
-        self.rb_dest_same.setChecked(True)
+
+        dest_mode = getattr(settings, "output_destination_mode", "same_folder") or "same_folder"
+        is_custom = (dest_mode == "custom_folder")
+        custom_dir = (getattr(settings, "custom_output_dir", "") or "").strip()
 
         layout.addWidget(self.rb_dest_same)
         layout.addWidget(self.rb_dest_custom)
 
         custom_row = QHBoxLayout()
-        self.txt_custom_out = QLineEdit(card)
+        self.txt_custom_out = QLineEdit(custom_dir, card)
         self.txt_custom_out.setPlaceholderText("Selecione a pasta de saída unificada...")
-        self.txt_custom_out.setEnabled(False)
+        self.txt_custom_out.setEnabled(is_custom)
         self.rb_dest_custom.toggled.connect(self.txt_custom_out.setEnabled)
 
         btn_browse_out = QPushButton(" Escolher Pasta...", card)
         btn_browse_out.setCursor(Qt.PointingHandCursor)
         btn_browse_out.clicked.connect(self._browse_output_dir)
-        btn_browse_out.setEnabled(False)
+        btn_browse_out.setEnabled(is_custom)
         self.rb_dest_custom.toggled.connect(btn_browse_out.setEnabled)
+
+        if is_custom:
+            self.rb_dest_custom.setChecked(True)
+        else:
+            self.rb_dest_same.setChecked(True)
 
         custom_row.addWidget(self.txt_custom_out)
         custom_row.addWidget(btn_browse_out)
@@ -552,6 +619,42 @@ class SettingsWorkspace(QWidget):
         layout.addLayout(btns_layout)
         return card
 
+    def _update_accel_status_label(self) -> None:
+        """Atualiza o diagnóstico de reconhecimento automático de hardware (GPU vs CPU)."""
+        if not hasattr(self, "lbl_accel_status"):
+            return
+        from src.engines.local_ai_engine import VLMSession
+        selected = str(self.combo_accel.currentData() or "auto")
+        accel_mode, n_gpu_layers, gpu_ok = VLMSession.resolve_effective_acceleration(selected)
+        hw_detected = (
+            "GPU com offload disponível"
+            if gpu_ok
+            else "Somente CPU (GPU offload indisponível no ambiente)"
+        )
+        if accel_mode == "cpu":
+            effective_txt = "Executará em CPU (forçado)"
+        elif accel_mode == "gpu":
+            effective_txt = (
+                "Executará em GPU (n_gpu_layers=-1)"
+                if gpu_ok
+                else "GPU indisponível no ambiente; fallback para CPU"
+            )
+        else:
+            effective_txt = (
+                "Automático selecionou GPU (n_gpu_layers=-1)"
+                if n_gpu_layers != 0
+                else "Automático selecionou CPU"
+            )
+        self.lbl_accel_status.setText(f"Hardware detectado: {hw_detected} • Em uso: {effective_txt}")
+
+    def _on_accel_changed(self, _index: int) -> None:
+        """Persiste o modo de aceleração de hardware e atualiza o status exibido."""
+        accel_val = str(self.combo_accel.currentData() or "auto")
+        settings.vlm_acceleration = accel_val
+        settings.save()
+        self._update_accel_status_label()
+        self.settings_saved.emit()
+
     def _on_theme_toggled(self, theme_name: str) -> None:
         settings.theme = theme_name
         settings.save()
@@ -573,10 +676,15 @@ class SettingsWorkspace(QWidget):
     def _reload_models_list(self) -> None:
         self.combo_default_model.clear()
         discovered = get_available_vlm_models()
-        for lbl, p in discovered:
-            self.combo_default_model.addItem(lbl, p)
+        if discovered:
+            for lbl, p in discovered:
+                self.combo_default_model.addItem(lbl, p)
+            self.combo_default_model.setEnabled(True)
+        else:
+            self.combo_default_model.addItem("Nenhum modelo GGUF encontrado em models/", "")
+            self.combo_default_model.setEnabled(False)
         QMessageBox.information(
-            self, "Modelos Atualizados", f"{len(discovered)} modelos válidos localizados na pasta models/."
+            self, "Modelos Atualizados", f"{len(discovered)} modelo(s) válido(s) localizado(s) na pasta models/."
         )
 
     def _test_api_connection(self) -> None:
@@ -605,7 +713,6 @@ class SettingsWorkspace(QWidget):
             if ok:
                 # Salva imediatamente chave e configurações testadas com sucesso
                 set_api_key(key, f"api_key_{provider}")
-                set_api_key(key, "external_ai_api_key")
                 self._populate_api_model_combo(prov.detected_models, prov.model)
                 settings.api_provider_type = provider
                 settings.api_base_url = url
@@ -674,15 +781,36 @@ class SettingsWorkspace(QWidget):
         key_val = self.txt_api_key.text().strip()
         if key_val:
             set_api_key(key_val, f"api_key_{provider}")
-            set_api_key(key_val, "external_ai_api_key")
 
         # Excel
         settings.excel_auto_sum = self.chk_excel_sum.isChecked()
 
-        # Modelo VLM Local
+        # Lote e Destino de Exportação
+        settings.output_destination_mode = "custom_folder" if self.rb_dest_custom.isChecked() else "same_folder"
+        settings.custom_output_dir = self.txt_custom_out.text().strip()
+
+        # Modelo VLM Local e Parâmetros de Execução
         model_path = self.combo_default_model.currentData()
         if model_path:
             settings.selected_model_path = str(model_path)
+
+        ctx_val = self.combo_ctx.currentData()
+        if ctx_val is not None:
+            settings.vlm_ctx_size = int(ctx_val)
+
+        if hasattr(self, "combo_accel"):
+            settings.vlm_acceleration = str(self.combo_accel.currentData() or "auto")
+
+        settings.thinking_mode_default = bool(self.chk_thinking_default.isChecked())
+
+        tess_path = self.txt_tesseract.text().strip()
+        settings.tesseract_cmd_path = tess_path
+        if tess_path and Path(tess_path).is_file():
+            try:
+                import pytesseract
+                pytesseract.pytesseract.tesseract_cmd = tess_path
+            except Exception as ex_tess:
+                logger.debug(f"Falha ao atualizar tesseract_cmd em runtime: {ex_tess}")
 
         settings.save()
         QMessageBox.information(self, "Configurações Salvas", "As configurações foram aplicadas com sucesso.")

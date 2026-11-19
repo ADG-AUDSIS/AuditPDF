@@ -85,7 +85,7 @@ class BatchModal(QDialog):
         self.rb_batch_api = QRadioButton("API Externa (Gemini/GPT/Claude)", self.ai_engine_box)
         self.batch_engine_group.addButton(self.rb_batch_local)
         self.batch_engine_group.addButton(self.rb_batch_api)
-        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        is_locked = bool(getattr(settings, "strict_offline_lock", True))
         self.rb_batch_api.setVisible(not is_locked)
         self.rb_batch_api.setEnabled(not is_locked)
         if not is_locked and getattr(settings, "ai_engine_type", "local") == "api":
@@ -192,12 +192,18 @@ class BatchModal(QDialog):
             return
 
         batch_options: Dict[str, Any] = {}
-        is_locked = bool(getattr(settings, "strict_offline_lock", False))
+        is_locked = bool(getattr(settings, "strict_offline_lock", True))
         if (not is_locked) and tool_id in ("ocr", "local-ai") and self.rb_batch_api.isChecked():
-            if not ExternalAIConsentModal.request_consent_if_needed(self):
-                return
-            p_type = getattr(settings, "api_provider_type", "gemini") or "gemini"
+            from src.engines.providers.api_provider import DEFAULT_ENDPOINTS
+            p_type = (getattr(settings, "api_provider_type", "gemini") or "gemini").lower()
             m_name = getattr(settings, "api_model_name", "gemini-2.5-flash") or "gemini-2.5-flash"
+            resolved_url = getattr(settings, "api_base_url", "") or DEFAULT_ENDPOINTS.get(
+                p_type, "https://generativelanguage.googleapis.com"
+            )
+            if not ExternalAIConsentModal.request_consent_if_needed(
+                self, target_url=resolved_url, model_name=m_name
+            ):
+                return
             api_key = get_api_key(f"api_key_{p_type}") or get_api_key() or ""
             if not api_key and p_type != "ollama":
                 QMessageBox.warning(

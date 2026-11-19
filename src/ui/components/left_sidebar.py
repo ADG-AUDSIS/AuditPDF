@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from src.config.constants import resolve_tesseract_cmd, VLM_MODEL_PATH
+from src.config.constants import resolve_tesseract_cmd, get_available_vlm_models
 from src.ui.components.icon_provider import IconProvider
 
 logger = logging.getLogger("AuditPDF.LeftSidebar")
@@ -268,25 +268,31 @@ class LeftSidebar(QFrame):
         # 1. Tesseract 5 OCR
         tess_cmd = resolve_tesseract_cmd()
         tess_ok = bool(tess_cmd and Path(tess_cmd).is_file())
-        if tess_ok:
-            self.lbl_tess_status.setText("● Ativo")
-            self.lbl_tess_status.setProperty("class", "EngineStatusOk")
-            self.lbl_tess_status.setProperty("status", "ok")
-        else:
-            self.lbl_tess_status.setText("● Indisponível")
-            self.lbl_tess_status.setProperty("class", "EngineStatusWarn")
-            self.lbl_tess_status.setProperty("status", "warn")
+        tess_text = "● Ativo" if tess_ok else "● Indisponível"
+        tess_status = "ok" if tess_ok else "warn"
+        tess_class = "EngineStatusOk" if tess_ok else "EngineStatusWarn"
+        tess_changed = (
+            self.lbl_tess_status.text() != tess_text
+            or self.lbl_tess_status.property("status") != tess_status
+        )
+        if tess_changed:
+            self.lbl_tess_status.setText(tess_text)
+            self.lbl_tess_status.setProperty("class", tess_class)
+            self.lbl_tess_status.setProperty("status", tess_status)
 
-        # 2. VLM Local (IA)
-        vlm_exists = bool(VLM_MODEL_PATH and Path(VLM_MODEL_PATH).is_file())
-        if vlm_exists:
-            self.lbl_vlm_status.setText("● Ativo")
-            self.lbl_vlm_status.setProperty("class", "EngineStatusOk")
-            self.lbl_vlm_status.setProperty("status", "ok")
-        else:
-            self.lbl_vlm_status.setText("● Indisponível")
-            self.lbl_vlm_status.setProperty("class", "EngineStatusWarn")
-            self.lbl_vlm_status.setProperty("status", "warn")
+        # 2. VLM Local (IA) — get_available_vlm_models usa cache por mtime/tamanho sem spam em disco
+        vlm_exists = bool(get_available_vlm_models())
+        vlm_text = "● Ativo" if vlm_exists else "● Indisponível"
+        vlm_status = "ok" if vlm_exists else "warn"
+        vlm_class = "EngineStatusOk" if vlm_exists else "EngineStatusWarn"
+        vlm_changed = (
+            self.lbl_vlm_status.text() != vlm_text
+            or self.lbl_vlm_status.property("status") != vlm_status
+        )
+        if vlm_changed:
+            self.lbl_vlm_status.setText(vlm_text)
+            self.lbl_vlm_status.setProperty("class", vlm_class)
+            self.lbl_vlm_status.setProperty("status", vlm_status)
 
         # 3. Memória Livre via psutil
         try:
@@ -296,13 +302,18 @@ class LeftSidebar(QFrame):
             logger.warning(f"Erro ao ler memória do sistema com psutil: {e}")
             free_gb = 0.0
 
-        self.lbl_mem_status.setText(f"{free_gb:.1f} GB RAM")
-        self.lbl_mem_status.setProperty("class", "EngineMemoryValue")
+        mem_text = f"{free_gb:.1f} GB RAM"
+        if self.lbl_mem_status.text() != mem_text:
+            self.lbl_mem_status.setText(mem_text)
+            self.lbl_mem_status.setProperty("class", "EngineMemoryValue")
 
-        # Re-polishing para garantir aplicação de regras dinâmicas de estilo
-        for lbl in (self.lbl_tess_status, self.lbl_vlm_status, self.lbl_mem_status):
-            lbl.style().unpolish(lbl)
-            lbl.style().polish(lbl)
+        # Re-polishing apenas quando houve alteração visual de estado
+        if tess_changed:
+            self.lbl_tess_status.style().unpolish(self.lbl_tess_status)
+            self.lbl_tess_status.style().polish(self.lbl_tess_status)
+        if vlm_changed:
+            self.lbl_vlm_status.style().unpolish(self.lbl_vlm_status)
+            self.lbl_vlm_status.style().polish(self.lbl_vlm_status)
 
     # -----------------------------------------------------------------
     # Métodos Internos

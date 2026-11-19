@@ -128,6 +128,8 @@ class HybridOcrPipeline:
         # Rastreabilidade de contingência e fallback de hardware
         self.fallback_triggered: bool = False
         self.fallback_reason: str = ""
+        self._progress_current: int = 0
+        self._progress_total: int = 0
 
     def process_single_page(
         self,
@@ -200,6 +202,18 @@ class HybridOcrPipeline:
         if active_vlm is not None and self.mode in (OcrMode.HYBRID, OcrMode.ACCURATE):
             vlm_regions: List[VlmRegion] = []
             if self.detect_handwriting:
+                if worker and worker.is_cancelled:
+                    return PageResult(
+                        page_number=page_number,
+                        osd_rotation_deg=prep.osd_rotation_deg,
+                        deskew_angle_deg=prep.deskew_angle_deg,
+                    )
+                if worker and hasattr(worker, "emit_progress"):
+                    worker.emit_progress(
+                        self._progress_current,
+                        max(1, self._progress_total or page_number),
+                        f"Folha {page_number}: analisando regiões visuais e manuscritos (VLM)...",
+                    )
                 try:
                     vlm_regions = active_vlm.locate_regions(prep.rgb)
                 except Exception as exc_locate:
@@ -208,6 +222,13 @@ class HybridOcrPipeline:
                         "Prosseguindo apenas com os blocos mapeados pelo Tesseract."
                     )
                     vlm_regions = []
+
+                if worker and worker.is_cancelled:
+                    return PageResult(
+                        page_number=page_number,
+                        osd_rotation_deg=prep.osd_rotation_deg,
+                        deskew_angle_deg=prep.deskew_angle_deg,
+                    )
 
                 # Detecção morfológica de tinta não mapeada (manuscritos negligenciados pelo Tesseract)
                 try:
@@ -230,11 +251,18 @@ class HybridOcrPipeline:
 
             # Transcreve apenas os blocos elegíveis selecionados pelo roteador
             vlm_blocks = select_blocks_for_vlm(blocks, mode=self.mode)
-            for b in vlm_blocks:
+            total_vlm_blocks = len(vlm_blocks)
+            for idx_b, b in enumerate(vlm_blocks, start=1):
                 if worker:
                     worker.check_pause()
                     if worker.is_cancelled:
                         break
+                    if hasattr(worker, "emit_progress"):
+                        worker.emit_progress(
+                            self._progress_current,
+                            max(1, self._progress_total or page_number),
+                            f"Folha {page_number}: transcrevendo bloco {idx_b}/{total_vlm_blocks} via VLM...",
+                        )
 
                 # Expansão suave da bounding box com margem de 8 pixels para contexto
                 exp_bbox = b.bbox.expand(8.0, prep.width_px, prep.height_px)
@@ -370,6 +398,8 @@ class HybridOcrPipeline:
         active_vlm: Optional[VlmProtocol] = self.vlm
 
         if active_vlm is None and self.mode in (OcrMode.HYBRID, OcrMode.ACCURATE):
+            if worker and hasattr(worker, "emit_progress"):
+                worker.emit_progress(0, 1, "Inicializando modelo de IA local (VLM)...")
             try:
                 vlm_session_managed = VLMSession(
                     model_path=self.model_path,
@@ -405,6 +435,8 @@ class HybridOcrPipeline:
 
         # Recuperação de estado anterior se retomado
         completed_pages_list: List[int] = []
+        inserted_pages_list: List[int] = []
+        all_md_pages: List[str] = []
         output_doc = fitz.open()
 
         if resume_state and partial_pdf_path.is_file() and partial_pdf_path.stat().st_size > 0:
@@ -412,6 +444,8 @@ class HybridOcrPipeline:
                 output_doc.close()
                 output_doc = fitz.open(str(partial_pdf_path))
                 completed_pages_list = list(resume_state.get("completed_pages", []))
+                inserted_pages_list = list(resume_state.get("inserted_pages", completed_pages_list))
+                all_md_pages = list(resume_state.get("markdown_pages", []))
                 logger.info(
                     f"Retomando OCR: {len(completed_pages_list)} páginas reaproveitadas de checkpoint anterior."
                 )
@@ -419,10 +453,12 @@ class HybridOcrPipeline:
                 logger.warning(f"Falha ao reabrir PDF parcial de checkpoint, iniciando novo: {e}")
                 output_doc = fitz.open()
                 completed_pages_list = []
+                inserted_pages_list = []
+                all_md_pages = []
 
         completed_set = set(completed_pages_list)
+        inserted_set = set(inserted_pages_list)
         completed_pages = len(completed_pages_list)
-        all_md_pages: List[str] = []
 
         logger.info(
             f"Pipeline OCR ({self.mode.value.upper()}): {total_to_ocr} páginas (de {total_pages}) em {input_path}"
@@ -444,6 +480,8 @@ class HybridOcrPipeline:
                     completed_pages=completed_pages_list,
                     partial_pdf_path=str(partial_pdf_path),
                     options={"mode": self.mode.value, "lang": self.lang},
+                    inserted_pages=inserted_pages_list,
+                    markdown_pages=all_md_pages,
                 )
                 # Mantém legado para testes unitários
                 CheckpointManager.save_checkpoint(
@@ -474,7 +512,11 @@ class HybridOcrPipeline:
 
                     if page_num not in selected_set:
                         if not only_selected:
+                            if page_num in inserted_set:
+                                continue
                             output_doc.insert_pdf(src_doc, from_page=page_idx, to_page=page_idx)
+                            inserted_pages_list.append(page_num)
+                            inserted_set.add(page_num)
                         continue
 
                     # Se a página já foi processada no checkpoint anterior, pula
@@ -483,9 +525,13 @@ class HybridOcrPipeline:
 
                     # Insere a folha original no documento de saída sem recomprimir imagens (lossless)
                     output_doc.insert_pdf(src_doc, from_page=page_idx, to_page=page_idx)
+                    inserted_pages_list.append(page_num)
+                    inserted_set.add(page_num)
                     target_page = output_doc[-1]
 
                     # Executa o processamento e a injeção da camada de texto na folha
+                    self._progress_current = completed_pages
+                    self._progress_total = total_to_ocr
                     res = self.process_single_page(
                         page=target_page,
                         page_number=page_num,
@@ -493,6 +539,16 @@ class HybridOcrPipeline:
                         rules_prompt=rules_prompt,
                         worker=worker,
                     )
+
+                    # Se cancelado durante o processamento da folha, descarta a página incompleta
+                    if worker and worker.is_cancelled:
+                        if len(output_doc) > 0:
+                            output_doc.delete_page(len(output_doc) - 1)
+                        if inserted_pages_list and inserted_pages_list[-1] == page_num:
+                            inserted_pages_list.pop()
+                        inserted_set.discard(page_num)
+                        logger.info(f"Cancelamento detectado durante a folha {page_num}; página incompleta descartada.")
+                        break
 
                     # Descarte de páginas em branco se solicitado
                     if res.is_blank and self.remove_blank:
@@ -569,11 +625,6 @@ class HybridOcrPipeline:
             os.replace(str(tmp_file), str(out_file))
         elif tmp_file.exists():
             tmp_file.unlink(missing_ok=True)
-
-        if worker:
-            worker.emit_finished(not cancelled, str(out_file) if not cancelled else "")
-
-        return str(out_file) if not cancelled else ""
 
         if worker:
             worker.emit_finished(not cancelled, str(out_file) if not cancelled else "")

@@ -26,6 +26,14 @@ class TestTableAccuracy:
         assert parse_brazilian_currency_to_float("(R$ 1.200,50)") == -1200.50
         assert parse_brazilian_currency_to_float("- R$ 350,20") == -350.20
 
+        # Casos de borda com múltiplos separadores ou ausência de dígitos
+        assert parse_brazilian_currency_to_float("1.234.56") == 1234.56
+        assert parse_brazilian_currency_to_float("1.234.567") == 1234567.0
+        assert parse_brazilian_currency_to_float("1,234,56") == 1234.56
+        assert parse_brazilian_currency_to_float("1,234.56") == 1234.56
+        assert parse_brazilian_currency_to_float(".") is None
+        assert parse_brazilian_currency_to_float(",") is None
+
         # Texto não numérico deve retornar None
         assert parse_brazilian_currency_to_float("Licença de Software") is None
         assert parse_brazilian_currency_to_float("Fls. 14") is None

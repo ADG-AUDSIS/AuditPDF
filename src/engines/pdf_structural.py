@@ -15,7 +15,7 @@ from pathlib import Path
 from PySide6.QtGui import QPixmap, QImage
 
 from src.utils.image_helpers import pixmap_to_qpixmap, pixmap_to_qimage
-from src.config.constants import DEFAULT_THUMBNAIL_DPI, is_image_file
+from src.config.constants import DEFAULT_THUMBNAIL_DPI, MAX_RENDER_PIXELS, is_image_file
 
 logger = logging.getLogger("AuditPDF.PDFStructural")
 
@@ -32,6 +32,31 @@ class PdfAccessStatus(str, Enum):
 class PDFStructuralEngine:
     """Operações estruturais de alta performance na árvore de objetos de documentos PDF."""
 
+    _SESSION_PASSWORDS: Dict[str, str] = {}
+
+    @staticmethod
+    def _normalize_path_key(file_path: str) -> str:
+        try:
+            return str(Path(file_path).resolve())
+        except Exception:
+            return str(file_path)
+
+    @classmethod
+    def register_session_password(cls, file_path: str, password: Optional[str]) -> None:
+        """Registra em memória a senha de sessão para o documento PDF informado."""
+        if not file_path:
+            return
+        key = cls._normalize_path_key(file_path)
+        if password:
+            cls._SESSION_PASSWORDS[key] = password
+        else:
+            cls._SESSION_PASSWORDS.pop(key, None)
+
+    @classmethod
+    def clear_session_passwords(cls) -> None:
+        """Limpa todas as senhas de sessão armazenadas em memória."""
+        cls._SESSION_PASSWORDS.clear()
+
     @staticmethod
     def _atomic_save_closed_source(tmp_path: Path, final_path: Path) -> str:
         """Substitui atomicamente o arquivo de destino após fechamento dos descritores MuPDF."""
@@ -46,6 +71,8 @@ class PDFStructuralEngine:
         para bytes de um documento PDF válido em memória sem alterar o arquivo original.
         """
         from PIL import Image, ImageOps, ImageSequence
+
+        Image.MAX_IMAGE_PIXELS = 50_000_000
 
         pdf_doc = fitz.open()
         try:
@@ -65,6 +92,17 @@ class PDFStructuralEngine:
                         rgb_img = frame_norm.convert("RGB")
                     else:
                         rgb_img = frame_norm
+
+                    total_pixels = rgb_img.width * rgb_img.height
+                    if total_pixels > MAX_RENDER_PIXELS and total_pixels > 0:
+                        scale = (MAX_RENDER_PIXELS / float(total_pixels)) ** 0.5
+                        new_w = max(1, int(rgb_img.width * scale))
+                        new_h = max(1, int(rgb_img.height * scale))
+                        logger.warning(
+                            f"Quadro de imagem ({rgb_img.width}x{rgb_img.height}) excede {MAX_RENDER_PIXELS:,} px; "
+                            f"redimensionando para {new_w}x{new_h}."
+                        )
+                        rgb_img = rgb_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
 
                     dpi_info = frame.info.get("dpi")
                     if (
@@ -101,6 +139,8 @@ class PDFStructuralEngine:
         e recorre ao Pillow para WebP ou normalização de orientação EXIF.
         """
         from PIL import Image
+
+        Image.MAX_IMAGE_PIXELS = 50_000_000
 
         with Image.open(file_path) as img:
             img.load()
@@ -146,8 +186,12 @@ class PDFStructuralEngine:
                 doc.close()
             return fitz.open("pdf", pdf_bytes)
 
-        if password and doc.needs_pass:
-            doc.authenticate(password)
+        if doc.needs_pass:
+            effective_pwd = password
+            if effective_pwd is None:
+                effective_pwd = cls._SESSION_PASSWORDS.get(cls._normalize_path_key(file_path))
+            if effective_pwd:
+                doc.authenticate(effective_pwd)
         return doc
 
     @staticmethod

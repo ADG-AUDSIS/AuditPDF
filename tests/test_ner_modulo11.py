@@ -92,3 +92,37 @@ class TestNERModulo11:
             r_text = r_doc[0].get_text()
             assert "123.456.789-00" not in r_text
             assert "maria@rio.rj.gov.br" not in r_text
+
+    def test_save_pages_metadata_and_ner_entities_executemany(self, tmp_path):
+        """Valida gravação em lote via executemany de metadados de páginas e entidades ner_entities."""
+        from src.db.schema import initialize_database
+        from src.db.connection import get_db_cursor
+        from src.db.repository import create_session, save_pages_metadata, save_ner_entities
+        from src.engines.audit_ner import NEREntity
+
+        initialize_database()
+        sid = create_session(str(tmp_path / "lote.pdf"), "hash_ner_test", 2, 1024)
+        save_pages_metadata(
+            sid,
+            [
+                {"page_number": 1, "entities_count": 1},
+                {"page_number": 2, "entities_count": 1},
+            ],
+        )
+        ents = [
+            NEREntity("CPF", "123.456.789-09", "123.456.789-09", True, 1, (10.0, 20.0, 90.0, 35.0)),
+            NEREntity("VALOR_BRL", "R$ 500,00", "R$ 500,00", True, 2, (15.0, 40.0, 80.0, 55.0)),
+        ]
+        save_ner_entities(sid, ents)
+
+        with get_db_cursor() as cur:
+            cur.execute(
+                "SELECT ne.entity_type, ne.normalized_value FROM ner_entities ne "
+                "JOIN pages p ON p.id = ne.page_id WHERE p.session_id = ? ORDER BY p.page_number",
+                (sid,),
+            )
+            rows = cur.fetchall()
+        assert [(r["entity_type"], r["normalized_value"]) for r in rows] == [
+            ("CPF", "123.456.789-09"),
+            ("VALOR_BRL", "R$ 500,00"),
+        ]

@@ -170,77 +170,89 @@ def test_anthropic_provider_payload_and_parsing():
 def test_ai_options_widget_switch_engine(qapp, isolated_secrets):
     """Valida alternância entre IA Local e API Externa no formulário da ferramenta."""
     initialize_database()
-    widget = AIOptionsWidget()
+    orig_lock = settings.strict_offline_lock
+    settings.strict_offline_lock = False
+    try:
+        widget = AIOptionsWidget()
 
-    # Inicia por padrão no modo Local
-    opts_local = widget.get_options()
-    assert opts_local["ai_engine"] in ("local", "api")
+        # Inicia por padrão no modo Local
+        opts_local = widget.get_options()
+        assert opts_local["ai_engine"] in ("local", "api")
 
-    # Alterna para API Externa
-    widget.rb_engine_api.setChecked(True)
-    assert not widget.api_box.isHidden()
-    assert widget.local_box.isHidden()
+        # Alterna para API Externa
+        widget.rb_engine_api.setChecked(True)
+        assert not widget.api_box.isHidden()
+        assert widget.local_box.isHidden()
 
-    # Seleciona Google Gemini
-    widget.combo_tool_provider.setCurrentIndex(0)
-    opts_api = widget.get_options()
-    assert opts_api["ai_engine"] == "api"
-    assert opts_api["api_provider"] == "gemini"
-    assert "gemini" in opts_api["api_model"]
+        # Seleciona Google Gemini
+        widget.combo_tool_provider.setCurrentIndex(0)
+        opts_api = widget.get_options()
+        assert opts_api["ai_engine"] == "api"
+        assert opts_api["api_provider"] == "gemini"
+        assert "gemini" in opts_api["api_model"]
 
-    # Alterna para Claude
-    widget.combo_tool_provider.setCurrentIndex(2)  # Anthropic
-    opts_claude = widget.get_options()
-    assert opts_claude["api_provider"] == "anthropic"
-    assert "claude" in opts_claude["api_model"]
+        # Alterna para Claude
+        widget.combo_tool_provider.setCurrentIndex(2)  # Anthropic
+        opts_claude = widget.get_options()
+        assert opts_claude["api_provider"] == "anthropic"
+        assert "claude" in opts_claude["api_model"]
 
-    # Retorna para Local
-    widget.rb_engine_local.setChecked(True)
-    assert widget.get_options()["ai_engine"] == "local"
-    assert not widget.local_box.isHidden()
-    assert widget.api_box.isHidden()
+        # Retorna para Local
+        widget.rb_engine_local.setChecked(True)
+        assert widget.get_options()["ai_engine"] == "local"
+        assert not widget.local_box.isHidden()
+        assert widget.api_box.isHidden()
+    finally:
+        settings.strict_offline_lock = orig_lock
 
 
 def test_ocr_options_widget_api_engine(qapp, isolated_secrets):
     """Valida alternância e configurações do motor de API no OCROptionsWidget."""
     initialize_database()
+    orig_lock = settings.strict_offline_lock
+    orig_engine = settings.ai_engine_type
+    settings.strict_offline_lock = False
     settings.ai_engine_type = "local"
-    widget = OCROptionsWidget()
+    try:
+        widget = OCROptionsWidget()
 
-    # Valida estado inicial local
-    assert widget.rb_ocr_engine_local.isChecked()
-    assert widget.get_options()["ai_engine"] == "local"
+        # Valida estado inicial local
+        assert widget.rb_ocr_engine_local.isChecked()
+        assert widget.get_options()["ai_engine"] == "local"
 
-    # Marca API externa
-    widget.rb_ocr_engine_api.setChecked(True)
-    assert not widget.ocr_api_box.isHidden()
-    assert widget.ocr_local_box.isHidden()
+        # Marca API externa
+        widget.rb_ocr_engine_api.setChecked(True)
+        assert not widget.ocr_api_box.isHidden()
+        assert widget.ocr_local_box.isHidden()
 
-    # Provedor Gemini (índice 0)
-    widget.combo_ocr_provider.setCurrentIndex(0)
-    opts_gemini = widget.get_options()
-    assert opts_gemini["ai_engine"] == "api"
-    assert opts_gemini["api_provider"] == "gemini"
-    assert "gemini" in opts_gemini["api_model"]
+        # Provedor Gemini (índice 0)
+        widget.combo_ocr_provider.setCurrentIndex(0)
+        opts_gemini = widget.get_options()
+        assert opts_gemini["ai_engine"] == "api"
+        assert opts_gemini["api_provider"] == "gemini"
+        assert "gemini" in opts_gemini["api_model"]
 
-    # Provedor OpenAI (índice 1)
-    widget.combo_ocr_provider.setCurrentIndex(1)
-    opts_openai = widget.get_options()
-    assert opts_openai["ai_engine"] == "api"
-    assert opts_openai["api_provider"] == "openai"
-    assert "gpt" in opts_openai["api_model"]
+        # Provedor OpenAI (índice 1)
+        widget.combo_ocr_provider.setCurrentIndex(1)
+        opts_openai = widget.get_options()
+        assert opts_openai["ai_engine"] == "api"
+        assert opts_openai["api_provider"] == "openai"
+        assert "gpt" in opts_openai["api_model"]
 
-    # Provedor Anthropic Claude (índice 2)
-    widget.combo_ocr_provider.setCurrentIndex(2)
-    opts_claude = widget.get_options()
-    assert opts_claude["ai_engine"] == "api"
-    assert opts_claude["api_provider"] == "anthropic"
-    assert "claude" in opts_claude["api_model"]
+        # Provedor Anthropic Claude (índice 2)
+        widget.combo_ocr_provider.setCurrentIndex(2)
+        opts_claude = widget.get_options()
+        assert opts_claude["ai_engine"] == "api"
+        assert opts_claude["api_provider"] == "anthropic"
+        assert "claude" in opts_claude["api_model"]
 
-    # Preenche chave de API e valida retorno
-    widget.txt_ocr_api_key.setText("test-gemini-secret-key-123")
-    opts_key = widget.get_options()
-    assert opts_key["api_key"] == "test-gemini-secret-key-123"
+        # Preenche chave de API e valida retorno
+        widget.txt_ocr_api_key.setText("test-gemini-secret-key-123")
+        opts_key = widget.get_options()
+        assert opts_key["api_key"] == "test-gemini-secret-key-123"
+    finally:
+        settings.strict_offline_lock = orig_lock
+        settings.ai_engine_type = orig_engine
 
 
 def test_external_ocr_adapter_transcribe_crop():
@@ -340,11 +352,13 @@ def test_sync_from_settings_and_batch_modal_api_option(qapp, tmp_path, isolated_
     from src.ui.components.batch_modal import BatchModal
 
     initialize_database()
+    orig_lock = settings.strict_offline_lock
     orig_engine = settings.ai_engine_type
     orig_prov = settings.api_provider_type
     orig_model = settings.api_model_name
 
     try:
+        settings.strict_offline_lock = False
         settings.ai_engine_type = "local"
         ocr_widget = OCROptionsWidget()
         ai_widget = AIOptionsWidget()
@@ -383,6 +397,7 @@ def test_sync_from_settings_and_batch_modal_api_option(qapp, tmp_path, isolated_
         assert not modal.ai_engine_box.isHidden()
         assert modal.rb_batch_api.isChecked()
     finally:
+        settings.strict_offline_lock = orig_lock
         settings.ai_engine_type = orig_engine
         settings.api_provider_type = orig_prov
         settings.api_model_name = orig_model
@@ -451,6 +466,8 @@ def test_external_ai_transcription_task_success_and_audit_log(qapp, tmp_path, is
     doc.save(str(test_pdf))
     doc.close()
 
+    orig_lock = settings.strict_offline_lock
+    settings.strict_offline_lock = False
     win = MainWindow()
     try:
         win.load_pdf_file(str(test_pdf))
@@ -515,6 +532,7 @@ def test_external_ai_transcription_task_success_and_audit_log(qapp, tmp_path, is
         assert "## Folha 1" in md_text
         assert "## Folha 2" in md_text
     finally:
+        settings.strict_offline_lock = orig_lock
         JobController.shutdown(wait_ms=1000)
         win.close()
 
@@ -546,6 +564,8 @@ def test_external_ai_transcription_failure_and_audit_log_error(qapp, tmp_path, i
     doc.save(str(test_pdf))
     doc.close()
 
+    orig_lock = settings.strict_offline_lock
+    settings.strict_offline_lock = False
     win = MainWindow()
     try:
         win.load_pdf_file(str(test_pdf))
@@ -582,6 +602,7 @@ def test_external_ai_transcription_failure_and_audit_log_error(qapp, tmp_path, i
         assert latest_log["status"] == "ERROR"
         assert "Simulated HTTP 503" in latest_log["details"]
     finally:
+        settings.strict_offline_lock = orig_lock
         JobController.shutdown(wait_ms=1000)
         win.close()
 
@@ -615,8 +636,10 @@ def test_runner_selection_fallback_when_ai_engine_omitted(qapp, tmp_path, isolat
     seed_database()
 
     # 1. Valida AIOptionsWidget.reset_options respeitando settings.ai_engine_type
+    orig_lock = settings.strict_offline_lock
     orig_engine = settings.ai_engine_type
     try:
+        settings.strict_offline_lock = False
         settings.ai_engine_type = "api"
         ai_widget = AIOptionsWidget()
         ai_widget.reset_options()
@@ -695,6 +718,7 @@ def test_runner_selection_fallback_when_ai_engine_omitted(qapp, tmp_path, isolat
             assert mock_api_trans.called
             assert not mock_local_trans.called
     finally:
+        settings.strict_offline_lock = orig_lock
         settings.ai_engine_type = orig_engine
 
 
@@ -725,18 +749,36 @@ def test_gemini_model_name_normalization():
     assert prov.model == "gemini-2.5-flash"
 
 
-def test_strict_offline_lock_enforcement(qapp, isolated_secrets):
+def test_strict_offline_lock_enforcement(qapp, isolated_secrets, tmp_path, monkeypatch):
     """
-    Valida que a opção 'Travar modo 100% Offline' em SettingsWorkspace:
+    Valida que a opção 'Travar modo 100% Offline' em SettingsWorkspace e UserSettings:
+    - Inicia sempre travada em modo local (strict_offline_lock=True, ai_engine_type='local')
+      no construtor padrão e ao carregar settings.json mesmo se salvo como destravado;
     - Oculta e desativa os controles de API externa nas configurações;
     - Força ai_engine_type = 'local' e persiste strict_offline_lock = True;
     - Oculta e desativa a opção de API externa em OCROptionsWidget e AIOptionsWidget;
     - Reabilita os controles ao desmarcar a trava.
     """
+    from src.config.settings import UserSettings
     from src.ui.components.settings_workspace import SettingsWorkspace
 
+    # 0. Garante que UserSettings() e UserSettings.load() sempre iniciam travados no modo local
+    default_cfg = UserSettings()
+    assert default_cfg.strict_offline_lock is True
+    assert default_cfg.ai_engine_type == "local"
+
+    unlocked_json = tmp_path / "unlocked_settings.json"
+    unlocked_json.write_text(
+        json.dumps({"strict_offline_lock": False, "ai_engine_type": "api"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("src.config.settings.SETTINGS_PATH", unlocked_json)
+    loaded_cfg = UserSettings.load()
+    assert loaded_cfg.strict_offline_lock is True
+    assert loaded_cfg.ai_engine_type == "local"
+
     initialize_database()
-    orig_lock = getattr(settings, "strict_offline_lock", False)
+    orig_lock = getattr(settings, "strict_offline_lock", True)
     orig_engine = settings.ai_engine_type
 
     try:
@@ -775,11 +817,15 @@ def test_strict_offline_lock_enforcement(qapp, isolated_secrets):
             assert ai_w.api_box.isHidden()
             assert ai_w.get_options()["ai_engine"] == "local"
 
-            # Desativa trava 100% Offline
+            # Desativa trava 100% Offline e ativa API externa
             ws.chk_offline_lock.setChecked(False)
             assert settings.strict_offline_lock is False
             assert ws.rb_mode_api.isEnabled()
             assert not ws.rb_mode_api.isHidden()
+
+            ws.rb_mode_api.setChecked(True)
+            assert settings.ai_engine_type == "api"
+            assert ws.api_form.isEnabled()
 
             ocr_w.sync_from_settings()
             ai_w.sync_from_settings()
@@ -1128,3 +1174,76 @@ def test_auto_detect_never_selects_skipped_model_on_timeout_or_quota():
             ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-flash-001", "gemini-2.0-flash"]
         ) == "gemini-2.0-flash"
         assert prov._select_best_model(["gemini-2.5-flash", "gemini-2.5-flash-lite"]) is None
+
+
+def test_gemini_never_puts_api_key_in_url_and_sanitizes_errors():
+    """Garante que ?key= não vai na URL do Gemini e segredos são mascarados em erros."""
+    from src.engines.providers.api_provider import sanitize_error_message
+
+    secret = "AIzaSySecretKey1234567890"
+    prov = ExternalAPIProvider(
+        base_url="https://generativelanguage.googleapis.com",
+        model="gemini-2.5-flash",
+        api_key=secret,
+        provider_type="gemini",
+    )
+    models_url, models_hdrs = prov._models_endpoint_and_headers()
+    gen_url, gen_hdrs = prov._build_generation_endpoint_and_headers("gemini-2.5-flash")
+
+    assert "?key=" not in models_url
+    assert secret not in models_url
+    assert models_hdrs.get("x-goog-api-key") == secret
+    assert "?key=" not in gen_url
+    assert secret not in gen_url
+    assert gen_hdrs.get("x-goog-api-key") == secret
+
+    sanitized = sanitize_error_message(
+        f"GET https://example.com?key={secret}&foo=1 failed with token {secret}",
+        secret=secret,
+    )
+    assert secret not in sanitized
+    assert "key=********" in sanitized
+
+
+def test_secrets_isolated_per_provider_and_consent_tracks_targets(qapp, isolated_secrets, monkeypatch):
+    """Valida isolamento de chaves por provedor e rastreamento de consentimento por destino."""
+    from PySide6.QtWidgets import QDialog
+    from src.ui.components import external_ai_consent
+
+    set_api_key("only-gemini-secret", "api_key_gemini")
+    assert get_api_key("api_key_gemini") == "only-gemini-secret"
+    assert get_api_key("api_key_openai") is None
+
+    monkeypatch.setattr(external_ai_consent, "_SESSION_CONSENTED_TARGETS", set())
+    monkeypatch.setattr(external_ai_consent, "_SESSION_CONSENT_GRANTED", False)
+
+    prompted_urls = []
+
+    class FakeDialog:
+        def __init__(self, target_url, model_name, parent=None):
+            prompted_urls.append((target_url, model_name))
+
+        def exec(self):
+            return QDialog.Accepted
+
+    monkeypatch.setattr(external_ai_consent, "ExternalAIConsentDialog", FakeDialog)
+
+    # Primeiro destino: solicita consentimento
+    assert external_ai_consent.ExternalAIConsentModal.request_consent_if_needed(
+        target_url="https://generativelanguage.googleapis.com",
+        model_name="gemini-2.5-flash",
+    ) is True
+    # Mesmo destino: reutiliza consentimento da sessão
+    assert external_ai_consent.ExternalAIConsentModal.request_consent_if_needed(
+        target_url="https://generativelanguage.googleapis.com/v1beta",
+        model_name="gemini-2.5-pro",
+    ) is True
+    # Destino diferente: exige novo consentimento
+    assert external_ai_consent.ExternalAIConsentModal.request_consent_if_needed(
+        target_url="https://api.openai.com/v1",
+        model_name="gpt-4o-mini",
+    ) is True
+
+    assert len(prompted_urls) == 2
+    assert prompted_urls[0][0].startswith("https://generativelanguage.googleapis.com")
+    assert prompted_urls[1][0].startswith("https://api.openai.com")

@@ -591,3 +591,136 @@ class TestOcrHandwritingInkAndRouting:
             assert rect.height > rect.width
 
 
+def test_local_ai_provider_locate_regions_and_transcribe_page_rgb_bytes(monkeypatch):
+    """
+    Valida que LocalAIProvider:
+    1. Passa image_bytes diretamente (sem decodificação BGR via cv2.imdecode).
+    2. Retorna r.label nos campos 'type' e 'label' em locate_regions (sem AttributeError r.type).
+    3. Aceita lang em transcribe_page e repassa para VLMSession.transcribe_crop.
+    """
+    from src.engines.providers.local_provider import LocalAIProvider
+
+    captured = {}
+
+    class DummyVLMSession:
+        def __init__(self, model_path=None, acceleration="auto"):
+            captured["init"] = (model_path, acceleration)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_val, exc_tb):
+            return False
+
+        def locate_regions(self, image_rgb):
+            captured["locate_input"] = image_rgb
+            return [VlmRegion(bbox=BBox(10.0, 20.0, 110.0, 60.0), label="manuscrito")]
+
+        def transcribe_crop(self, crop_rgb, rules_prompt="", thinking_mode=False, lang="por"):
+            captured["transcribe_kwargs"] = {
+                "crop_rgb": crop_rgb,
+                "rules_prompt": rules_prompt,
+                "thinking_mode": thinking_mode,
+                "lang": lang,
+            }
+            return "Despacho transcrito"
+
+    monkeypatch.setattr("src.engines.local_ai_engine.VLMSession", DummyVLMSession)
+
+    provider = LocalAIProvider(model_path="models/4B.gguf", acceleration="cpu", thinking_mode=False)
+    sample_bytes = b"\x89PNG\r\n\x1a\nfake"
+
+    regions = provider.locate_regions(sample_bytes)
+    assert captured["locate_input"] is sample_bytes
+    assert regions == [
+        {
+            "bbox": (10.0, 20.0, 110.0, 60.0),
+            "type": "manuscrito",
+            "label": "manuscrito",
+        }
+    ]
+
+    txt = provider.transcribe_page(
+        sample_bytes,
+        rules_prompt="Preservar valores",
+        thinking_mode=True,
+        lang="eng",
+    )
+    assert txt == "Despacho transcrito"
+    assert captured["transcribe_kwargs"]["crop_rgb"] is sample_bytes
+    assert captured["transcribe_kwargs"]["rules_prompt"] == "Preservar valores"
+    assert captured["transcribe_kwargs"]["thinking_mode"] is True
+    assert captured["transcribe_kwargs"]["lang"] == "eng"
+
+
+def test_detect_skew_angle_handles_n_by_4_hough_shape(monkeypatch, caplog):
+    """Garante que detect_deskew_angle trata corretamente arrays (N, 4) do cv2.HoughLinesP."""
+    import logging
+    from src.engines.ocr.preprocess import detect_deskew_angle
+
+    monkeypatch.setattr(cv2, "HoughLinesP", lambda *a, **kw: np.array([[10, 10, 110, 15], [10, 30, 110, 35]], dtype=np.int32))
+    img = np.full((120, 120, 3), 255, dtype=np.uint8)
+    with caplog.at_level(logging.WARNING, logger="AuditPDF.OCRPreprocess"):
+        angle = detect_deskew_angle(img)
+
+    assert abs(angle) > 0.5
+    assert not any("Falha na detecção de inclinação" in r.message for r in caplog.records)
+
+
+def test_hybrid_pipeline_cancel_mid_page_does_not_mark_page_completed(tmp_path, monkeypatch):
+    """Cancelamento durante inferência VLM de uma folha não deve gravá-la como concluída no checkpoint."""
+    in_pdf = tmp_path / "scan.pdf"
+    out_pdf = tmp_path / "scan_out.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=400, height=400)
+    # Desenha bloco denso para garantir que a folha não seja tratada como em branco
+    page.draw_rect(fitz.Rect(40, 40, 360, 200), color=(0, 0, 0), fill=(0, 0, 0))
+    pix = page.get_pixmap(dpi=150)
+    doc.close()
+
+    img_doc = fitz.open()
+    img_page = img_doc.new_page(width=400, height=400)
+    img_page.insert_image(img_page.rect, pixmap=pix)
+    img_doc.save(str(in_pdf))
+    img_doc.close()
+
+    class DummyWorker:
+        def __init__(self):
+            self.is_cancelled = False
+            self.progress_events = []
+
+        def check_pause(self):
+            pass
+
+        def emit_progress(self, current, total, msg):
+            self.progress_events.append((current, total, msg))
+
+        def emit_finished(self, ok, msg):
+            self.finished_args = (ok, msg)
+
+    worker = DummyWorker()
+
+    class CancellingVLM:
+        def locate_regions(self, image_rgb):
+            worker.is_cancelled = True
+            return []
+
+        def transcribe_crop(self, *args, **kwargs):
+            return ""
+
+    monkeypatch.setattr("src.engines.ocr.pipeline.extract_tesseract_layout", lambda *a, **kw: [])
+    saved_checkpoints = []
+    monkeypatch.setattr(
+        "src.core.checkpoint_manager.CheckpointManager.save_job_state",
+        lambda **kw: saved_checkpoints.append(kw),
+    )
+
+    pipeline = HybridOcrPipeline(mode=OcrMode.HYBRID, vlm=CancellingVLM(), detect_handwriting=True)
+    res = pipeline.run(str(in_pdf), str(out_pdf), worker=worker)
+
+    assert res == ""
+    assert not out_pdf.exists()
+    assert worker.finished_args == (False, "")
+    assert saved_checkpoints == []
+
+

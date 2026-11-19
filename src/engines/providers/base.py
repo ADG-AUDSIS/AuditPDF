@@ -28,6 +28,7 @@ class BaseAIProvider(ABC):
         prompt: str = "",
         rules_prompt: str = "",
         thinking_mode: bool = False,
+        lang: str = "por",
     ) -> str:
         """Executa a transcrição estruturada de uma página a partir de seus bytes de imagem."""
         pass

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from src.engines.providers.base import BaseAIProvider
 from src.engines.local_ai_engine import VLMSession, VLMUnavailableError
-from src.config.constants import resolve_model_path
+from src.config.constants import get_model_display_name, resolve_model_path
 
 logger = logging.getLogger("AuditPDF.LocalProvider")
 
@@ -20,11 +20,15 @@ class LocalAIProvider(BaseAIProvider):
     def __init__(
         self,
         model_path: Optional[str] = None,
-        acceleration: str = "auto",
+        acceleration: Optional[str] = None,
         thinking_mode: bool = True,
     ):
         self.model_path = model_path
-        self.acceleration = acceleration
+        if acceleration is None or str(acceleration).strip().lower() == "auto":
+            from src.config.settings import settings
+            self.acceleration = acceleration or getattr(settings, "vlm_acceleration", "auto")
+        else:
+            self.acceleration = acceleration
         self.thinking_mode = thinking_mode
 
     @property
@@ -33,15 +37,18 @@ class LocalAIProvider(BaseAIProvider):
 
     @property
     def provider_name(self) -> str:
-        name = Path(self.model_path).stem if self.model_path else "NuExtract3"
+        name = get_model_display_name(self.model_path)
         return f"IA Local Offline ({name})"
 
     def test_connection(self) -> Tuple[bool, str]:
         avail = VLMSession.check_availability(
-            model_path=resolve_model_path(self.model_path)
+            model_path=resolve_model_path(self.model_path),
+            acceleration=self.acceleration,
         )
         if avail.get("available", False):
-            gpu_str = "CUDA Acelerado" if avail.get("gpu_supported") else "CPU"
+            eff_dev = avail.get("effective_device")
+            is_gpu = (eff_dev == "gpu") if eff_dev is not None else bool(avail.get("gpu_supported"))
+            gpu_str = "CUDA Acelerado" if is_gpu else "CPU"
             return True, f"Modelo local pronto para inferência ({gpu_str})."
         return False, avail.get("reason", "Modelo ou dependências não disponíveis.")
 
@@ -51,29 +58,26 @@ class LocalAIProvider(BaseAIProvider):
         prompt: str = "",
         rules_prompt: str = "",
         thinking_mode: bool = False,
+        lang: str = "por",
     ) -> str:
         from src.engines.local_ai_engine import VLMSession
         with VLMSession(model_path=self.model_path, acceleration=self.acceleration) as vlm:
-            # Converte bytes para matriz ou formato aceito
-            import numpy as np
-            import cv2
-            nparr = np.frombuffer(image_bytes, np.uint8)
-            img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
             return vlm.transcribe_crop(
-                crop_rgb=img,
+                crop_rgb=image_bytes,
                 rules_prompt=rules_prompt,
                 thinking_mode=thinking_mode or self.thinking_mode,
+                lang=lang,
             )
 
     def locate_regions(self, image_bytes: bytes) -> List[Dict[str, Any]]:
         from src.engines.local_ai_engine import VLMSession
         with VLMSession(model_path=self.model_path, acceleration=self.acceleration) as vlm:
-            import numpy as np
-            import cv2
-            nparr = np.frombuffer(image_bytes, np.uint8)
-            img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-            regs = vlm.locate_regions(img)
+            regs = vlm.locate_regions(image_bytes)
             return [
-                {"bbox": (r.bbox.x0, r.bbox.y0, r.bbox.x1, r.bbox.y1), "type": r.type}
+                {
+                    "bbox": (r.bbox.x0, r.bbox.y0, r.bbox.x1, r.bbox.y1),
+                    "type": r.label,
+                    "label": r.label,
+                }
                 for r in regs
             ]

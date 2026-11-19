@@ -2,6 +2,11 @@
 Coluna 2: Biblioteca Lateral de Arquivos (220-270px retrátil).
 Gerencia processos em análise e histórico recente no padrão visual SaaS profissional.
 AuditPDF - CGM-Rio.
+
+NOTA DE COMPATIBILIDADE (Legado pré-Bento):
+Este componente pertence ao layout original pré-Bento e é mantido exclusivamente para
+compatibilidade retroativa com a suíte de regressão (tests/test_ui_smoke.py).
+A interface gráfica ativa reside em `src/ui/drawers/drawer_library.py`.
 """
 from pathlib import Path
 from typing import Dict, Optional

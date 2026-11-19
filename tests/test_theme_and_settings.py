@@ -65,3 +65,94 @@ def test_dark_mode_center_workspace_and_contrast(qapp):
     assert "QFrame#DropzoneCard, QFrame#CardHistorySection, QFrame.BentoCard {\n    background-color: #ffffff;" not in dark_ss
     assert "QFrame#DropzoneBox, QFrame.DropzoneBox {\n    border: 2px dashed #475569;\n    border-radius: 8px;\n    background-color: #fafbfd;" not in dark_ss
     assert "QWidget#CenterWorkspace" in dark_ss
+
+
+def test_settings_workspace_persists_all_local_controls_and_top_bar_offline_mode(qapp, tmp_path, monkeypatch):
+    """
+    Valida persistência de vlm_ctx_size, thinking_mode_default, tesseract_cmd_path,
+    output_destination_mode e custom_output_dir via SettingsWorkspace._save_all_settings(),
+    além do alias win.top_bar.set_offline_mode(False).
+    """
+    import pytesseract
+    from PySide6.QtWidgets import QMessageBox
+    from src.config.constants import resolve_tesseract_cmd
+    from src.engines.local_ai_engine import VLMSession
+
+    orig_pytess_cmd = pytesseract.pytesseract.tesseract_cmd
+    orig_state = {
+        "theme": settings.theme,
+        "vlm_ctx_size": settings.vlm_ctx_size,
+        "vlm_acceleration": settings.vlm_acceleration,
+        "thinking_mode_default": settings.thinking_mode_default,
+        "tesseract_cmd_path": settings.tesseract_cmd_path,
+        "output_destination_mode": settings.output_destination_mode,
+        "custom_output_dir": settings.custom_output_dir,
+    }
+    fake_tess = tmp_path / "tesseract.exe"
+    fake_tess.write_bytes(b"MZ")
+    out_dir = tmp_path / "lote_saida"
+    out_dir.mkdir()
+
+    monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: QMessageBox.Ok)
+
+    try:
+        ws = SettingsWorkspace()
+        try:
+            assert hasattr(ws, "combo_accel")
+            assert hasattr(ws, "lbl_accel_status")
+            assert ws.combo_accel.count() == 3
+            assert ws.combo_accel.itemData(0) == "auto"
+            assert ws.combo_accel.itemData(1) == "cpu"
+            assert ws.combo_accel.itemData(2) == "gpu"
+            assert "Hardware detectado:" in ws.lbl_accel_status.text()
+
+            ws.combo_ctx.setCurrentIndex(2)  # 16384 tokens
+            ws.combo_accel.setCurrentIndex(1)  # cpu
+            assert settings.vlm_acceleration == "cpu"
+            ws.chk_thinking_default.setChecked(False)
+            ws.txt_tesseract.setText(str(fake_tess))
+            ws.rb_dest_custom.setChecked(True)
+            ws.txt_custom_out.setText(str(out_dir))
+
+            ws._save_all_settings()
+        finally:
+            ws.close()
+
+        assert settings.vlm_ctx_size == 16384
+        assert settings.vlm_acceleration == "cpu"
+        assert settings.thinking_mode_default is False
+        assert settings.tesseract_cmd_path == str(fake_tess)
+        assert settings.output_destination_mode == "custom_folder"
+        assert settings.custom_output_dir == str(out_dir)
+
+        assert resolve_tesseract_cmd() == str(fake_tess)
+        vlm = VLMSession()
+        assert vlm.n_ctx == 16384
+        assert vlm.acceleration == "cpu"
+
+        # Reabre SettingsWorkspace para garantir que os controles lêem os valores salvos
+        ws2 = SettingsWorkspace()
+        try:
+            assert ws2.combo_ctx.currentData() == 16384
+            assert ws2.combo_accel.currentData() == "cpu"
+            assert ws2.chk_thinking_default.isChecked() is False
+            assert ws2.txt_tesseract.text() == str(fake_tess)
+            assert ws2.rb_dest_custom.isChecked() is True
+            assert ws2.txt_custom_out.text() == str(out_dir)
+        finally:
+            ws2.close()
+
+        # Valida AppTopBar.set_offline_mode
+        win = MainWindow()
+        try:
+            win.top_bar.set_offline_mode(False)
+            assert win.top_bar.offline_label.text() == "IA Externa Ativa"
+            win.top_bar.set_offline_mode(True)
+            assert win.top_bar.offline_label.text() == "100% Offline"
+        finally:
+            win.close()
+    finally:
+        pytesseract.pytesseract.tesseract_cmd = orig_pytess_cmd
+        for k, v in orig_state.items():
+            setattr(settings, k, v)
+        settings.save()

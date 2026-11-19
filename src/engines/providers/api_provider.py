@@ -104,6 +104,14 @@ def mask_url(url: str) -> str:
     return re.sub(r'key=([^&]+)', r'key=********', url)
 
 
+def sanitize_error_message(msg: str, secret: str = "") -> str:
+    """Sanitiza URLs e ocorrências literais de segredos em mensagens de erro e logs."""
+    sanitized = mask_url(str(msg or ""))
+    if secret and len(secret) >= 6:
+        sanitized = sanitized.replace(secret, mask_secret(secret))
+    return sanitized
+
+
 class ExternalAPIProvider(BaseAIProvider):
     """Provedor para modelos de visão e linguagem externos via API HTTP."""
 
@@ -168,7 +176,6 @@ class ExternalAPIProvider(BaseAIProvider):
             else:
                 endpoint = f"{clean_base}/v1beta/models"
             if self.api_key:
-                endpoint += f"?key={self.api_key}"
                 headers["x-goog-api-key"] = self.api_key
             return endpoint, headers
 
@@ -325,7 +332,6 @@ class ExternalAPIProvider(BaseAIProvider):
             else:
                 endpoint = f"{clean_base}/v1beta/models/{clean_model}:generateContent"
             if self.api_key:
-                endpoint += f"?key={self.api_key}"
                 headers["x-goog-api-key"] = self.api_key
             return endpoint, headers
 
@@ -390,22 +396,25 @@ class ExternalAPIProvider(BaseAIProvider):
                 error_body = e.read().decode("utf-8", errors="replace")
             except Exception:
                 pass
-            low_body = error_body.lower()
+            safe_body = sanitize_error_message(error_body, self.api_key)
+            low_body = safe_body.lower()
             if e.code == 401 or "api_key_invalid" in low_body or "invalid api key" in low_body:
                 return False, f"AUTH_ERROR: HTTP {e.code}"
-            return False, f"MODEL_ERROR: HTTP {e.code}: {error_body[:160]}"
+            return False, f"MODEL_ERROR: HTTP {e.code}: {safe_body[:160]}"
         except (TimeoutError, socket.timeout) as to_ex:
-            return False, f"MODEL_ERROR: Timeout ({to_ex})"
+            safe_to = sanitize_error_message(str(to_ex), self.api_key)
+            return False, f"MODEL_ERROR: Timeout ({safe_to})"
         except Exception as ex:
             reason = getattr(ex, "reason", None)
-            low_ex = str(ex).lower()
+            safe_ex = sanitize_error_message(str(ex), self.api_key)
+            low_ex = safe_ex.lower()
             if (
                 isinstance(reason, (TimeoutError, socket.timeout))
                 or "timed out" in low_ex
                 or "timeout" in low_ex
             ):
-                return False, f"MODEL_ERROR: Timeout ({ex})"
-            return False, f"NETWORK_ERROR: {ex}"
+                return False, f"MODEL_ERROR: Timeout ({safe_ex})"
+            return False, f"NETWORK_ERROR: {safe_ex}"
 
     def auto_detect_model(
         self,
@@ -586,9 +595,11 @@ class ExternalAPIProvider(BaseAIProvider):
                 error_msg = e.read().decode("utf-8")
             except Exception:
                 pass
-            return False, f"Erro da API externa (HTTP {e.code}): {error_msg or e}"
+            safe_err = sanitize_error_message(error_msg or str(e), self.api_key)
+            return False, f"Erro da API externa (HTTP {e.code}): {safe_err}"
         except Exception as ex:
-            return False, f"Falha de rede ao conectar à API externa: {ex}"
+            safe_ex = sanitize_error_message(str(ex), self.api_key)
+            return False, f"Falha de rede ao conectar à API externa: {safe_ex}"
 
     @staticmethod
     def _is_model_error(err_msg: str) -> bool:
@@ -845,27 +856,31 @@ class ExternalAPIProvider(BaseAIProvider):
                     error_body = he.read().decode("utf-8")
                 except Exception:
                     pass
+                safe_he = sanitize_error_message(str(he), self.api_key)
+                safe_body = sanitize_error_message(error_body, self.api_key)
                 logger.warning(
-                    f"Erro HTTP {status} da API externa ({safe_endpoint}) na tentativa {attempt}: {he} - {error_body[:200]}"
+                    f"Erro HTTP {status} da API externa ({safe_endpoint}) na tentativa {attempt}: {safe_he} - {safe_body[:200]}"
                 )
                 if status in (400, 404, 429, 503, 529):
-                    raise RuntimeError(f"Erro da API Externa (HTTP {status}): {error_body or he}") from he
+                    raise RuntimeError(f"Erro da API Externa (HTTP {status}): {safe_body or safe_he}") from he
                 if status in (500, 502, 504) and attempt < self.max_retries:
                     sleep_time = (2 ** attempt) + 0.5
                     time.sleep(sleep_time)
                     continue
-                raise RuntimeError(f"Erro da API Externa (HTTP {status}): {error_body or he}") from he
+                raise RuntimeError(f"Erro da API Externa (HTTP {status}): {safe_body or safe_he}") from he
             except Exception as ex:
                 last_err = ex
+                safe_ex = sanitize_error_message(str(ex), self.api_key)
                 logger.warning(
-                    f"Falha de conexão com a API externa ({safe_endpoint}) na tentativa {attempt}: {ex}"
+                    f"Falha de conexão com a API externa ({safe_endpoint}) na tentativa {attempt}: {safe_ex}"
                 )
                 if attempt < self.max_retries:
                     time.sleep(2)
                     continue
-                raise RuntimeError(f"Falha de comunicação com a API Externa: {ex}") from ex
+                raise RuntimeError(f"Falha de comunicação com a API Externa: {safe_ex}") from ex
 
-        raise RuntimeError(f"Não foi possível concluir inferência via API: {last_err}")
+        safe_last = sanitize_error_message(str(last_err), self.api_key)
+        raise RuntimeError(f"Não foi possível concluir inferência via API: {safe_last}")
 
     def _send_chat_completion(self, payload: Dict[str, Any]) -> str:
         """Legado para compatibilidade retroativa com código existente."""

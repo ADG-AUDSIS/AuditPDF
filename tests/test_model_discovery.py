@@ -52,33 +52,61 @@ def test_discover_vlm_models_auto_discovery(tmp_path):
     models = discover_vlm_models(tmp_path)
     assert len(models) == 2
 
-    # NuExtract3 deve estar no topo
-    assert "NuExtract3" in models[0][0]
-    assert "Ministral" in models[1][0]
+    # Ordenação por nome real (M antes de N) quando ambos possuem mmproj
+    assert models[0][0] == "Ministral-3B"
+    assert models[1][0] == "NuExtract3-Q5_K_M"
 
 
-def test_model_labels_have_no_role_parentheses_and_keep_mmproj_warning(tmp_path):
-    assert get_model_pretty_label("NuExtract3-Q5_K_M.gguf", True) == "NuExtract3 Q5_K_M"
-    assert get_model_pretty_label("4B.gguf", True) == "Qwen3-VL 4B"
-    assert get_model_pretty_label("meu-modelo-custom.gguf", True) == "Meu Modelo Custom"
+def test_model_labels_use_actual_filename_and_keep_mmproj_warning(tmp_path):
+    assert get_model_pretty_label("NuExtract3-Q5_K_M.gguf", True) == "NuExtract3-Q5_K_M"
+    assert get_model_pretty_label("GLM-OCR-Q8_0.gguf", True) == "GLM-OCR-Q8_0"
+    assert get_model_pretty_label("Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf", True) == "Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M"
+    assert get_model_pretty_label("meu-modelo-custom.gguf", True) == "meu-modelo-custom"
 
     # Aviso técnico deve ser mantido quando faltar mmproj
-    assert get_model_pretty_label("NuExtract3-Q5_K_M.gguf", False) == "NuExtract3 Q5_K_M (Sem Visão / mmproj ausente)"
-    assert get_model_pretty_label("meu-modelo-custom.gguf", False) == "Meu Modelo Custom (Sem Visão / mmproj ausente)"
+    assert get_model_pretty_label("NuExtract3-Q5_K_M.gguf", False) == "NuExtract3-Q5_K_M (Sem Visão / mmproj ausente)"
+    assert get_model_pretty_label("meu-modelo-custom.gguf", False) == "meu-modelo-custom (Sem Visão / mmproj ausente)"
 
     for label in [
         get_model_pretty_label("NuExtract3-Q5_K_M.gguf", True),
-        get_model_pretty_label("4B.gguf", True),
+        get_model_pretty_label("GLM-OCR-Q8_0.gguf", True),
         get_model_pretty_label("meu-modelo-custom.gguf", True),
     ]:
         for forbidden in ("Oficial CGM-Rio", "Alternativo", "Personalizado", "Recomendado", "("):
             assert forbidden not in label
 
-    # Fallback de diretório vazio também não deve ter parênteses
+    # Diretório vazio não deve injetar modelos hardcoded inexistentes
     empty_dir = tmp_path / "empty_models"
     empty_dir.mkdir()
-    fallback_models = discover_vlm_models(empty_dir)
-    assert fallback_models == [
-        ("NuExtract3 Q5_K_M", "models/NuExtract3-Q5_K_M.gguf"),
-        ("Qwen3-VL 4B", "models/4B.gguf"),
-    ]
+    assert discover_vlm_models(empty_dir) == []
+
+
+def test_discover_vlm_models_caches_unchanged_dir_and_avoids_log_spam(tmp_path, caplog):
+    import logging
+
+    models_dir = tmp_path / "models_cache"
+    models_dir.mkdir()
+    (models_dir / "Alpha-OCR.gguf").write_bytes(b"GGUF\x03\x00\x00\x00")
+    (models_dir / "Alpha-OCR-mmproj.gguf").write_bytes(b"GGUF\x03\x00\x00\x00")
+
+    with caplog.at_level(logging.INFO, logger="AuditPDF.ModelDiscovery"):
+        first = discover_vlm_models(models_dir)
+        second = discover_vlm_models(models_dir)
+        third = discover_vlm_models(models_dir)
+
+    assert first == [("Alpha-OCR", "models/Alpha-OCR.gguf")]
+    assert second == first
+    assert third == first
+
+    info_msgs = [r.message for r in caplog.records if r.levelno == logging.INFO and "Modelos VLM descobertos" in r.message]
+    assert len(info_msgs) == 1
+
+    # Ao adicionar um novo modelo válido, o cache deve invalidar e registrar o novo estado uma vez
+    caplog.clear()
+    (models_dir / "Beta-VLM.gguf").write_bytes(b"GGUF\x03\x00\x00\x00")
+    with caplog.at_level(logging.INFO, logger="AuditPDF.ModelDiscovery"):
+        updated = discover_vlm_models(models_dir)
+
+    assert len(updated) == 2
+    info_msgs_after = [r.message for r in caplog.records if r.levelno == logging.INFO and "Modelos VLM descobertos" in r.message]
+    assert len(info_msgs_after) == 1

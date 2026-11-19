@@ -33,7 +33,7 @@ class HelpModal(QDialog):
         title.setObjectName("HelpModalTitle")
         layout.addWidget(title)
 
-        sub = QLabel("Sistema de OCR Inteligente Híbrido (Tesseract + NuExtract3 / Qwen3-VL) e Análise Documental Local")
+        sub = QLabel("Sistema de OCR Inteligente Híbrido (Tesseract + VLM Local) e Análise Documental Local")
         sub.setObjectName("HelpModalSubtitle")
         layout.addWidget(sub)
 
@@ -48,8 +48,8 @@ class HelpModal(QDialog):
                 <li><b>Abrir Processo:</b> Arraste um arquivo PDF ou imagem (PNG, JPG, TIFF, BMP, WEBP) para a prancha central ou clique em <i>Selecionar Arquivo</i> (Ctrl+O).</li>
                 <li><b>Escolher Ferramenta:</b> Selecione uma das ferramentas oficiais especializadas:
                     <ul>
-                        <li><b>OCR Inteligente:</b> Reconhecimento óptico híbrido (Tesseract + NuExtract3 / Qwen3-VL) e geração de PDF/A pesquisável.</li>
-                        <li><b>Transcrição com IA:</b> Transcrição de alta fidelidade para manuscritos e carimbos ilegíveis com NuExtract3 (Thinking Mode, temp=0.6) ou Qwen3-VL 4B.</li>
+                        <li><b>OCR Inteligente:</b> Reconhecimento óptico híbrido (Tesseract + modelo VLM local em <code>models/</code>) e geração de PDF/A pesquisável.</li>
+                        <li><b>Transcrição com IA:</b> Transcrição de alta fidelidade para manuscritos e carimbos ilegíveis com o modelo VLM configurado (recomendações testadas: NuExtract3 ou Qwen3-VL).</li>
                         <li><b>Extrair Tabelas para Excel:</b> Detecção e conversão estruturada de tabelas e demonstrativos financeiros para XLSX.</li>
                         <li><b>AuditNER & LGPD:</b> Identificação e tarjamento de dados pessoais sensíveis (CPF, RG, endereços) com conformidade regulatória.</li>
                     </ul>
@@ -87,7 +87,7 @@ class HelpModal(QDialog):
             <p>O <b>AuditPDF</b> foi concebido sob o princípio de soberania de dados e privacidade por design:</p>
             <ul>
                 <li><b>Arquitetura 100% Offline:</b> Nenhum dado, métrica, telemetria ou conteúdo de processo sai da estação de trabalho.</li>
-                <li><b>Execução Local sem Nuvem:</b> O motor Tesseract OCR e os modelos VLM locais (NuExtract3 Q5_K_M e Qwen3-VL 4B) operam estritamente no hardware local.</li>
+                <li><b>Execução Local sem Nuvem:</b> O motor Tesseract OCR e os modelos VLM locais (.gguf em <code>models/</code>, ex.: recomendações testadas NuExtract3 ou Qwen3-VL) operam estritamente no hardware local.</li>
                 <li><b>Conformidade Regulatória LGPD:</b> Detecção nativa de dados pessoais e sensíveis com suporte a tarjamento seguro.</li>
                 <li><b>Trilha Probatória Imutável:</b> Todas as operações geram logs assinados com hash criptográfico SHA-256 no perfil local.</li>
             </ul>

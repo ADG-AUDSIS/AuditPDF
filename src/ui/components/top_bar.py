@@ -227,3 +227,7 @@ class AppTopBar(QFrame):
             self.offline_label.setText(txt)
             self.pulse_dot.setStyleSheet("background-color: #fc814a; border-radius: 4px;")
             self.telemetry_pill.setToolTip("Atenção: inferência em nuvem ativada. Dados do documento saem desta estação.")
+
+    def set_offline_mode(self, is_offline: bool, provider_name: str = "") -> None:
+        """Alias compatível com MainWindow para atualizar a pílula de modo offline/online."""
+        self.set_network_mode(is_offline=is_offline, provider_name=provider_name)

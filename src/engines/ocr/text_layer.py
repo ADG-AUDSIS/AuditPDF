@@ -22,44 +22,7 @@ from typing import TYPE_CHECKING, List, Optional, Tuple
 
 import fitz
 
-# Importação dos modelos de dados do OCR com fallback defensivo para execução isolada
-try:
-    from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrWord, PlacedWord
-except ImportError:
-    try:
-        from .models import BBox, OcrBlock, OcrLine, OcrWord, PlacedWord
-    except ImportError:
-        from dataclasses import dataclass, field
-
-        @dataclass
-        class BBox:
-            x0: float
-            y0: float
-            x1: float
-            y1: float
-
-        @dataclass
-        class OcrWord:
-            text: str
-            bbox: BBox
-            confidence: float = 1.0
-            source: str = "tesseract"
-
-        @dataclass
-        class OcrLine:
-            words: List[OcrWord] = field(default_factory=list)
-
-        @dataclass
-        class OcrBlock:
-            lines: List[OcrLine] = field(default_factory=list)
-
-        @dataclass
-        class PlacedWord:
-            text: str
-            rect_pdf: Tuple[float, float, float, float]
-            skew_angle_deg: float = 0.0
-            confidence: float = 1.0
-            source: str = "tesseract"
+from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrWord, PlacedWord
 
 if TYPE_CHECKING:
     from src.engines.ocr.preprocess import PreparedPage

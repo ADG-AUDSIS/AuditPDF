@@ -109,3 +109,39 @@ def test_batch_process_single_image_ocr_and_duration_format(tmp_path, monkeypatc
     assert compute_file_sha256(str(img_path)) == orig_hash
     assert "ms" not in res["details"].lower()
     assert " s)" in res["details"] or " min" in res["details"]
+
+
+def test_batch_process_auditner_exports_xlsx(tmp_path):
+    """Valida a execução em lote do AuditNER com CPF e valor monetário gerando .xlsx."""
+    import openpyxl
+
+    pdf_path = tmp_path / "contrato_ner.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((50, 80), "CPF do favorecido: 123.456.789-09")
+    page.insert_text((50, 110), "Valor empenhado: R$ 1.250,00")
+    doc.save(str(pdf_path))
+    doc.close()
+
+    out_xlsx = BatchProcessor.resolve_output_filepath(pdf_path, "auditner", "same_folder")
+    assert out_xlsx == tmp_path / "contrato_ner_entidades_lgpd.xlsx"
+
+    res = BatchProcessor.process_single_file(
+        file_path=pdf_path,
+        tool_id="auditner",
+        output_file=out_xlsx,
+        options={"ner_types": ["CPF", "VALOR"]},
+    )
+    assert res["status"] == "OK"
+    assert out_xlsx.is_file()
+
+    wb = openpyxl.load_workbook(str(out_xlsx))
+    ws = wb.active
+    classes = [ws.cell(row=r, column=2).value for r in range(2, ws.max_row + 1)]
+    values = [ws.cell(row=r, column=3).value for r in range(2, ws.max_row + 1)]
+    wb.close()
+
+    assert "CPF" in classes
+    assert "VALOR_BRL" in classes
+    assert any("123.456.789-09" in str(v) for v in values)
+    assert any("1.250,00" in str(v) for v in values)

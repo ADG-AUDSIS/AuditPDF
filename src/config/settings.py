@@ -8,7 +8,12 @@ from pathlib import Path
 from typing import List, Optional
 from pydantic import BaseModel, Field
 
-from src.config.constants import SETTINGS_PATH, VLM_MODEL_PATH, resolve_model_path
+from src.config.constants import (
+    SETTINGS_PATH,
+    get_available_vlm_models,
+    get_model_display_name,
+    resolve_model_path,
+)
 
 logger = logging.getLogger("AuditPDF.Settings")
 
@@ -31,9 +36,14 @@ class UserSettings(BaseModel):
     excel_open_after_export: bool = Field(default=False, description="Abrir o Excel automaticamente após exportar")
     
     # IA Local e VLM
-    selected_model_path: str = Field(default="models/NuExtract3-Q5_K_M.gguf", description="Caminho do modelo GGUF")
+    selected_model_path: str = Field(default="", description="Caminho do modelo GGUF")
     vlm_acceleration: str = Field(default="auto", description="Aceleração de hardware VLM: auto, cpu ou gpu")
-    vlm_model_variant: str = Field(default="NuExtract3", description="Variante do modelo VLM local (NuExtract3, 4B)")
+    vlm_model_variant: str = Field(default="", description="Nome/variante do modelo VLM local")
+    vlm_ctx_size: int = Field(default=8192, description="Janela de contexto do VLM local em tokens")
+    thinking_mode_default: bool = Field(default=True, description="Thinking Mode ativo por padrão na IA")
+    tesseract_cmd_path: str = Field(default="", description="Caminho customizado do executável Tesseract")
+    output_destination_mode: str = Field(default="same_folder", description="'same_folder' ou 'custom_folder'")
+    custom_output_dir: str = Field(default="", description="Pasta de saída unificada quando custom_folder")
     active_prompt_rules: List[str] = Field(
         default_factory=lambda: ["KEEP_LAYOUT", "STRIP_HEADERS", "TRANSCRIBE_HAND", "STANDARDIZE_CURR"],
         description="Códigos das regras institucionais ativas"
@@ -46,7 +56,7 @@ class UserSettings(BaseModel):
     api_model_name: str = Field(default="gemini-2.5-flash", description="Modelo da API externa (ex: gemini-2.5-flash, gpt-4o-mini, claude-3-5-sonnet-20241022)")
     api_detected_models: List[str] = Field(default_factory=list, description="Modelos detectados automaticamente para o provedor externo")
     api_timeout_seconds: int = Field(default=60, description="Timeout em segundos para requisições de API")
-    strict_offline_lock: bool = Field(default=False, description="Travar modo 100% Offline (oculta e desativa qualquer saída para a nuvem)")
+    strict_offline_lock: bool = Field(default=True, description="Travar modo 100% Offline (oculta e desativa qualquer saída para a nuvem)")
 
     def add_recent_file(self, file_path: str) -> None:
         p = str(Path(file_path).resolve())
@@ -84,22 +94,30 @@ class UserSettings(BaseModel):
                     data = json.load(f)
                 instance = cls(**data)
                 migrated = False
-                legacy_models = {
-                    "models/qwen2.5-vl-3b-q4_k_m.gguf",
-                    "qwen2.5-vl-3b-q4_k_m.gguf",
-                    "",
-                }
-                resolved_current = resolve_model_path(instance.selected_model_path)
+                discovered_models = get_available_vlm_models()
+                resolved_current = (
+                    resolve_model_path(instance.selected_model_path)
+                    if instance.selected_model_path
+                    else Path("")
+                )
                 if (
-                    instance.selected_model_path in legacy_models
-                    or (not resolved_current.is_file() and VLM_MODEL_PATH.is_file())
+                    not instance.selected_model_path
+                    or str(resolved_current) in ("", ".")
+                    or not resolved_current.is_file()
                 ):
-                    instance.selected_model_path = "models/NuExtract3-Q5_K_M.gguf"
-                    instance.vlm_model_variant = "NuExtract3"
-                    migrated = True
-                elif "nuextract3" in instance.selected_model_path.lower() and instance.vlm_model_variant != "NuExtract3":
-                    instance.vlm_model_variant = "NuExtract3"
-                    migrated = True
+                    if discovered_models:
+                        instance.selected_model_path = discovered_models[0][1]
+                        instance.vlm_model_variant = get_model_display_name(instance.selected_model_path)
+                        migrated = True
+                    elif instance.selected_model_path:
+                        instance.selected_model_path = ""
+                        instance.vlm_model_variant = ""
+                        migrated = True
+                else:
+                    expected_variant = get_model_display_name(instance.selected_model_path)
+                    if instance.vlm_model_variant != expected_variant:
+                        instance.vlm_model_variant = expected_variant
+                        migrated = True
 
                 # Normaliza identificadores de modelo de API externa (ex: 'Gemini' -> 'gemini-2.5-flash')
                 try:
@@ -112,7 +130,16 @@ class UserSettings(BaseModel):
                 except Exception:
                     pass
 
-                if instance.strict_offline_lock and instance.ai_engine_type != "local":
+                accel_norm = (getattr(instance, "vlm_acceleration", "auto") or "auto").strip().lower()
+                if accel_norm not in ("auto", "cpu", "gpu"):
+                    accel_norm = "auto"
+                if accel_norm != instance.vlm_acceleration:
+                    instance.vlm_acceleration = accel_norm
+                    migrated = True
+
+                # Garante inicialização sempre travada em modo local (exige ativação explícita nas configurações)
+                if not instance.strict_offline_lock or instance.ai_engine_type != "local":
+                    instance.strict_offline_lock = True
                     instance.ai_engine_type = "local"
                     migrated = True
 
@@ -122,6 +149,10 @@ class UserSettings(BaseModel):
             except Exception as e:
                 logger.warning(f"Falha ao ler {SETTINGS_PATH}, recriando padrões: {e}")
         instance = cls()
+        discovered_models = get_available_vlm_models()
+        if discovered_models:
+            instance.selected_model_path = discovered_models[0][1]
+            instance.vlm_model_variant = get_model_display_name(instance.selected_model_path)
         instance.save()
         return instance
 

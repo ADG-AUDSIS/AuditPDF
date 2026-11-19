@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import List, Tuple, Optional, Set, Dict
 import fitz
 
+from src.config.constants import BATCH_SIZE
+from src.core.memory_governor import MemoryGovernor
 from src.utils.formatters import format_cpf, format_cnpj, mask_cpf
 
 logger = logging.getLogger("AuditPDF.AuditNER")
@@ -31,6 +33,34 @@ class NEREntity:
 
 class AuditNER:
     """Extração, validação algorítmica e tarjamento de dados sensíveis e entidades institucionais."""
+
+    _RE_PROCESSO = re.compile(
+        r"\b(?:SEI[-\s]*)?\d{2,6}/\d{3}\.?\d{3}/\d{4}\b|\b\d{5}\.\d{6}/\d{4}-\d{2}\b"
+    )
+    _RE_CNPJ = re.compile(
+        r"(?<!\d)(?:\d{2}[\.\s]?\d{3}[\.\s]?\d{3}\s*/\s*\d{4}[-\s]?\d{2}|\d{14})(?!\d)"
+    )
+    _RE_CPF = re.compile(
+        r"(?<![\d/])\d{3}[\.\s]?\d{3}[\.\s]?\d{3}[-\s]?\d{2}(?![\d/])"
+    )
+    _RE_VALOR = re.compile(
+        r"(?:-\s*)?(?:R\$|RS)\s*(?:\(\s*)?-?\s*\d{1,3}(?:\.\d{3})*(?:,\d{2})?(?:\s*\))?"
+    )
+    _RE_DATA_NUM = re.compile(r"\b([0-3]?\d)[/\.-]([01]?\d)[/\.-]((?:19|20)\d{2})\b")
+    _RE_DATA_ISO = re.compile(r"\b((?:19|20)\d{2})-([01]\d)-([0-3]\d)\b")
+    _RE_DATA_EXT = re.compile(
+        r"\b([0-3]?\d(?:º|°)?)\s+de\s+"
+        r"(janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)"
+        r"\s+de\s+((?:19|20)\d{2})\b",
+        re.IGNORECASE,
+    )
+    _RE_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+    _RE_TEL = re.compile(r"(?<!\d)(?:\+55\s*)?(?:\(\d{2}\)\s*|\d{2}\s+)(?:9\s?)?\d{4}[-\s]\d{4}(?!\d)")
+    _RE_PESSOA = re.compile(
+        r"(?:Servidor(?:a)?|Interessad[oa]|Requerente|Contratad[oa]|Representante|"
+        r"Respons[aá]vel|Auditor(?:a)?|Nome|Sr\.?\(?a?\)?|Signat[aá]ri[oa])\s*[:\-]\s*"
+        r"([A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]+(?:\s+(?:da|de|do|dos|das|e|[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]+)){1,5})"
+    )
 
     @staticmethod
     def validate_cpf_modulo11(cpf_raw: str) -> bool:
@@ -240,33 +270,16 @@ class AuditNER:
         used_word_starts: Set[int] = set()
         claimed_spans: List[Tuple[int, int]] = []
 
-        re_processo = re.compile(
-            r"\b(?:SEI[-\s]*)?\d{2,6}/\d{3}\.?\d{3}/\d{4}\b|\b\d{5}\.\d{6}/\d{4}-\d{2}\b"
-        )
-        re_cnpj = re.compile(
-            r"(?<!\d)(?:\d{2}[\.\s]?\d{3}[\.\s]?\d{3}\s*/\s*\d{4}[-\s]?\d{2}|\d{14})(?!\d)"
-        )
-        re_cpf = re.compile(
-            r"(?<![\d/])\d{3}[\.\s]?\d{3}[\.\s]?\d{3}[-\s]?\d{2}(?![\d/])"
-        )
-        re_valor = re.compile(
-            r"(?:-\s*)?(?:R\$|RS)\s*(?:\(\s*)?-?\s*\d{1,3}(?:\.\d{3})*(?:,\d{2})?(?:\s*\))?"
-        )
-        re_data_num = re.compile(r"\b([0-3]?\d)[/\.-]([01]?\d)[/\.-]((?:19|20)\d{2})\b")
-        re_data_iso = re.compile(r"\b((?:19|20)\d{2})-([01]\d)-([0-3]\d)\b")
-        re_data_ext = re.compile(
-            r"\b([0-3]?\d(?:º|°)?)\s+de\s+"
-            r"(janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)"
-            r"\s+de\s+((?:19|20)\d{2})\b",
-            re.IGNORECASE,
-        )
-        re_email = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-        re_tel = re.compile(r"(?<!\d)(?:\+55\s*)?(?:\(\d{2}\)\s*|\d{2}\s+)(?:9\s?)?\d{4}[-\s]\d{4}(?!\d)")
-        re_pessoa = re.compile(
-            r"(?:Servidor(?:a)?|Interessad[oa]|Requerente|Contratad[oa]|Representante|"
-            r"Respons[aá]vel|Auditor(?:a)?|Nome|Sr\.?\(?a?\)?|Signat[aá]ri[oa])\s*[:\-]\s*"
-            r"([A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]+(?:\s+(?:da|de|do|dos|das|e|[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]+)){1,5})"
-        )
+        re_processo = cls._RE_PROCESSO
+        re_cnpj = cls._RE_CNPJ
+        re_cpf = cls._RE_CPF
+        re_valor = cls._RE_VALOR
+        re_data_num = cls._RE_DATA_NUM
+        re_data_iso = cls._RE_DATA_ISO
+        re_data_ext = cls._RE_DATA_EXT
+        re_email = cls._RE_EMAIL
+        re_tel = cls._RE_TEL
+        re_pessoa = cls._RE_PESSOA
 
         # 1. Processos SEI / Administrativos (antes de CPF/Telefone para evitar colisão numérica)
         if "PROCESSO_SEI" in active_types:
@@ -500,19 +513,24 @@ class AuditNER:
         from src.engines.pdf_structural import PDFStructuralEngine
 
         all_entities = []
-        with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
-            page_list = pages or list(range(1, len(doc) + 1))
-            for p_num in page_list:
-                idx = p_num - 1
-                if 0 <= idx < len(doc):
-                    page_entities = cls.find_entities_in_page(
-                        doc[idx],
-                        page_number=p_num,
-                        allowed_types=allowed_types,
-                        strict_mod11=strict_mod11,
-                        use_ocr_fallback=use_ocr_fallback,
-                    )
-                    all_entities.extend(page_entities)
+        try:
+            with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
+                page_list = pages or list(range(1, len(doc) + 1))
+                for step_idx, p_num in enumerate(page_list, start=1):
+                    idx = p_num - 1
+                    if 0 <= idx < len(doc):
+                        page_entities = cls.find_entities_in_page(
+                            doc[idx],
+                            page_number=p_num,
+                            allowed_types=allowed_types,
+                            strict_mod11=strict_mod11,
+                            use_ocr_fallback=use_ocr_fallback,
+                        )
+                        all_entities.extend(page_entities)
+                    if step_idx % BATCH_SIZE == 0:
+                        MemoryGovernor.enforce_clean_cycle()
+        finally:
+            MemoryGovernor.enforce_clean_cycle()
         return all_entities
 
     @classmethod

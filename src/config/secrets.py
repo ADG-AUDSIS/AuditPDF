@@ -33,13 +33,36 @@ class DATA_BLOB(ctypes.Structure):
     ]
 
 
+def _configure_dpapi_signatures():
+    """Configura assinaturas ctypes explícitas 64-bit para DPAPI e LocalFree."""
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    crypt32.CryptProtectData.argtypes = [
+        ctypes.POINTER(DATA_BLOB), wintypes.LPCWSTR, ctypes.POINTER(DATA_BLOB),
+        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(DATA_BLOB)
+    ]
+    crypt32.CryptProtectData.restype = wintypes.BOOL
+    crypt32.CryptUnprotectData.argtypes = [
+        ctypes.POINTER(DATA_BLOB), ctypes.c_void_p, ctypes.POINTER(DATA_BLOB),
+        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(DATA_BLOB)
+    ]
+    crypt32.CryptUnprotectData.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    return crypt32, kernel32
+
+
+if os.name == "nt":
+    _configure_dpapi_signatures()
+
+
 def _dpapi_protect(plaintext: str) -> Optional[str]:
     """Cifra dados usando a chave de usuário do Windows (DPAPI)."""
     if os.name != "nt":
         return base64.b64encode(plaintext.encode("utf-8")).decode("ascii")
 
     try:
-        crypt32 = ctypes.windll.crypt32
+        crypt32, kernel32 = _configure_dpapi_signatures()
         data_bytes = plaintext.encode("utf-8")
         buf = ctypes.create_string_buffer(data_bytes)
         in_blob = DATA_BLOB(len(data_bytes), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
@@ -47,7 +70,6 @@ def _dpapi_protect(plaintext: str) -> Optional[str]:
 
         if crypt32.CryptProtectData(ctypes.byref(in_blob), "AuditPDF_Secret", None, None, None, 0, ctypes.byref(out_blob)):
             encrypted = ctypes.string_at(out_blob.pbData, out_blob.cbData)
-            kernel32 = ctypes.windll.kernel32
             kernel32.LocalFree(out_blob.pbData)
             return base64.b64encode(encrypted).decode("ascii")
     except Exception as e:
@@ -64,7 +86,7 @@ def _dpapi_unprotect(ciphertext_b64: str) -> Optional[str]:
             return None
 
     try:
-        crypt32 = ctypes.windll.crypt32
+        crypt32, kernel32 = _configure_dpapi_signatures()
         encrypted = base64.b64decode(ciphertext_b64.encode("ascii"))
         buf = ctypes.create_string_buffer(encrypted)
         in_blob = DATA_BLOB(len(encrypted), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
@@ -72,7 +94,6 @@ def _dpapi_unprotect(ciphertext_b64: str) -> Optional[str]:
 
         if crypt32.CryptUnprotectData(ctypes.byref(in_blob), None, None, None, None, 0, ctypes.byref(out_blob)):
             decrypted = ctypes.string_at(out_blob.pbData, out_blob.cbData)
-            kernel32 = ctypes.windll.kernel32
             kernel32.LocalFree(out_blob.pbData)
             return decrypted.decode("utf-8")
     except Exception as e:
@@ -174,9 +195,8 @@ def set_api_key(api_key: str, key_name: str = DEFAULT_KEY_NAME) -> bool:
     if not clean_key:
         return delete_api_key(key_name)
 
-    # 1. Atualiza memória ativa imediatamente
+    # 1. Atualiza memória ativa imediatamente (isolado na key_name solicitada)
     _IN_MEMORY_SECRETS[key_name] = clean_key
-    _IN_MEMORY_SECRETS[DEFAULT_KEY_NAME] = clean_key
 
     success = False
 
@@ -184,7 +204,6 @@ def set_api_key(api_key: str, key_name: str = DEFAULT_KEY_NAME) -> bool:
     try:
         import keyring
         keyring.set_password(SERVICE_NAME, key_name, clean_key)
-        keyring.set_password(SERVICE_NAME, DEFAULT_KEY_NAME, clean_key)
         logger.info(f"Chave de API [{key_name}] salva no Windows Credential Manager.")
         success = True
     except Exception as e:
@@ -195,7 +214,6 @@ def set_api_key(api_key: str, key_name: str = DEFAULT_KEY_NAME) -> bool:
     if enc_val:
         vault = _read_vault()
         vault[key_name] = enc_val
-        vault[DEFAULT_KEY_NAME] = enc_val
         _write_vault(vault)
         success = True
 

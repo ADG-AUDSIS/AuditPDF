@@ -623,3 +623,93 @@ def test_markdown_viewer_preserves_line_breaks_and_spacing(qapp):
         assert scaled_fmt.bottomMargin() > p_fmt.bottomMargin()
     finally:
         viewer.close()
+
+
+def test_page_grid_virtualization_and_a4_scaled_pixmap_cache(qapp, monkeypatch):
+    """
+    Valida:
+    1. PageGridWorkspace libera pixmaps distantes quando total > _MAX_RESIDENT_TEXTURES (60).
+    2. A4DocumentViewer reutiliza _scaled_pixmap_cache no mesmo zoom durante MouseMove e respeita page_size_pt.
+    """
+    from PySide6.QtGui import QImage, QPixmap
+    from src.ui.components.page_grid import PageGridWorkspace
+    from src.ui.components.a4_viewer import A4DocumentViewer
+
+    grid = PageGridWorkspace()
+    try:
+        grid.resize(750, 500)
+        grid.show()
+        qapp.processEvents()
+
+        sample_img = QImage(100, 140, QImage.Format_RGB888)
+        sample_img.fill(0xFFFFFF)
+
+        grid.set_thumbnail_loader(lambda p_num: sample_img)
+        grid.populate_pages(100)
+        qapp.processEvents()
+
+        resident_count = sum(1 for c in grid.cards.values() if c._cached_pixmap is not None)
+        assert 0 < resident_count <= PageGridWorkspace._MAX_RESIDENT_TEXTURES
+        assert grid.cards[100]._cached_pixmap is None
+    finally:
+        grid.close()
+
+    viewer = A4DocumentViewer()
+    try:
+        hi_res_pix = QPixmap(1240, 1754)  # 150 DPI para A4 (595x842 pt)
+        hi_res_pix.fill(Qt.white)
+        viewer.set_page_pixmap(hi_res_pix, page_size_pt=(595.0, 842.0))
+        assert viewer.a4_sheet.width() == 595
+        assert viewer.a4_sheet.height() == 842
+        cached_obj = viewer._scaled_pixmap_cache
+        assert cached_obj is not None
+
+        # Re-renderização com o mesmo zoom deve reutilizar exatamente o mesmo QPixmap cacheado
+        viewer._render_view()
+        assert viewer._scaled_pixmap_cache is cached_obj
+
+        # Mudança de zoom invalida e atualiza o cache
+        viewer.set_zoom(1.5)
+        assert viewer._scaled_pixmap_cache is not cached_obj
+        assert viewer.a4_sheet.width() == round(595.0 * 1.5)
+    finally:
+        viewer.close()
+
+
+def test_main_window_global_search_debounce_on_large_pdf(qapp, tmp_path, monkeypatch):
+    """Valida que documentos com >20 páginas usam o timer de debounce de 200ms na busca global."""
+    import fitz
+    from src.engines.pdf_structural import PDFStructuralEngine
+
+    pdf_path = tmp_path / "doc_25p.pdf"
+    doc = fitz.open()
+    for i in range(25):
+        p = doc.new_page()
+        p.insert_text((50, 50), f"Folha {i + 1} empenho CGM")
+    doc.save(str(pdf_path))
+    doc.close()
+
+    search_calls = []
+    monkeypatch.setattr(
+        PDFStructuralEngine,
+        "search_document_text",
+        lambda fp, term: search_calls.append(term) or [{"page_number": 1, "bbox": (50, 40, 100, 60)}],
+    )
+
+    win = MainWindow()
+    try:
+        win.load_pdf_file(str(pdf_path))
+        qapp.processEvents()
+
+        win.top_bar.search_input.setText("empenho")
+        # Imediatamente após digitar em doc >20 pgs, timer deve estar ativo e busca ainda não executada
+        assert win._search_debounce_timer.isActive()
+        assert search_calls == []
+
+        # Dispara timeout do timer
+        win._perform_debounced_pdf_search()
+        assert search_calls == ["empenho"]
+        assert len(win._pdf_search_matches) == 1
+    finally:
+        JobController.shutdown(wait_ms=1000)
+        win.close()

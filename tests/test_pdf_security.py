@@ -86,3 +86,103 @@ def test_render_thumbnail_from_doc(tmp_path):
         assert not qimg.isNull()
         assert qimg.width() > 0
         assert qimg.height() > 0
+
+
+def test_clamp_safe_dpi_protects_giant_page_against_decompression_bomb():
+    """Página gigante (5000x5000 pt) deve ter DPI reduzido proporcionalmente por clamp_safe_dpi."""
+    from src.engines.ocr.preprocess import clamp_safe_dpi, prepare_page
+    from src.config.constants import MAX_RENDER_PIXELS
+
+    giant_rect = fitz.Rect(0, 0, 5000, 5000)
+    safe_dpi = clamp_safe_dpi(giant_rect, requested_dpi=300, max_pixels=MAX_RENDER_PIXELS)
+    assert 72 <= safe_dpi < 300
+    assert (5000 / 72.0 * safe_dpi) * (5000 / 72.0 * safe_dpi) <= MAX_RENDER_PIXELS
+
+    normal_rect = fitz.Rect(0, 0, 595, 842)
+    assert clamp_safe_dpi(normal_rect, requested_dpi=300, max_pixels=MAX_RENDER_PIXELS) == 300
+
+    doc = fitz.open()
+    try:
+        page = doc.new_page(width=5000, height=5000)
+        prep = prepare_page(page, dpi=300, auto_deskew=False, enable_osd=False)
+        assert prep.dpi == safe_dpi
+        assert prep.width_px * prep.height_px <= MAX_RENDER_PIXELS + 10_000
+    finally:
+        doc.close()
+
+
+def test_history_dialog_escapes_html_injection(qapp, monkeypatch):
+    """Garante que caracteres <script> em registros de auditoria são escapados no QMessageBox."""
+    from PySide6.QtWidgets import QMessageBox
+    from src.ui.main_window import MainWindow
+
+    captured_html = []
+
+    def fake_set_text(self, txt):
+        captured_html.append(txt)
+
+    monkeypatch.setattr(
+        "src.ui.main_window.get_recent_audit_logs",
+        lambda limit=25: [
+            {
+                "timestamp": "2026-11-18T11:00:00",
+                "action": "<script>alert(1)</script>",
+                "file_name": "doc_<img src=x onerror=alert(2)>.pdf",
+                "pages_affected": 1,
+                "duration_ms": 1200,
+                "status": "OK<script>",
+            }
+        ],
+    )
+    monkeypatch.setattr(QMessageBox, "setText", fake_set_text)
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: QMessageBox.Ok)
+
+    win = MainWindow()
+    try:
+        win._show_history_dialog()
+    finally:
+        win.close()
+
+    assert len(captured_html) == 1
+    rendered = captured_html[0]
+    assert "<script>" not in rendered
+    assert "<img " not in rendered
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered
+    assert "doc_&lt;img src=x onerror=alert(2)&gt;.pdf" in rendered
+
+
+def test_session_password_propagation_across_engines(tmp_path):
+    """
+    Valida que registrar a senha de sessão em PDFStructuralEngine permite
+    render_page_qimage, extract_text e AuditNER.scan_document sem repassar password.
+    """
+    from src.engines.audit_ner import AuditNER
+
+    pdf_path = tmp_path / "protegido_sessao.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((50, 100), "Processo sigiloso CPF: 123.456.789-09")
+    doc.save(
+        str(pdf_path),
+        encryption=fitz.PDF_ENCRYPT_AES_256,
+        user_pw="segredo_sessao",
+        owner_pw="admin_sessao",
+    )
+    doc.close()
+
+    PDFStructuralEngine.clear_session_passwords()
+    try:
+        PDFStructuralEngine.register_session_password(str(pdf_path), "segredo_sessao")
+
+        qimg = PDFStructuralEngine.render_page_qimage(str(pdf_path), 1, zoom=1.0)
+        assert isinstance(qimg, QImage)
+        assert not qimg.isNull()
+
+        txt = PDFStructuralEngine.extract_text(str(pdf_path), page_number=1)
+        assert "123.456.789-09" in txt
+
+        entities = AuditNER.scan_document(str(pdf_path), allowed_types={"CPF"})
+        assert len(entities) == 1
+        assert entities[0].normalized_value == "123.456.789-09"
+    finally:
+        PDFStructuralEngine.clear_session_passwords()

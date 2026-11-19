@@ -26,6 +26,7 @@ CHECKPOINT_FREQUENCY = 20       # Gravação em disco a cada 20 páginas process
 DEFAULT_THUMBNAIL_DPI = 72      # Resolução leve para visualização rápida no grid
 HIGH_RES_VIEW_DPI = 150         # Resolução para prancha A4 central
 OCR_DPI = 300                   # Resolução padrão de análise de OCR
+MAX_RENDER_PIXELS = 25_000_000  # Teto anti-bomb (~75 MB em RGB bruto) por página rasterizada
 
 # --- Diretórios da Aplicação (Resolvidos de forma absoluta para resiliência de CWD) ---
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -39,8 +40,8 @@ MODELS_DIR = BASE_DIR / "models"
 
 # --- Configurações do OCR Híbrido e VLM Local ---
 GLYPHLESS_FONT_PATH = FONTS_DIR / "GlyphLessFont.ttf"
-VLM_MODEL_PATH = MODELS_DIR / "NuExtract3-Q5_K_M.gguf"
-VLM_MMPROJ_PATH = MODELS_DIR / "NuExtract3-Q5_K_M-mmproj-BF16.gguf"
+VLM_MODEL_PATH: Optional[Path] = None  # Resolvido dinamicamente via Auto-Discovery ao final do módulo
+VLM_MMPROJ_PATH: Optional[Path] = None
 VLM_MIN_FREE_RAM_MB = 5120       # Mínimo de 5 GB livres exigidos para carregar o VLM + mmproj
 VLM_CTX = 8192                   # Janela de contexto multimodal para suportar tokens de imagem + saída
 ROUTER_BLOCK_CONF = 80.0         # Limiar de confiança média do bloco abaixo do qual o bloco é enviado ao VLM
@@ -121,10 +122,7 @@ TOOL_GROUPS = [
     ("Análise Documental", ["tables", "auditner"]),
 ]
 
-AVAILABLE_VLM_MODELS = [
-    ("NuExtract3 Q5_K_M", "models/NuExtract3-Q5_K_M.gguf"),
-    ("Qwen3-VL 4B", "models/4B.gguf"),
-]
+AVAILABLE_VLM_MODELS: List[Tuple[str, str]] = []
 
 SUPPORTED_IMAGE_EXTENSIONS: Tuple[str, ...] = (
     ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"
@@ -142,10 +140,24 @@ def get_available_vlm_models() -> List[Tuple[str, str]]:
     """Retorna dinamicamente os modelos VLM disponíveis na pasta models/ (Auto-Discovery)."""
     try:
         from src.engines.model_discovery import discover_vlm_models
-        models = discover_vlm_models(MODELS_DIR)
-        return models if models else AVAILABLE_VLM_MODELS
+        return discover_vlm_models(MODELS_DIR)
     except Exception:
-        return AVAILABLE_VLM_MODELS
+        return []
+
+
+def get_default_vlm_model_path() -> Optional[Path]:
+    """Retorna o caminho do primeiro modelo VLM válido descoberto em models/, ou None se vazio."""
+    models = get_available_vlm_models()
+    if not models:
+        return None
+    first_rel = models[0][1]
+    cand_base = BASE_DIR / first_rel
+    if cand_base.is_file():
+        return cand_base
+    cand_models = MODELS_DIR / Path(first_rel).name
+    if cand_models.is_file():
+        return cand_models
+    return cand_base
 
 
 def resolve_model_path(model_path: Optional[Union[str, Path]] = None) -> Path:
@@ -154,7 +166,7 @@ def resolve_model_path(model_path: Optional[Union[str, Path]] = None) -> Path:
     Trata caminhos relativos a BASE_DIR ou apenas nomes de arquivo em MODELS_DIR.
     """
     if not model_path:
-        return VLM_MODEL_PATH
+        return get_default_vlm_model_path() or Path("")
 
     m_path = Path(model_path)
     if m_path.is_file():
@@ -176,27 +188,37 @@ def resolve_model_path(model_path: Optional[Union[str, Path]] = None) -> Path:
 
 
 def get_model_display_name(model_path: Optional[Union[str, Path]] = None) -> str:
-    """Retorna o nome amigável do modelo VLM para exibição na interface."""
+    """Retorna o nome real do modelo VLM para exibição na interface."""
     resolved = resolve_model_path(model_path)
-    name_lower = resolved.name.lower()
-    if "nuextract3" in name_lower:
-        return "NuExtract3 Q5_K_M"
-    if "4b" in name_lower or "qwen" in name_lower:
-        return "Qwen3-VL 4B"
-    return resolved.stem or "VLM Local"
+    if resolved and str(resolved) not in ("", ".") and resolved.stem:
+        return resolved.stem
+    if model_path:
+        stem = Path(str(model_path)).stem.strip()
+        if stem:
+            return stem
+    return "VLM Local"
 
 
 def resolve_tesseract_cmd() -> Optional[str]:
     """
     Resolve o caminho absoluto do executável do Tesseract OCR no sistema operacional.
     Verifica na seguinte ordem de precedência:
-      a) Variável de ambiente TESSERACT_CMD (se definida e o caminho existir);
-      b) shutil.which("tesseract");
-      c) C:\\Program Files\\Tesseract-OCR\\tesseract.exe;
-      d) C:\\Program Files (x86)\\Tesseract-OCR\\tesseract.exe;
-      e) str(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Programs" / "Tesseract-OCR" / "tesseract.exe").
+      a) Configuração do usuário em settings.tesseract_cmd_path (se definida e existente);
+      b) Variável de ambiente TESSERACT_CMD (se definida e o caminho existir);
+      c) shutil.which("tesseract");
+      d) C:\\Program Files\\Tesseract-OCR\\tesseract.exe;
+      e) C:\\Program Files (x86)\\Tesseract-OCR\\tesseract.exe;
+      f) str(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Programs" / "Tesseract-OCR" / "tesseract.exe").
     Retorna o primeiro caminho existente encontrado, ou None.
     """
+    try:
+        from src.config.settings import settings as _app_settings
+        cfg_tess = (getattr(_app_settings, "tesseract_cmd_path", "") or "").strip()
+        if cfg_tess and os.path.exists(cfg_tess):
+            return cfg_tess
+    except Exception:
+        pass
+
     env_cmd = os.environ.get("TESSERACT_CMD")
     if env_cmd and os.path.exists(env_cmd):
         return env_cmd
@@ -221,54 +243,70 @@ def resolve_mmproj_path(model_path: Optional[Union[str, Path]] = None) -> Path:
     """
     Resolve dinamicamente o projetor multimodal (mmproj) para o modelo especificado.
     Procura no mesmo diretório do modelo (ou em MODELS_DIR):
-      1. {stem}-mmproj-BF16.gguf (ex: NuExtract3-Q5_K_M-mmproj-BF16.gguf)
-      2. {stem}-mmproj.gguf (ex: 4B-mmproj.gguf)
-      3. {stem}*-mmproj*.gguf
-      4. Fallback seguro para VLM_MMPROJ_PATH
+      1. {stem}-mmproj-BF16.gguf / {stem}-mmproj.gguf / {stem}.mmproj.gguf / mmproj-{stem}.gguf
+      2. {stem}*mmproj*.gguf / mmproj*{stem}*.gguf
+      3. {prefix}*-mmproj*.gguf / mmproj*{prefix}*.gguf
+      4. Caminho esperado ({parent}/{stem}-mmproj.gguf) caso ausente
     """
     if not model_path:
-        return VLM_MMPROJ_PATH
+        default_m = get_default_vlm_model_path()
+        if not default_m:
+            return Path("")
+        m_path = default_m
+    else:
+        m_path = Path(model_path)
 
-    m_path = Path(model_path)
-    # Se o caminho for relativo ou apenas o nome do arquivo, procura em MODELS_DIR
+    # Se o caminho for relativo ou apenas o nome do arquivo, procura em BASE_DIR ou MODELS_DIR
     if not m_path.is_file():
-        if (MODELS_DIR / m_path.name).is_file():
+        if (BASE_DIR / m_path).is_file():
+            m_path = BASE_DIR / m_path
+        elif (MODELS_DIR / m_path.name).is_file():
             m_path = MODELS_DIR / m_path.name
         elif (MODELS_DIR / f"{m_path.name}.gguf").is_file():
             m_path = MODELS_DIR / f"{m_path.name}.gguf"
 
     parent = m_path.parent
     stem = m_path.stem
+    if not stem:
+        return Path("")
 
     dirs_to_check = [parent]
     if parent != MODELS_DIR and MODELS_DIR.is_dir():
         dirs_to_check.append(MODELS_DIR)
 
     for p_dir in dirs_to_check:
-        # 1. Candidato direto -mmproj-BF16.gguf
-        cand_bf16 = p_dir / f"{stem}-mmproj-BF16.gguf"
-        if cand_bf16.is_file():
-            return cand_bf16
+        if not p_dir.is_dir():
+            continue
+        # 1. Candidatos diretos
+        for cand in (
+            p_dir / f"{stem}-mmproj-BF16.gguf",
+            p_dir / f"{stem}-mmproj.gguf",
+            p_dir / f"{stem}.mmproj.gguf",
+            p_dir / f"mmproj-{stem}.gguf",
+        ):
+            if cand.is_file():
+                return cand
 
-        # 2. Candidato padrão {stem}-mmproj.gguf
-        cand_default = p_dir / f"{stem}-mmproj.gguf"
-        if cand_default.is_file():
-            return cand_default
-
-        # 3. Busca dinâmica por padrão {stem}*-mmproj*.gguf
+        # 2. Busca dinâmica por padrão com stem completo e por prefixo
         try:
-            if p_dir.is_dir():
-                matched = sorted(p_dir.glob(f"{stem}*-mmproj*.gguf"))
+            for pattern in (f"{stem}*mmproj*.gguf", f"mmproj*{stem}*.gguf"):
+                matched = sorted(p_dir.glob(pattern))
                 if matched and matched[0].is_file():
                     return matched[0]
-                base_prefix = stem.split("-")[0]
-                if base_prefix and base_prefix != stem:
-                    matched_prefix = sorted(p_dir.glob(f"{base_prefix}*-mmproj*.gguf"))
+            base_prefix = stem.split("-")[0]
+            if base_prefix and len(base_prefix) >= 2 and base_prefix != stem:
+                for pattern in (f"{base_prefix}*-mmproj*.gguf", f"mmproj*{base_prefix}*.gguf"):
+                    matched_prefix = sorted(p_dir.glob(pattern))
                     if matched_prefix and matched_prefix[0].is_file():
                         return matched_prefix[0]
         except Exception:
             pass
 
-    # 4. Fallback seguro para o mmproj padrão
-    return VLM_MMPROJ_PATH
+    # 3. Retorna o caminho esperado para o modelo específico caso não encontrado
+    target_dir = parent if parent.is_dir() else MODELS_DIR
+    return target_dir / f"{stem}-mmproj.gguf"
+
+
+VLM_MODEL_PATH = get_default_vlm_model_path()
+VLM_MMPROJ_PATH = resolve_mmproj_path(VLM_MODEL_PATH) if VLM_MODEL_PATH else None
 

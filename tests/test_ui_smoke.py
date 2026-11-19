@@ -811,10 +811,10 @@ def test_ocr_and_ai_page_selection_and_partial_export(tmp_path, qapp, monkeypatc
 
 def test_nuextract3_ui_controls_settings_migration_and_e2e_wiring(tmp_path, qapp, monkeypatch):
     """
-    11. Valida que todas as novas implementações do NuExtract3 aparecem claramente na UI:
-    - TOOLS_CATALOG, EmptyStage e HelpModal exibem NuExtract3;
-    - UserSettings.load() migra automaticamente selected_model_path legado para NuExtract3;
-    - OCROptionsWidget e AIOptionsWidget possuem AiStatusBox dinâmico, combo_model e chk_thinking no topo;
+    11. Valida descoberta dinâmica de quaisquer modelos GGUF, seleção sem nomes hardcoded e wiring E2E:
+    - TOOLS_CATALOG, EmptyStage e HelpModal exibem VLM local (sem obrigar nomes fixos de modelo);
+    - UserSettings.load() resolve automaticamente modelo inexistente para o primeiro modelo descoberto em models/;
+    - OCROptionsWidget e AIOptionsWidget possuem AiStatusBox dinâmico, combo_model com nome real e chk_thinking;
     - model_path e thinking_mode são propagados de ponta a ponta para OCR e Transcrição IA.
     """
     import json
@@ -824,38 +824,51 @@ def test_nuextract3_ui_controls_settings_migration_and_e2e_wiring(tmp_path, qapp
     initialize_database()
     seed_database()
 
-    # 1. Migração automática de settings.json legado
+    # Cria diretório models/ isolado com dois modelos arbitrários válidos (GGUF)
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    m1 = models_dir / "AlphaVLM-Q5_K_M.gguf"
+    p1 = models_dir / "AlphaVLM-Q5_K_M-mmproj.gguf"
+    m2 = models_dir / "BetaVision-Q8_0.gguf"
+    p2 = models_dir / "BetaVision-Q8_0-mmproj.gguf"
+    for f in (m1, p1, m2, p2):
+        f.write_bytes(b"GGUF\x00\x00\x00\x00")
+
+    monkeypatch.setattr("src.config.constants.BASE_DIR", tmp_path)
+    monkeypatch.setattr("src.config.constants.MODELS_DIR", models_dir)
+
+    # 1. Migração automática de settings.json com modelo ausente para o primeiro descoberto
     fake_settings_file = tmp_path / "legacy_settings.json"
     fake_settings_file.write_text(
         json.dumps({
-            "selected_model_path": "models/qwen2.5-vl-3b-q4_k_m.gguf",
-            "vlm_model_variant": "4B",
+            "selected_model_path": "models/modelo_inexistente.gguf",
+            "vlm_model_variant": "Antigo",
         }),
         encoding="utf-8",
     )
     monkeypatch.setattr("src.config.settings.SETTINGS_PATH", fake_settings_file)
     migrated = UserSettings.load()
-    assert migrated.selected_model_path == "models/NuExtract3-Q5_K_M.gguf"
-    assert migrated.vlm_model_variant == "NuExtract3"
+    assert migrated.selected_model_path == "models/AlphaVLM-Q5_K_M.gguf"
+    assert migrated.vlm_model_variant == "AlphaVLM-Q5_K_M"
     saved_disk = json.loads(fake_settings_file.read_text(encoding="utf-8"))
-    assert saved_disk["selected_model_path"] == "models/NuExtract3-Q5_K_M.gguf"
+    assert saved_disk["selected_model_path"] == "models/AlphaVLM-Q5_K_M.gguf"
 
-    # 2. Catálogo utiliza termo genérico VLM e HelpModal exibe NuExtract3
+    # 2. Catálogo utiliza termo genérico VLM e HelpModal menciona VLM local
     assert "VLM" in TOOLS_CATALOG["ocr"]["desc"]
     assert "VLM" in TOOLS_CATALOG["local-ai"]["desc"]
 
     help_dlg = HelpModal()
     try:
         sub_labels = [lbl.text() for lbl in help_dlg.findChildren(QLabel)]
-        assert any("NuExtract3" in t for t in sub_labels)
+        assert any("VLM" in t for t in sub_labels)
     finally:
         help_dlg.close()
 
     # 3. Verificação visual e funcional em OCROptionsWidget e AIOptionsWidget
     orig_model = settings.selected_model_path
     orig_variant = settings.vlm_model_variant
-    settings.selected_model_path = "models/NuExtract3-Q5_K_M.gguf"
-    settings.vlm_model_variant = "NuExtract3"
+    settings.selected_model_path = "models/AlphaVLM-Q5_K_M.gguf"
+    settings.vlm_model_variant = "AlphaVLM-Q5_K_M"
 
     pdf_test = tmp_path / "doc_e2e_vlm.pdf"
     doc = fitz.open()
@@ -879,8 +892,8 @@ def test_nuextract3_ui_controls_settings_migration_and_e2e_wiring(tmp_path, qapp
         assert hasattr(ocr_w, "lbl_status")
         assert hasattr(ocr_w, "combo_model")
         assert hasattr(ocr_w, "chk_thinking")
-        assert "NuExtract3" in ocr_w.lbl_status.text()
-        assert ocr_w.combo_model.currentData() == "models/NuExtract3-Q5_K_M.gguf"
+        assert "AlphaVLM-Q5_K_M" in ocr_w.lbl_status.text()
+        assert ocr_w.combo_model.currentData() == "models/AlphaVLM-Q5_K_M.gguf"
         assert ocr_w.chk_thinking.isVisible()
 
         captured_ocr_calls = []
@@ -908,28 +921,28 @@ def test_nuextract3_ui_controls_settings_migration_and_e2e_wiring(tmp_path, qapp
                 timer.stop()
         monkeypatch.setattr(ProgressModal, "exec", safe_exec)
 
-        # Submete OCR Híbrido com NuExtract3 (thinking_mode=True)
+        # Submete OCR Híbrido com AlphaVLM (thinking_mode=True)
         ocr_w.chk_thinking.setChecked(True)
         qapp.processEvents()
         win._run_ocr_task(ocr_w.get_options())
         qapp.processEvents()
         assert len(captured_ocr_calls) == 1
-        assert captured_ocr_calls[0]["model_path"] == "models/NuExtract3-Q5_K_M.gguf"
+        assert captured_ocr_calls[0]["model_path"] == "models/AlphaVLM-Q5_K_M.gguf"
         assert captured_ocr_calls[0]["thinking_mode"] is True
 
-        # Troca ao vivo para Qwen3-VL 4B (thinking_mode=False) e submete novamente
+        # Troca ao vivo para BetaVision-Q8_0 (thinking_mode=False) e submete novamente
         ocr_w.combo_model.setCurrentIndex(1)
         ocr_w.chk_thinking.setChecked(False)
         qapp.processEvents()
-        assert "Qwen3-VL 4B" in ocr_w.lbl_status.text()
+        assert "BetaVision-Q8_0" in ocr_w.lbl_status.text()
         opts_ocr = ocr_w.get_options()
-        assert opts_ocr["model_path"] == "models/4B.gguf"
+        assert opts_ocr["model_path"] == "models/BetaVision-Q8_0.gguf"
         assert opts_ocr["thinking_mode"] is False
 
         win._run_ocr_task(opts_ocr)
         qapp.processEvents()
         assert len(captured_ocr_calls) == 2
-        assert captured_ocr_calls[1]["model_path"] == "models/4B.gguf"
+        assert captured_ocr_calls[1]["model_path"] == "models/BetaVision-Q8_0.gguf"
         assert captured_ocr_calls[1]["thinking_mode"] is False
 
         # Abre Transcrição com IA
@@ -949,9 +962,9 @@ def test_nuextract3_ui_controls_settings_migration_and_e2e_wiring(tmp_path, qapp
 
         ai_w.reset_options()
         qapp.processEvents()
-        assert "NuExtract3" in ai_w.lbl_status.text()
+        assert "AlphaVLM-Q5_K_M" in ai_w.lbl_status.text()
         opts_ai = ai_w.get_options()
-        assert opts_ai["model_path"] == "models/NuExtract3-Q5_K_M.gguf"
+        assert opts_ai["model_path"] == "models/AlphaVLM-Q5_K_M.gguf"
         assert opts_ai["thinking_mode"] is False
     finally:
         settings.selected_model_path = orig_model
@@ -1137,7 +1150,7 @@ def test_left_sidebar_navigation_and_engine_health(qapp):
 
         # Validação com motores mockados para garantir branch warn/ok
         with patch("src.ui.components.left_sidebar.resolve_tesseract_cmd", return_value=None), \
-             patch("src.ui.components.left_sidebar.VLM_MODEL_PATH", None):
+             patch("src.ui.components.left_sidebar.get_available_vlm_models", return_value=[]):
             sidebar.refresh_engine_status()
             assert sidebar.lbl_tess_status.text() == "● Indisponível"
             assert sidebar.lbl_tess_status.property("status") == "warn"

@@ -144,7 +144,7 @@ class BatchProcessor:
         try:
             if tool_id == "ocr":
                 from src.config.settings import settings
-                is_locked = bool(getattr(settings, "strict_offline_lock", False))
+                is_locked = bool(getattr(settings, "strict_offline_lock", True))
                 vlm_adapter = None
                 if (not is_locked) and opts.get("ai_engine") == "api" and opts.get("mode") != "fast":
                     from src.engines.ocr.external_vlm_adapter import ExternalAPIOCRAdapter
@@ -163,11 +163,12 @@ class BatchProcessor:
                     mode=opts.get("mode", "hybrid"),
                     lang=opts.get("lang", "por"),
                     pdfa=opts.get("pdfa", True),
+                    acceleration=opts.get("acceleration") or getattr(settings, "vlm_acceleration", "auto"),
                     vlm=vlm_adapter,
                 )
             elif tool_id == "local-ai":
                 from src.config.settings import settings
-                is_locked = bool(getattr(settings, "strict_offline_lock", False))
+                is_locked = bool(getattr(settings, "strict_offline_lock", True))
                 is_api = (not is_locked) and (
                     opts.get("ai_engine") == "api"
                     or (opts.get("ai_engine") is None and getattr(settings, "ai_engine_type", "local") == "api")
@@ -205,6 +206,7 @@ class BatchProcessor:
                         input_path=str(file_path),
                         output_md_path=str(output_file),
                         thinking_mode=opts.get("thinking_mode", True),
+                        acceleration=opts.get("acceleration") or getattr(settings, "vlm_acceleration", "auto"),
                     )
             elif tool_id == "tables":
                 table_method = opts.get("method") or opts.get("table_method", "lattice")
@@ -239,20 +241,17 @@ class BatchProcessor:
                             add_total_sum_row=auto_sum,
                         )
             elif tool_id == "auditner":
+                raw_types = opts.get("ner_types")
+                if raw_types is None:
+                    raw_types = ["CPF", "CNPJ", "VALOR_BRL", "DATA"]
+                allowed_types = {
+                    ("VALOR_BRL" if t == "VALOR" else t) for t in raw_types
+                }
                 entities = AuditNER.scan_document(
                     file_path=str(file_path),
-                    allowed_types=opts.get("ner_types", ["CPF", "CNPJ", "VALOR", "DATA"]),
+                    allowed_types=allowed_types,
                 )
-                # Exporta entidades para planilha de auditoria
-                import openpyxl
-                wb = openpyxl.Workbook()
-                ws = wb.active
-                ws.title = "Entidades Mapeadas"
-                ws.append(["Tipo", "Valor Detectado", "Página", "Status Validação Módulo 11"])
-                for ent in entities:
-                    valido = "Válido" if getattr(ent, "is_valid", True) else "Inválido"
-                    ws.append([ent.entity_type, ent.text, ent.page_number, valido])
-                wb.save(str(output_file))
+                AuditNER.export_entities_to_excel(entities, str(output_file))
 
             duration_ms = int((time.time() - start_t) * 1000)
             return {
