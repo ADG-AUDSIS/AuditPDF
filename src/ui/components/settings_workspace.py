@@ -500,14 +500,14 @@ class SettingsWorkspace(QWidget):
         ctx_row.addStretch()
         param_layout.addLayout(ctx_row)
 
-        # Aceleração de Hardware (Automático GPU/CPU, Somente CPU, Somente GPU)
+        # Aceleração de Hardware (Automático GPU/CPU, Somente CPU, Priorizar GPU)
         accel_row = QHBoxLayout()
         accel_row.addWidget(QLabel("Aceleração de Hardware (VLM):", card))
         self.combo_accel = QComboBox(card)
         self.combo_accel.setObjectName("ComboVlmAcceleration")
         self.combo_accel.addItem("Automático (GPU se disponível, senão CPU)", "auto")
         self.combo_accel.addItem("Somente CPU", "cpu")
-        self.combo_accel.addItem("Somente GPU (CUDA)", "gpu")
+        self.combo_accel.addItem("Priorizar GPU (Vulkan / CUDA)", "gpu")
         self.combo_vlm_acceleration = self.combo_accel
 
         saved_accel = (getattr(settings, "vlm_acceleration", "auto") or "auto").strip().lower()
@@ -524,6 +524,7 @@ class SettingsWorkspace(QWidget):
         param_layout.addWidget(self.lbl_accel_status)
         self._update_accel_status_label()
         self.combo_accel.currentIndexChanged.connect(self._on_accel_changed)
+        self.combo_ctx.currentIndexChanged.connect(lambda _idx: self._update_accel_status_label())
 
         self.chk_thinking_default = QCheckBox("Thinking Mode ativo na IA local por padrão (temp=0.6)", card)
         self.chk_thinking_default.setChecked(bool(getattr(settings, "thinking_mode_default", True)))
@@ -623,28 +624,61 @@ class SettingsWorkspace(QWidget):
         """Atualiza o diagnóstico de reconhecimento automático de hardware (GPU vs CPU)."""
         if not hasattr(self, "lbl_accel_status"):
             return
-        from src.engines.local_ai_engine import VLMSession
+        from src.engines.local_ai_engine import VLMSession, format_gpu_backend_label
         selected = str(self.combo_accel.currentData() or "auto")
-        accel_mode, n_gpu_layers, gpu_ok = VLMSession.resolve_effective_acceleration(selected)
-        hw_detected = (
-            "GPU com offload disponível"
-            if gpu_ok
-            else "Somente CPU (GPU offload indisponível no ambiente)"
+        selected_ctx = int(self.combo_ctx.currentData() or getattr(settings, "vlm_ctx_size", 8192) or 8192)
+        diag = VLMSession.get_hardware_diagnostics()
+        plan = VLMSession.compute_adaptive_gpu_plan(
+            n_ctx=selected_ctx,
+            acceleration=selected,
+            diagnostics=diag,
         )
-        if accel_mode == "cpu":
-            effective_txt = "Executará em CPU (forçado)"
-        elif accel_mode == "gpu":
-            effective_txt = (
-                "Executará em GPU (n_gpu_layers=-1)"
-                if gpu_ok
-                else "GPU indisponível no ambiente; fallback para CPU"
+        accel_mode = str(plan["accel_mode"])
+        gpu_ok = bool(plan["gpu_supported"])
+        plan_layers = int(plan["n_gpu_layers"])
+        total_layers = plan.get("total_layers")
+        backend_label = format_gpu_backend_label(diag.get("backend"))
+        gpu_name = str(diag.get("selected_gpu_name") or diag.get("hardware_gpu_name") or "").strip()
+        vram_total = float(diag.get("vram_total_mb", 0.0) or 0.0)
+        vram_free = float(diag.get("vram_free_mb", 0.0) or 0.0)
+        vram_txt = (
+            f" ({vram_free / 1024.0:.1f} / {vram_total / 1024.0:.1f} GB VRAM)"
+            if vram_total > 0 and vram_free > 0
+            else (f" ({vram_total / 1024.0:.1f} GB VRAM)" if vram_total > 0 else "")
+        )
+
+        if gpu_ok:
+            hw_detected = (
+                f"{gpu_name}{vram_txt} [{backend_label}]"
+                if gpu_name
+                else f"GPU com offload disponível [{backend_label}]"
+            )
+        elif diag.get("binary_missing_gpu_support") and gpu_name:
+            hw_detected = (
+                f"{gpu_name}{vram_txt} detectada, porém llama-cpp-python está somente CPU "
+                "(reinstale o backend com suporte a GPU)"
             )
         else:
+            hw_detected = "Somente CPU (nenhuma GPU compatível detectada)"
+
+        if accel_mode == "cpu":
+            effective_txt = "Executará em CPU (forçado)"
+        elif not gpu_ok or plan_layers == 0:
             effective_txt = (
-                "Automático selecionou GPU (n_gpu_layers=-1)"
-                if n_gpu_layers != 0
+                "GPU indisponível no binário; fallback para CPU"
+                if accel_mode == "gpu"
                 else "Automático selecionou CPU"
             )
+        elif plan_layers == -1:
+            effective_txt = (
+                f"GPU offload total ({backend_label})"
+                if accel_mode == "gpu"
+                else f"Automático selecionou GPU — offload total ({backend_label})"
+            )
+        else:
+            layers_info = f"{plan_layers}/{total_layers} camadas" if total_layers else f"{plan_layers} camadas"
+            effective_txt = f"GPU offload adaptativo ({layers_info} na GPU via {backend_label})"
+
         self.lbl_accel_status.setText(f"Hardware detectado: {hw_detected} • Em uso: {effective_txt}")
 
     def _on_accel_changed(self, _index: int) -> None:

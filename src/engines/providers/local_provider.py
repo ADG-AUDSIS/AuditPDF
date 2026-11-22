@@ -8,7 +8,7 @@ from typing import List, Dict, Any, Optional, Tuple
 from pathlib import Path
 
 from src.engines.providers.base import BaseAIProvider
-from src.engines.local_ai_engine import VLMSession, VLMUnavailableError
+from src.engines.local_ai_engine import VLMSession, VLMUnavailableError, format_gpu_backend_label
 from src.config.constants import get_model_display_name, resolve_model_path
 
 logger = logging.getLogger("AuditPDF.LocalProvider")
@@ -48,7 +48,12 @@ class LocalAIProvider(BaseAIProvider):
         if avail.get("available", False):
             eff_dev = avail.get("effective_device")
             is_gpu = (eff_dev == "gpu") if eff_dev is not None else bool(avail.get("gpu_supported"))
-            gpu_str = "CUDA Acelerado" if is_gpu else "CPU"
+            if is_gpu:
+                backend_label = format_gpu_backend_label(avail.get("gpu_backend"))
+                gpu_name = str(avail.get("gpu_name", "") or "").strip()
+                gpu_str = f"{backend_label} Acelerado ({gpu_name})" if gpu_name else f"{backend_label} Acelerado"
+            else:
+                gpu_str = "CPU"
             return True, f"Modelo local pronto para inferência ({gpu_str})."
         return False, avail.get("reason", "Modelo ou dependências não disponíveis.")
 

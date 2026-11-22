@@ -87,12 +87,36 @@ exit /b 1
 :: -----------------------------------------------------------------------------
 :STEP_DEPS
 echo [4/6] Verificando dependencias Python...
+set "LLAMA_MODE=auto"
+if /i "%ARG1%"=="--cpu" set "LLAMA_MODE=cpu"
+if /i "%ARG1%"=="--gpu" set "LLAMA_MODE=vulkan"
+if /i "%ARG1%"=="--vulkan" set "LLAMA_MODE=vulkan"
+if /i "%ARG1%"=="--cuda" set "LLAMA_MODE=cuda"
+
 if /i "%ARG1%"=="--reinstall" goto DO_INSTALL
+if /i "%ARG1%"=="--cpu" goto INSTALL_LLAMA_ONLY
+if /i "%ARG1%"=="--gpu" goto INSTALL_LLAMA_ONLY
+if /i "%ARG1%"=="--vulkan" goto INSTALL_LLAMA_ONLY
+if /i "%ARG1%"=="--cuda" goto INSTALL_LLAMA_ONLY
 if not exist ".venv\.installed" goto DO_INSTALL
 "%VENV_PY%" -c "import PySide6, fitz, cv2, pytesseract, openpyxl, pydantic, psutil, docx, llama_cpp" >nul 2>&1
 if errorlevel 1 goto DO_INSTALL
 
-echo [OK] Dependencias ja instaladas. Use --reinstall se quiser atualizar.
+:: Descobre dinamicamente qualquer wheel local llama_cpp_python em resources\wheels\
+set "LOCAL_LLAMA_WHL="
+for %%F in ("resources\wheels\llama_cpp_python-*.whl") do set "LOCAL_LLAMA_WHL=%%~fF"
+
+:: Se o ambiente foi instalado antes com wheel CPU-only (sem escolha explicita --cpu) e ha Vulkan, migra 1x
+if exist ".venv\.llama_mode_cpu" goto DEPS_ALREADY_OK
+if not exist "%SystemRoot%\System32\vulkan-1.dll" goto DEPS_ALREADY_OK
+if not defined LOCAL_LLAMA_WHL goto DEPS_ALREADY_OK
+"%VENV_PY%" -c "import llama_cpp; raise SystemExit(0 if getattr(llama_cpp, 'llama_supports_gpu_offload', lambda: False)() else 1)" >nul 2>&1
+if not errorlevel 1 goto DEPS_ALREADY_OK
+echo [INFO] Atualizando llama-cpp-python para o pacote universal CPU + GPU Vulkan...
+goto INSTALL_LLAMA_ONLY
+
+:DEPS_ALREADY_OK
+echo [OK] Dependencias ja instaladas. Use --reinstall, --gpu, --cuda ou --cpu se quiser alterar o backend.
 goto DEPS_DONE
 
 :DO_INSTALL
@@ -103,18 +127,52 @@ echo Instalando dependencias principais do AuditPDF...
 "%VENV_PY%" -m pip install -e ".[dev]"
 if errorlevel 1 goto DEPS_ERR
 
+:INSTALL_LLAMA_ONLY
 echo Instalando motor de IA Local pre-compilado - llama-cpp-python...
-if exist "resources\wheels\llama_cpp_python-0.3.36-py3-none-win_amd64.whl" goto INSTALL_LOCAL_WHL
-"%VENV_PY%" -m pip install llama-cpp-python --prefer-binary --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+if /i "%LLAMA_MODE%"=="cpu" goto INSTALL_LLAMA_CPU
+if /i "%LLAMA_MODE%"=="cuda" goto INSTALL_LLAMA_CUDA
+
+:: Padrao universal: Vulkan (CPU + GPU NVIDIA/AMD/Intel) quando vulkan-1.dll existe no Windows
+if exist "%SystemRoot%\System32\vulkan-1.dll" goto INSTALL_LLAMA_VULKAN
+if /i "%LLAMA_MODE%"=="vulkan" goto INSTALL_LLAMA_VULKAN
+
+echo [INFO] Runtime Vulkan (vulkan-1.dll) ausente nesta estacao - instalando backend somente CPU.
+goto INSTALL_LLAMA_CPU
+
+:INSTALL_LLAMA_VULKAN
+if exist ".venv\.llama_mode_cpu" del /q ".venv\.llama_mode_cpu" >nul 2>&1
+if defined LOCAL_LLAMA_WHL goto INSTALL_LLAMA_VULKAN_LOCAL
+echo [INFO] Baixando wheel pre-compilado Vulkan - CPU + GPU...
+"%VENV_PY%" -m pip install --force-reinstall --upgrade-strategy only-if-needed llama-cpp-python --prefer-binary --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/vulkan
 goto CHECK_LLAMA
 
-:INSTALL_LOCAL_WHL
-"%VENV_PY%" -m pip install "resources\wheels\llama_cpp_python-0.3.36-py3-none-win_amd64.whl"
+:INSTALL_LLAMA_VULKAN_LOCAL
+echo [INFO] Instalando wheel local universal CPU + GPU Vulkan: %LOCAL_LLAMA_WHL%
+"%VENV_PY%" -m pip install --force-reinstall --upgrade-strategy only-if-needed "%LOCAL_LLAMA_WHL%"
+goto CHECK_LLAMA
+
+:INSTALL_LLAMA_CUDA
+if exist ".venv\.llama_mode_cpu" del /q ".venv\.llama_mode_cpu" >nul 2>&1
+:: Detecta automaticamente o indice CUDA compativel com a compute capability da GPU NVIDIA
+set "CUDA_INDEX=%AUDITPDF_CUDA_INDEX%"
+if defined CUDA_INDEX goto CUDA_INDEX_READY
+for /f "usebackq delims=" %%C in (`"%VENV_PY%" -c "from src.utils.system_info import detect_gpu_hardware; cap=detect_gpu_hardware(True).get('compute_cap',''); v=float(cap) if cap else 0.0; print('cu130' if v>=7.5 else 'cu124')" 2^>nul`) do set "CUDA_INDEX=%%C"
+:CUDA_INDEX_READY
+if not defined CUDA_INDEX set "CUDA_INDEX=cu124"
+echo [INFO] Instalando backend NVIDIA CUDA opcional (%CUDA_INDEX%)...
+if /i "%CUDA_INDEX%"=="cu124" "%VENV_PY%" -m pip install nvidia-cuda-runtime-cu12 nvidia-cublas-cu12 >nul 2>&1
+"%VENV_PY%" -m pip install --force-reinstall --upgrade-strategy only-if-needed llama-cpp-python --prefer-binary --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/%CUDA_INDEX%
+goto CHECK_LLAMA
+
+:INSTALL_LLAMA_CPU
+echo [INFO] Instalando backend somente CPU - llama-cpp-python...
+"%VENV_PY%" -m pip install --force-reinstall --upgrade-strategy only-if-needed llama-cpp-python --prefer-binary --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+if /i "%ARG1%"=="--cpu" echo cpu > ".venv\.llama_mode_cpu"
+goto CHECK_LLAMA
 
 :CHECK_LLAMA
-"%VENV_PY%" -c "import llama_cpp" >nul 2>&1
+"%VENV_PY%" -c "import llama_cpp; gpu=getattr(llama_cpp,'llama_supports_gpu_offload',lambda:False)(); print('[OK] llama-cpp-python', getattr(llama_cpp,'__version__',''), '| GPU offload:', gpu)"
 if errorlevel 1 echo [AVISO] llama-cpp-python nao instalado. O AuditPDF operara no Modo Rapido Tesseract.
-if not errorlevel 1 echo [OK] llama-cpp-python instalado com sucesso sem necessidade de CMake.
 
 echo ok > ".venv\.installed"
 echo [OK] Dependencias instaladas com sucesso.

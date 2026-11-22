@@ -70,8 +70,13 @@ O repositório inclui o script [`iniciar_auditpdf.bat`](iniciar_auditpdf.bat), q
 :: Verificar ambiente sem abrir a interface
 .\iniciar_auditpdf.bat --check
 
-:: Forçar reinstalação das dependências
+:: Forçar reinstalação das dependências (padrão universal CPU + GPU Vulkan)
 .\iniciar_auditpdf.bat --reinstall
+
+:: Alternar explicitamente o backend do motor de IA local (Vulkan, CUDA ou CPU puro)
+.\iniciar_auditpdf.bat --gpu
+.\iniciar_auditpdf.bat --cuda
+.\iniciar_auditpdf.bat --cpu
 
 :: Executar a suíte rápida de testes automatizados
 .\iniciar_auditpdf.bat --test
@@ -95,9 +100,9 @@ pip install -e ".[ai,dev]"
 python main.py
 ```
 
-> **Dica no Windows:** se a instalação do `llama-cpp-python` via `pip` tentar compilar do zero e falhar por ausência do CMake/Visual Studio Build Tools, utilize o pacote pré-compilado incluso no repositório:
+> **Dica no Windows:** se a instalação do `llama-cpp-python` via `pip` tentar compilar do zero e falhar por ausência do CMake/Visual Studio Build Tools, utilize o pacote pré-compilado universal (**CPU + GPU Vulkan** para NVIDIA, AMD e Intel) incluso no repositório:
 > ```powershell
-> pip install resources\wheels\llama_cpp_python-0.3.36-py3-none-win_amd64.whl
+> pip install resources\wheels\llama_cpp_python-0.3.37-py3-none-win_amd64.whl
 > ```
 
 ### 3. Configurando o Tesseract OCR 5

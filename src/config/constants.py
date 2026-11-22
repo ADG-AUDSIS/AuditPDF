@@ -44,6 +44,18 @@ VLM_MODEL_PATH: Optional[Path] = None  # Resolvido dinamicamente via Auto-Discov
 VLM_MMPROJ_PATH: Optional[Path] = None
 VLM_MIN_FREE_RAM_MB = 5120       # Mínimo de 5 GB livres exigidos para carregar o VLM + mmproj
 VLM_CTX = 8192                   # Janela de contexto multimodal para suportar tokens de imagem + saída
+
+# --- Parâmetros de Orçamento Adaptativo de GPU/VRAM (Universal Multi-Vendor) ---
+VLM_MIN_REAL_MODEL_MB = 10.0     # Abaixo disso trata-se de placeholder sintético de teste
+VLM_GPU_KV_BASE_MB = 650.0       # Estimativa de KV cache + compute buffer para janela de referência (VLM_CTX)
+VLM_GPU_KV_MIN_MB = 350.0        # Piso mínimo de reserva para compute buffers da GPU
+VLM_GPU_SAFETY_MARGIN_MB = 400.0 # Folga de segurança para driver gráfico / compositor do SO
+VLM_GPU_MMPROJ_OVERHEAD_RATIO = 1.15  # Fator de overhead para tensores do projetor visual na VRAM
+VLM_GPU_MIN_USABLE_VRAM_MB = 512.0    # VRAM útil mínima para justificar offload parcial
+VLM_GPU_FALLBACK_LAYER_ESTIMATE = 32  # Estimativa padrão quando o GGUF não informa block_count
+VLM_GPU_MIN_PARTIAL_LAYERS = 4        # Mínimo de camadas em offload parcial
+VLM_GPU_STEP_DOWN_RATIOS = (0.65, 0.35)  # Degraus proporcionais em fallback progressivo por OOM
+KNOWN_GPU_BACKENDS = ("vulkan", "cuda", "rocm", "metal", "sycl", "opencl")
 ROUTER_BLOCK_CONF = 80.0         # Limiar de confiança média do bloco abaixo do qual o bloco é enviado ao VLM
 ROUTER_LOW_WORD_CONF = 60.0      # Limiar de confiança individual de palavra considerada incerta
 ROUTER_LOW_WORD_RATIO = 0.15     # Proporção máxima de palavras incertas antes de enviar o bloco ao VLM

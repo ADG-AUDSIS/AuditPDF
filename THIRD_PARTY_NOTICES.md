@@ -89,7 +89,7 @@ As dependências abaixo são instaladas via `pip` ao configurar ou empacotar o A
 - **Mantenedores:** Andrei Betlen (`llama-cpp-python`) / Georgi Gerganov e contribuidores (`llama.cpp`)
 - **Licença (SPDX):** `MIT`
 - **Repositório:** <https://github.com/abetlen/llama-cpp-python>
-- **Uso no Projeto:** Inferência local em CPU/GPU de modelos de visão e linguagem em formato GGUF. Para facilitar a instalação no Windows x64 sem compilador C++, o repositório inclui o pacote binário pré-compilado em [`resources/wheels/llama_cpp_python-0.3.36-py3-none-win_amd64.whl`](resources/wheels/llama_cpp_python-0.3.36-py3-none-win_amd64.whl), redistribuído sob os mesmos termos da licença MIT original.
+- **Uso no Projeto:** Inferência local em CPU/GPU (Vulkan/CUDA) de modelos de visão e linguagem em formato GGUF. Para facilitar a instalação no Windows x64 sem compilador C++, o repositório inclui o pacote binário pré-compilado universal (CPU + GPU Vulkan) em [`resources/wheels/llama_cpp_python-0.3.37-py3-none-win_amd64.whl`](resources/wheels/llama_cpp_python-0.3.37-py3-none-win_amd64.whl), redistribuído sob os mesmos termos da licença MIT original.
 
 ---
 

@@ -561,4 +561,313 @@ class TestVlmHardwareAccelerationDetection:
         # Primeiro tentou GPU (-1) e fez fallback automático para CPU (0)
         assert llama_calls == [-1, 0]
 
+    def test_read_gguf_layer_count_parses_block_count(self, tmp_path):
+        """read_gguf_layer_count extrai <arch>.block_count de GGUF estrutural (mesmo após arrays longos) e compacto."""
+        import struct
+        from src.engines.local_ai_engine import read_gguf_layer_count, format_gpu_backend_label
+
+        # 1. GGUF v3 estrutural completo com string e array antes de block_count
+        struct_gguf = tmp_path / "structural.gguf"
+        k1 = b"general.architecture"
+        v1 = b"qwen35"
+        k2 = b"tokenizer.ggml.tokens"
+        k3 = b"qwen35.block_count"
+        parts = [
+            b"GGUF",
+            struct.pack("<IQQ", 3, 0, 3),  # version=3, tensors=0, kv_count=3
+            # KV 1: string
+            struct.pack("<Q", len(k1)), k1, struct.pack("<IQ", 8, len(v1)), v1,
+            # KV 2: array de 500 uint32 (simula metadado longo antes de block_count)
+            struct.pack("<Q", len(k2)), k2, struct.pack("<IIQ", 9, 4, 500), b"\x00" * (500 * 4),
+            # KV 3: block_count = 33
+            struct.pack("<Q", len(k3)), k3, struct.pack("<II", 4, 33),
+        ]
+        struct_gguf.write_bytes(b"".join(parts))
+        assert read_gguf_layer_count(struct_gguf) == 33
+
+        # 2. Cabeçalho compacto (fallback)
+        fake_gguf = tmp_path / "model.gguf"
+        payload = b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + b"qwen35.block_count" + struct.pack("<II", 4, 33)
+        fake_gguf.write_bytes(payload)
+        assert read_gguf_layer_count(fake_gguf) == 33
+
+        # 3. Arquivo não-GGUF
+        non_gguf = tmp_path / "not_gguf.bin"
+        non_gguf.write_bytes(b"NOT_A_GGUF_HEADER_AT_ALL_00000000")
+        assert read_gguf_layer_count(non_gguf) is None
+
+        # 4. Formatação universal de rótulos de backend GPU
+        assert format_gpu_backend_label("vulkan") == "VULKAN"
+        assert format_gpu_backend_label("cuda") == "CUDA"
+        assert format_gpu_backend_label("rocm") == "ROCM"
+        assert format_gpu_backend_label("metal") == "METAL"
+        assert format_gpu_backend_label("sycl") == "SYCL"
+        assert format_gpu_backend_label("cpu") == "GPU"
+        assert format_gpu_backend_label("") == "GPU"
+
+    def test_hardware_diagnostics_prioritizes_discrete_gpu_and_detects_cpu_only_binary(self, monkeypatch):
+        """Prioriza GPU discreta sobre iGPU integrada e sinaliza binário CPU-only quando há GPU física."""
+        monkeypatch.setattr(VLMSession, "detect_gpu_support", classmethod(lambda cls: True))
+        monkeypatch.setattr(VLMSession, "detect_gpu_backend", classmethod(lambda cls: "vulkan"))
+        monkeypatch.setattr(
+            VLMSession,
+            "detect_gpu_devices",
+            staticmethod(
+                lambda: [
+                    {
+                        "gpu_index": 0,
+                        "ggml_index": 0,
+                        "name": "Vulkan0",
+                        "description": "Intel(R) HD Graphics 630",
+                        "backend": "vulkan",
+                        "is_discrete": False,
+                        "dev_type": 2,
+                        "vram_free_mb": 7400.0,
+                        "vram_total_mb": 8126.0,
+                    },
+                    {
+                        "gpu_index": 1,
+                        "ggml_index": 1,
+                        "name": "Vulkan1",
+                        "description": "NVIDIA GeForce GTX 1050 Ti",
+                        "backend": "vulkan",
+                        "is_discrete": True,
+                        "dev_type": 1,
+                        "vram_free_mb": 3618.0,
+                        "vram_total_mb": 4219.0,
+                    },
+                ]
+            ),
+        )
+        monkeypatch.setattr(
+            "src.utils.system_info.detect_gpu_hardware",
+            lambda force_refresh=False: {
+                "has_gpu": True,
+                "has_discrete_gpu": True,
+                "vendor": "nvidia",
+                "name": "NVIDIA GeForce GTX 1050 Ti",
+                "vram_total_mb": 4096.0,
+                "vram_free_mb": 4000.0,
+                "vulkan_dll_present": True,
+                "gpus": [],
+            },
+        )
+
+        diag = VLMSession.get_hardware_diagnostics()
+        assert diag["gpu_supported"] is True
+        assert diag["backend"] == "vulkan"
+        # Em híbrido iGPU + 1 dGPU, llama.cpp filtra a iGPU e indexa a dGPU como 0
+        assert diag["multi_gpu_detected"] is False
+        assert diag["selected_gpu_index"] == 0
+        assert diag["selected_gpu_name"] == "NVIDIA GeForce GTX 1050 Ti"
+        assert diag["selected_gpu_is_discrete"] is True
+        assert diag["binary_missing_gpu_support"] is False
+
+        # Cenário com GPU física presente, porém binário llama_cpp somente CPU
+        monkeypatch.setattr(VLMSession, "detect_gpu_support", classmethod(lambda cls: False))
+        diag_cpu = VLMSession.get_hardware_diagnostics()
+        assert diag_cpu["gpu_supported"] is False
+        assert diag_cpu["hardware_gpu_detected"] is True
+        assert diag_cpu["binary_missing_gpu_support"] is True
+        assert diag_cpu["hardware_gpu_name"] == "NVIDIA GeForce GTX 1050 Ti"
+
+    def test_compute_adaptive_gpu_plan_partial_4gb_vs_full_12gb_vs_cpu(self, tmp_path, monkeypatch):
+        """Calcula offload parcial seguro em GPU 4 GB, offload total em 12 GB e CPU=0 em modo cpu."""
+        from pathlib import Path
+
+        model_file = tmp_path / "NuExtract3-Q5_K_M.gguf"
+        mmproj_file = tmp_path / "NuExtract3-Q5_K_M-mmproj-BF16.gguf"
+        model_file.write_bytes(b"GGUF")
+        mmproj_file.write_bytes(b"GGUF")
+
+        # Simula tamanhos reais (3015 MB LLM + 644 MB mmproj) e 33 camadas sem alocar GBs em disco
+        orig_stat = Path.stat
+
+        class FakeStat:
+            def __init__(self, real_stat, size_bytes):
+                self._real = real_stat
+                self.st_size = size_bytes
+                self.st_mode = real_stat.st_mode
+
+            def __getattr__(self, item):
+                return getattr(self._real, item)
+
+        def fake_stat(self, *args, **kwargs):
+            st = orig_stat(self, *args, **kwargs)
+            if self == model_file:
+                return FakeStat(st, int(3015 * 1024 * 1024))
+            if self == mmproj_file:
+                return FakeStat(st, int(644 * 1024 * 1024))
+            return st
+
+        monkeypatch.setattr(Path, "stat", fake_stat)
+        monkeypatch.setattr("src.engines.local_ai_engine.read_gguf_layer_count", lambda _p: 33)
+        monkeypatch.setattr(VLMSession, "detect_gpu_support", classmethod(lambda cls: True))
+
+        # 1. GPU 4 GB (3618 MB livres — perfil GTX 1050 Ti) com multi-GPU
+        diag_4gb = {
+            "gpu_supported": True,
+            "backend": "vulkan",
+            "multi_gpu_detected": True,
+            "selected_gpu_index": 1,
+            "selected_gpu_name": "NVIDIA GeForce GTX 1050 Ti",
+            "vram_free_mb": 3618.0,
+            "vram_total_mb": 4219.0,
+        }
+        plan_4gb = VLMSession.compute_adaptive_gpu_plan(
+            model_path=model_file,
+            mmproj_path=mmproj_file,
+            n_ctx=8192,
+            acceleration="auto",
+            diagnostics=diag_4gb,
+        )
+        assert plan_4gb["offload_mode"] == "partial"
+        assert 4 <= plan_4gb["n_gpu_layers"] < 33
+        assert plan_4gb["mmproj_use_gpu"] is False
+        assert plan_4gb["main_gpu"] == 1
+        assert plan_4gb["use_explicit_gpu_selection"] is True
+        assert plan_4gb["step_down_candidates"][-1] == 0
+
+        # Com janela menor (4096 tokens), deve alocar mais camadas na GPU do que em 16384 tokens
+        plan_4gb_small_ctx = VLMSession.compute_adaptive_gpu_plan(
+            model_path=model_file,
+            mmproj_path=mmproj_file,
+            n_ctx=4096,
+            acceleration="auto",
+            diagnostics=diag_4gb,
+        )
+        plan_4gb_large_ctx = VLMSession.compute_adaptive_gpu_plan(
+            model_path=model_file,
+            mmproj_path=mmproj_file,
+            n_ctx=16384,
+            acceleration="auto",
+            diagnostics=diag_4gb,
+        )
+        assert plan_4gb_small_ctx["n_gpu_layers"] > plan_4gb_large_ctx["n_gpu_layers"]
+
+        # 2. GPU 12 GB (11000 MB livres) -> offload total com mmproj na GPU
+        diag_12gb = dict(diag_4gb, vram_free_mb=11000.0, vram_total_mb=12288.0, multi_gpu_detected=False, selected_gpu_index=0)
+        plan_12gb = VLMSession.compute_adaptive_gpu_plan(
+            model_path=model_file,
+            mmproj_path=mmproj_file,
+            n_ctx=8192,
+            acceleration="auto",
+            diagnostics=diag_12gb,
+        )
+        assert plan_12gb["offload_mode"] == "full"
+        assert plan_12gb["n_gpu_layers"] == -1
+        assert plan_12gb["mmproj_use_gpu"] is True
+
+        # 3. Modo CPU explícito -> tudo em CPU (incluindo mmproj_use_gpu=False)
+        plan_cpu = VLMSession.compute_adaptive_gpu_plan(
+            model_path=model_file,
+            mmproj_path=mmproj_file,
+            n_ctx=8192,
+            acceleration="cpu",
+            diagnostics=diag_12gb,
+        )
+        assert plan_cpu["offload_mode"] == "cpu"
+        assert plan_cpu["n_gpu_layers"] == 0
+        assert plan_cpu["mmproj_use_gpu"] is False
+
+    def test_vlm_session_passes_use_gpu_to_handler_and_step_down_on_oom(self, tmp_path, monkeypatch):
+        """VLMSession respeita use_gpu no MTMDChatHandler, passa main_gpu e faz step-down em OOM."""
+        import sys
+        import types
+
+        model_file = tmp_path / "fake_model.gguf"
+        mmproj_file = tmp_path / "fake_mmproj.gguf"
+        model_file.write_bytes(b"gguf")
+        mmproj_file.write_bytes(b"mmproj")
+
+        handler_use_gpu_calls = []
+        llama_calls = []
+
+        class FakeHandler:
+            def __init__(self, clip_model_path, verbose=False, use_gpu=True):
+                handler_use_gpu_calls.append(use_gpu)
+
+        class FakeLlama:
+            def __init__(self, **kwargs):
+                llama_calls.append((kwargs.get("n_gpu_layers"), kwargs.get("main_gpu"), kwargs.get("split_mode")))
+                if kwargs.get("n_gpu_layers", 0) > 15:
+                    raise RuntimeError("Vulkan OOM")
+
+            def create_chat_completion(self, *args, **kwargs):
+                return {"choices": [{"message": {"content": "ok"}}]}
+
+        fake_llama_mod = types.ModuleType("llama_cpp")
+        fake_llama_mod.Llama = FakeLlama
+        fake_llama_mod.llama_backend_init = lambda: None
+        fake_llama_mod.llama_supports_gpu_offload = lambda: True
+
+        fake_chat_fmt = types.ModuleType("llama_cpp.llama_chat_format")
+        fake_chat_fmt.MTMDChatHandler = FakeHandler
+
+        monkeypatch.setitem(sys.modules, "llama_cpp", fake_llama_mod)
+        monkeypatch.setitem(sys.modules, "llama_cpp.llama_chat_format", fake_chat_fmt)
+
+        # 1. Step-down: 26 (falha) -> 16 (falha) -> 9 (sucesso) com main_gpu=1
+        monkeypatch.setattr(
+            VLMSession,
+            "compute_adaptive_gpu_plan",
+            classmethod(
+                lambda cls, **kw: {
+                    "accel_mode": "auto",
+                    "gpu_supported": True,
+                    "backend": "vulkan",
+                    "n_gpu_layers": 26,
+                    "mmproj_use_gpu": False,
+                    "main_gpu": 1,
+                    "split_mode": 0,
+                    "use_explicit_gpu_selection": True,
+                    "offload_mode": "partial",
+                    "total_layers": 33,
+                    "vram_free_mb": 3618.0,
+                    "gpu_name": "NVIDIA GeForce GTX 1050 Ti",
+                    "step_down_candidates": [26, 16, 9, 0],
+                }
+            ),
+        )
+
+        with VLMSession(model_path=model_file, mmproj_path=mmproj_file, acceleration="auto", require_available_ram=False) as s:
+            assert s.active_gpu_layers == 9
+            assert s.active_gpu_backend == "vulkan"
+            assert s.active_gpu_name == "NVIDIA GeForce GTX 1050 Ti"
+
+        assert handler_use_gpu_calls == [False]
+        assert llama_calls == [(26, 1, 0), (16, 1, 0), (9, 1, 0)]
+
+        # 2. Modo CPU explícito deve passar use_gpu=False ao MTMDChatHandler
+        handler_use_gpu_calls.clear()
+        llama_calls.clear()
+        monkeypatch.setattr(
+            VLMSession,
+            "compute_adaptive_gpu_plan",
+            classmethod(
+                lambda cls, **kw: {
+                    "accel_mode": "cpu",
+                    "gpu_supported": True,
+                    "backend": "cpu",
+                    "n_gpu_layers": 0,
+                    "mmproj_use_gpu": False,
+                    "main_gpu": 0,
+                    "split_mode": 0,
+                    "use_explicit_gpu_selection": False,
+                    "offload_mode": "cpu",
+                    "total_layers": 33,
+                    "vram_free_mb": 3618.0,
+                    "gpu_name": "",
+                    "step_down_candidates": [0],
+                }
+            ),
+        )
+        with VLMSession(model_path=model_file, mmproj_path=mmproj_file, acceleration="cpu", require_available_ram=False) as s_cpu:
+            assert s_cpu.active_gpu_layers == 0
+            assert s_cpu.active_gpu_backend == "cpu"
+
+        assert handler_use_gpu_calls == [False]
+        assert llama_calls == [(0, None, None)]
+
+
 

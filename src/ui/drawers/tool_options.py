@@ -23,7 +23,7 @@ from src.config.secrets import get_api_key, set_api_key
 from src.engines.providers.api_provider import ExternalAPIProvider, normalize_model_name
 from src.ui.components.icon_provider import IconProvider
 from src.db.repository import get_all_prompt_rules, toggle_prompt_rule
-from src.engines.local_ai_engine import VLMSession
+from src.engines.local_ai_engine import VLMSession, format_gpu_backend_label
 
 
 class SegmentedButtonGroup(QFrame):
@@ -432,10 +432,16 @@ class BaseToolOptionsWidget(QWidget):
             if avail.get("available", False):
                 eff_dev = avail.get("effective_device")
                 accel_mode = avail.get("acceleration", accel_pref)
+                gpu_name = str(avail.get("gpu_name", "") or "").strip()
+                offload_mode = str(avail.get("offload_mode", "") or "")
                 if eff_dev == "gpu" or (eff_dev is None and avail.get("gpu_supported") and accel_mode != "cpu"):
-                    raw_gpu_txt = "GPU detectada (CUDA acelerado)"
+                    backend_lbl = format_gpu_backend_label(avail.get("gpu_backend"))
+                    mode_lbl = "offload adaptativo" if offload_mode == "partial" else f"{backend_lbl} acelerado"
+                    raw_gpu_txt = f"GPU {gpu_name} ({mode_lbl})" if gpu_name else f"GPU detectada ({mode_lbl})"
                 elif accel_mode == "cpu":
                     raw_gpu_txt = "Somente CPU"
+                elif avail.get("binary_missing_gpu_support") and gpu_name:
+                    raw_gpu_txt = f"CPU (GPU {gpu_name} detectada, porém backend atual é CPU-only)"
                 else:
                     raw_gpu_txt = "Apenas CPU (sem GPU dedicada)"
                 gpu_txt = html.escape(raw_gpu_txt)
@@ -736,7 +742,7 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         self.combo_accel = QComboBox()
         self.combo_accel.addItem("Automático (GPU se disponível, senão CPU)", "auto")
         self.combo_accel.addItem("Somente CPU", "cpu")
-        self.combo_accel.addItem("GPU (CUDA)", "gpu")
+        self.combo_accel.addItem("GPU (Vulkan / CUDA)", "gpu")
         saved_accel = (getattr(settings, "vlm_acceleration", "auto") or "auto").strip().lower()
         accel_idx = self.combo_accel.findData(saved_accel)
         if accel_idx >= 0:
