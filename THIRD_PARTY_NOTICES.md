@@ -1,169 +1,135 @@
-# Avisos e Licenças de Terceiros — AuditPDF
+# AuditPDF — Avisos Legais, Licença e Componentes de Terceiros
 
-O **AuditPDF** incorpora, interage ou oferece suporte opcional a bibliotecas de código aberto, fontes tipográficas, ícones vetoriais, ferramentas de empacotamento e modelos de inteligência artificial desenvolvidos por terceiros. Este documento consolida os avisos de direitos autorais, licenças (identificadores SPDX) e observações de conformidade aplicáveis à distribuição pública do repositório oficial.
+## 1. Sobre o AuditPDF
+
+O **AuditPDF** é uma aplicação desktop de código aberto para leitura inteligente (OCR híbrido com Tesseract 5 e IA local opcional), transcrição estruturada em Markdown, extração de tabelas para planilhas Excel calculáveis e identificação/tarjamento de dados sensíveis (AuditNER & LGPD), desenvolvida pela equipe técnica da **AUDSIS-ADG-SUBAC / Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)**.
+
+Este documento reúne o aviso legal, a licença principal do software e a relação de bibliotecas, motores, fontes, ícones, ferramentas e modelos opcionais de terceiros utilizados ou suportados pelo projeto.
 
 ---
 
-## 1. Licença Principal e Escopo Público do AuditPDF
+## 2. Aviso Legal / Disclaimer
 
-- **Software:** AuditPDF
-- **Titular Original dos Direitos Autorais:** Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)
-- **Licença:** **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)**
+- O programa é licenciado sob a GNU Affero General Public License versão 3 ou posterior (GNU AGPL v3+) e fornecido “como está”, sem qualquer garantia de qualidade, funcionalidade, disponibilidade, segurança ou compatibilidade;
+- O uso do programa é por conta e risco do usuário, que assume toda a responsabilidade pelos resultados e consequências do uso do software, isentando os desenvolvedores e outros contribuidores de qualquer responsabilidade legal ou moral;
+- O usuário deve respeitar os direitos e deveres que a licença GNU AGPL v3+ lhe confere, bem como os direitos autorais e a privacidade de terceiros;
+- O usuário deve zelar pela segurança das informações geradas pelo programa, especialmente aquelas produzidas pelas ferramentas de OCR, transcrição por IA, extração de tabelas e tarjamento, que podem violar direitos autorais, perder dados, gerar resultados imprecisos ou ainda invadir a privacidade de terceiros;
+- O usuário não deve utilizar o programa para fins ilícitos ou prejudiciais;
+- O usuário do programa está sujeito às leis e normas internacionais que versam sobre a proteção aos dados pessoais e, se for brasileiro ou estiver em território brasileiro, está sujeito à legislação brasileira, especialmente à Lei Geral de Proteção de Dados Pessoais (LGPD), Lei nº 13.709, de 14 de agosto de 2018, que dispõe sobre o tratamento de dados pessoais, inclusive nos meios digitais, por pessoa natural ou por pessoa jurídica de direito público ou privado, com o objetivo de proteger os direitos fundamentais de liberdade e de privacidade e o livre desenvolvimento da personalidade da pessoa natural;
+- Ao utilizar o AuditPDF, o usuário concorda em respeitar os princípios, os direitos e as obrigações previstos nas leis e normas internacionais que versam sobre a proteção aos dados pessoais e na LGPD, bem como as normas e as orientações da Autoridade Nacional de Proteção de Dados (ANPD), órgão responsável no Brasil por fiscalizar e aplicar sanções pelo descumprimento da lei;
+- O usuário do AuditPDF deve estar ciente das disposições das leis e normas que versam sobre a proteção aos dados pessoais no seu país e, no caso do Brasil, ciente da LGPD e das responsabilidades que ela impõe aos agentes de tratamento de dados pessoais, como o controlador, o operador e o encarregado. O usuário do programa deve obter o consentimento livre, informado e inequívoco do titular dos dados pessoais, sempre que necessário, para realizar o tratamento dos dados, respeitando a finalidade, a adequação, a necessidade, a transparência e a segurança dos dados;
+- O usuário brasileiro do AuditPDF deve comunicar à ANPD e ao titular dos dados pessoais qualquer incidente de segurança que possa acarretar risco ou dano relevante aos titulares, bem como adotar medidas para mitigar os efeitos do incidente;
+- O usuário do AuditPDF de fora do território brasileiro, e que não mantenha relações com o Brasil, deve comunicar ao órgão governamental do seu país, responsável em receber informações sobre incidentes com dados pessoais, e ao titular dos dados pessoais, qualquer incidente de segurança que possa acarretar risco ou dano relevante aos titulares, bem como adotar medidas para mitigar os efeitos do incidente; e
+- Por fim, o usuário do programa deve estar atento às sanções administrativas previstas nas leis e normas do seu país e, em se tratando do Brasil, deve estar atento às sanções administrativas previstas na LGPD, que podem variar desde advertências até multas de até 2% do faturamento anual da organização* no Brasil, limitado a R$ 50 milhões por infração.
+
+**Nota:** Entende-se por organização qualquer pessoa jurídica de direito público ou privado que realize o tratamento de dados pessoais no Brasil, independentemente do país onde esteja localizada a sede ou o estabelecimento responsável pelo tratamento.
+
+---
+
+## 3. Licença do AuditPDF
+
+```text
+Copyright (C) 2026 AUDSIS-ADG-SUBAC-Controladoria Geral do Município | Prefeitura da Cidade do Rio de Janeiro
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+```
+
+- **Identificador SPDX:** `AGPL-3.0-or-later`
 - **Texto Integral:** [`LICENSE`](LICENSE)
-
-**Disponibilidade Pública Irrestrita:** O código-fonte do AuditPDF é software livre aberto ao público em geral. Qualquer pessoa física, órgão público, empresa, pesquisador ou instituição que obtiver o projeto a partir do repositório oficial pode executar, estudar, modificar e redistribuir o software livremente, respeitando as condições de reciprocidade (*copyleft*) e preservação de avisos da GNU AGPL v3+.
-
-**Marcas e Símbolos Oficiais:** Nos termos da Seção 7(e) da GNU AGPL v3, a licença do código-fonte não concede autorização para uso dos brasões, logotipos ou marcas institucionais oficiais da Prefeitura da Cidade do Rio de Janeiro ou da CGM-Rio (como os ativos em `resources/branding/`) para promover ou endossar versões derivadas distribuídas por terceiros.
+- **Uso Público Irrestrito:** O código-fonte do AuditPDF é software livre aberto ao público em geral. Qualquer pessoa física, órgão público, empresa, pesquisador ou instituição que obtiver o projeto pode executar, estudar, modificar e redistribuir o software livremente, respeitando as condições de reciprocidade (*copyleft*) e preservação de avisos da GNU AGPL v3+.
+- **Aviso de Marcas e Símbolos Oficiais (GNU AGPL v3, Seção 7(e)):** A licença do código-fonte não concede autorização para uso dos brasões, emblemas, marcas comerciais ou logotipos institucionais oficiais da Prefeitura da Cidade do Rio de Janeiro ou da CGM-Rio (incluindo os ativos em `resources/branding/`) para promover ou endossar versões derivadas distribuídas por terceiros.
 
 ---
 
-## 2. Bibliotecas Python de Execução (`dependencies` em `pyproject.toml`)
+## 4. Bibliotecas Python utilizadas (`dependencies` em `pyproject.toml`)
 
-As dependências abaixo são instaladas via `pip` ao configurar ou empacotar o AuditPDF a partir de [`pyproject.toml`](pyproject.toml):
+Além dos módulos da biblioteca padrão do Python (licenciados sob a **Python Software Foundation License** — veja em <https://docs.python.org/3/license.html>), o AuditPDF utiliza as seguintes bibliotecas declaradas em [`pyproject.toml`](pyproject.toml):
 
-### PyMuPDF (`fitz`)
-- **Mantenedor:** Artifex Software, Inc.
-- **Licença (SPDX):** `AGPL-3.0-or-later` (licenciamento dual com opção comercial da Artifex; utilizado neste projeto sob AGPLv3+)
-- **Repositório:** <https://github.com/pymupdf/PyMuPDF>
-- **Uso no Projeto:** Leitura e gravação estrutural de PDFs, renderização de páginas e miniaturas, busca textual, tarjamento digital e inserção da camada de texto invisível.
+- **PyMuPDF (`fitz`)** — Artifex Software, Inc.  
+  Biblioteca de alto desempenho para leitura, gravação estrutural, renderização, busca textual, tarjamento digital e inserção de camada de texto invisível em PDFs. Licenciada sob `AGPL-3.0-or-later` (licenciamento dual com opção comercial da Artifex; utilizada neste projeto sob AGPLv3+). Veja em: <https://github.com/pymupdf/PyMuPDF> e <https://pymupdf.readthedocs.io/>.
 
-### PySide6 (Qt for Python)
-- **Mantenedor:** The Qt Company Ltd.
-- **Licença (SPDX):** `LGPL-3.0-only` (disponibilizado sob `LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only`; utilizado em conformidade com LGPLv3)
-- **Website:** <https://www.qt.io/qt-for-python>
-- **Uso no Projeto:** Interface gráfica desktop em Qt6 (janelas, painéis, estilização QSS, renderização SVG e `QThreadPool`).
+- **PySide6 (Qt for Python)** — The Qt Company Ltd.  
+  Framework da interface gráfica desktop em Qt6 (janelas, painéis, estilização QSS, renderização SVG e `QThreadPool`). Licenciada sob `LGPL-3.0-only` (disponibilizada sob `LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only`; utilizada em conformidade com LGPLv3). Veja em: <https://www.qt.io/qt-for-python>.
 
-### OpenCV (`opencv-python-headless`)
-- **Mantenedor:** OpenCV Team / Intel / Itseez e contribuidores
-- **Licença (SPDX):** `Apache-2.0`
-- **Website:** <https://opencv.org/>
-- **Uso no Projeto:** Pré-processamento de imagens para OCR (auto-deskew via transformada de Hough, detecção de páginas em branco) e análise morfológica de tabelas.
+- **OpenCV (`opencv-python-headless`)** — OpenCV Team / Intel / Itseez e contribuidores  
+  Utilizada no pré-processamento de imagens para OCR (correção de inclinação via transformada de Hough e detecção de páginas em branco) e análise morfológica de tabelas. Licenciada sob `Apache-2.0`. Veja em: <https://opencv.org/>.
 
-### openpyxl
-- **Mantenedor:** Eric Gazoni, Charlie Clark e contribuidores
-- **Licença (SPDX):** `MIT`
-- **Website:** <https://openpyxl.readthedocs.io/>
-- **Uso no Projeto:** Geração de planilhas Microsoft Excel (`.xlsx`) com valores numéricos nativos, células mescladas e fórmulas `=SOMA()`.
+- **openpyxl** — Eric Gazoni, Charlie Clark e contribuidores  
+  Geração de planilhas Microsoft Excel (`.xlsx`) com valores numéricos nativos (`float`), células mescladas e fórmulas `=SOMA()`. Licenciada sob `MIT`. Veja em: <https://openpyxl.readthedocs.io/>.
 
-### pytesseract
-- **Mantenedor:** Matthias Lee, Samuel Hoffstaetter e contribuidores
-- **Licença (SPDX):** `Apache-2.0`
-- **Repositório:** <https://github.com/madmaze/pytesseract>
-- **Uso no Projeto:** Interface Python para invocação do executável Tesseract OCR 5 via hOCR/TSV e extração de texto.
+- **pytesseract** — Matthias Lee, Samuel Hoffstaetter e contribuidores  
+  Interface Python para invocação do executável Tesseract OCR 5 via hOCR/TSV e extração textual. Licenciada sob `Apache-2.0`. Veja em: <https://github.com/madmaze/pytesseract>.
 
-### Pydantic e Pydantic-Settings
-- **Mantenedor:** Samuel Colvin e contribuidores Pydantic
-- **Licença (SPDX):** `MIT`
-- **Website:** <https://docs.pydantic.dev/>
-- **Uso no Projeto:** Validação de esquemas e persistência tipada das configurações em `settings.json`.
+- **Pydantic e Pydantic-Settings** — Samuel Colvin e contribuidores Pydantic  
+  Validação de esquemas e persistência tipada das configurações locais em `settings.json`. Licenciadas sob `MIT`. Veja em: <https://docs.pydantic.dev/>.
 
-### psutil
-- **Mantenedor:** Giampaolo Rodola, Jay Loden, Dave Daeschler e contribuidores
-- **Licença (SPDX):** `BSD-3-Clause`
-- **Repositório:** <https://github.com/giampaolo/psutil>
-- **Uso no Projeto:** Leitura em tempo real de uso de memória RAM do processo e memória disponível do sistema (`MemoryGovernor`).
+- **psutil** — Giampaolo Rodola, Jay Loden, Dave Daeschler e contribuidores  
+  Monitoramento em tempo real do uso de memória RAM do processo e da memória disponível no sistema (`MemoryGovernor`). Licenciada sob `BSD-3-Clause`. Veja em: <https://github.com/giampaolo/psutil>.
 
-### python-docx
-- **Mantenedor:** Steve Canny e contribuidores
-- **Licença (SPDX):** `MIT`
-- **Repositório:** <https://github.com/python-openxml/python-docx>
-- **Uso no Projeto:** Dependência declarada para manipulação auxiliar de documentos Word (`.docx`).
+- **python-docx** — Steve Canny e contribuidores  
+  Dependência declarada para manipulação auxiliar de documentos Word (`.docx`). Licenciada sob `MIT`. Veja em: <https://github.com/python-openxml/python-docx>.
 
-### Pillow (PIL Fork)
-- **Mantenedor:** Jeffrey A. Clark (Alex) e contribuidores do Pillow
-- **Licença (SPDX):** `MIT-CMU` (Historical Permission Notice and Disclaimer — HPND / Pillow License)
-- **Website:** <https://python-pillow.org/>
-- **Uso no Projeto:** Conversão e redimensionamento de imagens rasterizadas para pré-processamento e inferência multimodal.
+- **Pillow (PIL Fork)** — Jeffrey A. Clark (Alex) e contribuidores do Pillow  
+  Conversão e redimensionamento de imagens rasterizadas para pré-processamento e inferência multimodal. Licenciada sob `MIT-CMU` (*Historical Permission Notice and Disclaimer — HPND / Pillow License*). Veja em: <https://python-pillow.org/>.
 
-### keyring
-- **Mantenedor:** Jason R. Coombs e contribuidores
-- **Licença (SPDX):** `MIT`
-- **Repositório:** <https://github.com/jaraco/keyring>
-- **Uso no Projeto:** Armazenamento seguro de chaves de API opcionais no cofre de credenciais do sistema operacional (Windows Credential Manager).
+- **keyring** — Jason R. Coombs e contribuidores  
+  Armazenamento seguro de chaves de API opcionais no cofre de credenciais do sistema operacional (Windows Credential Manager). Licenciada sob `MIT`. Veja em: <https://github.com/jaraco/keyring>.
 
 ---
 
-## 3. Motor Opcional de Inferência Local (`[project.optional-dependencies].ai`)
+## 5. Motor de OCR e Backend de IA Local
 
-### llama-cpp-python (e `llama.cpp` embutido)
-- **Mantenedores:** Andrei Betlen (`llama-cpp-python`) / Georgi Gerganov e contribuidores (`llama.cpp`)
-- **Licença (SPDX):** `MIT`
-- **Repositório:** <https://github.com/abetlen/llama-cpp-python>
-- **Uso no Projeto:** Inferência local em CPU/GPU (Vulkan/CUDA) de modelos de visão e linguagem em formato GGUF. Para facilitar a instalação no Windows x64 sem compilador C++, o repositório inclui o pacote binário pré-compilado universal (CPU + GPU Vulkan) em [`resources/wheels/llama_cpp_python-0.3.37-py3-none-win_amd64.whl`](resources/wheels/llama_cpp_python-0.3.37-py3-none-win_amd64.whl), redistribuído sob os mesmos termos da licença MIT original.
+### 5.1. Tesseract OCR 5 (dependência externa do sistema)
+- **Mantenedores:** Ray Smith, Google LLC, comunidade Tesseract OCR e mantenedores de binários Windows (UB-Mannheim).
+- **Licença (SPDX):** `Apache-2.0`.
+- **Links:** <https://github.com/tesseract-ocr/tesseract> e <https://tesseract-ocr.github.io>.
+- **Observação:** Não é embutido no repositório Git; deve ser instalado separadamente no sistema operacional pelo usuário ou administrador da estação de trabalho (com pacote de idioma `por`).
 
----
+### 5.2. `llama-cpp-python` e `llama.cpp` (`[project.optional-dependencies].ai`)
+- **Mantenedores:** Andrei Betlen (`llama-cpp-python`) / Georgi Gerganov e contribuidores (`llama.cpp`).
+- **Licença (SPDX):** `MIT`.
+- **Links:** <https://github.com/abetlen/llama-cpp-python>.
+- **Uso no Projeto:** Inferência local em CPU/GPU (Vulkan/CUDA) de modelos multimodais em formato GGUF. Para facilitar a instalação no Windows x64 sem compilador C++, o repositório inclui o pacote binário pré-compilado universal (CPU + GPU Vulkan) em [`resources/wheels/llama_cpp_python-0.3.37-py3-none-win_amd64.whl`](resources/wheels/llama_cpp_python-0.3.37-py3-none-win_amd64.whl), redistribuído sob os mesmos termos da licença MIT original.
 
-## 4. Ferramentas de Desenvolvimento e Empacotamento (`[project.optional-dependencies].dev`)
+### 5.3. Modelos Multimodais Locais Opcionais (`models/`)
+Os pesos binários em formato `.gguf` **não são distribuídos neste repositório Git** (ignorados no [`.gitignore`](.gitignore)) e devem ser obtidos separadamente pelo usuário conforme os termos de cada projeto:
 
-### pytest
-- **Mantenedor:** Holger Krekel e equipe pytest-dev
-- **Licença (SPDX):** `MIT`
-- **Website:** <https://docs.pytest.org/>
-- **Uso:** Execução da suíte de testes automatizados em `tests/`.
+- **NuExtract3 (Padrão Recomendado)** — NuMind · Licença: `Apache-2.0`
+  - Repositório: <https://huggingface.co/numind/NuExtract3-GGUF>
+  - Arquivos esperados em `models/`: `NuExtract3-Q5_K_M.gguf` e `NuExtract3-Q5_K_M-mmproj-BF16.gguf` (renomeado a partir de `mmproj-NuExtract3-BF16.gguf`).
 
-### PyInstaller
-- **Mantenedor:** PyInstaller Development Team
-- **Licença (SPDX):** `GPL-2.0-or-later WITH Bootloader-exception`
-- **Website:** <https://pyinstaller.org/>
-- **Uso:** Ferramenta opcional para empacotamento standalone em Windows. A exceção do bootloader permite a distribuição sob a licença principal do aplicativo (`AGPL-3.0-or-later`).
+- **Qwen3-VL-4B-Instruct (Alternativo)** — Alibaba Cloud / Equipe Qwen (versão *abliterated* por `huihui-ai` e quantização GGUF por `noctrex`) · Licença: `Apache-2.0`
+  - Repositório: <https://huggingface.co/noctrex/Huihui-Qwen3-VL-4B-Instruct-abliterated-GGUF>
+  - Arquivos esperados em `models/`: `Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf` e `Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M-mmproj-F16.gguf` (ou `-mmproj-BF16.gguf`, renomeado a partir do arquivo `mmproj` correspondente).
 
----
-
-## 5. Dependência Externa do Sistema Operacional
-
-### Tesseract OCR 5
-- **Mantenedores:** Ray Smith, Google LLC, comunidade Tesseract OCR e mantenedores de binários Windows (UB-Mannheim)
-- **Licença (SPDX):** `Apache-2.0`
-- **Repositório:** <https://github.com/tesseract-ocr/tesseract>
-- **Observação de Distribuição:** Não é embutido no repositório Git; deve ser instalado separadamente no sistema operacional pelo usuário ou administrador da estação de trabalho.
+**Nota:** Modelos de terceiros adicionados manualmente pelo usuário na pasta `models/` permanecem regidos pelas licenças definidas por seus respectivos autores. Caso o usuário habilite provedores externos opcionais (Google Gemini, OpenAI, Anthropic Claude ou Ollama/vLLM), o uso dessas APIs sujeita-se aos termos de serviço do respectivo provedor.
 
 ---
 
 ## 6. Ativos Embutidos no Repositório (`resources/`)
 
-### GlyphLessFont (`resources/fonts/GlyphLessFont.ttf`)
-- **Origem:** Derivada da fonte `pdf.ttf` do projeto Tesseract OCR (Google LLC)
-- **Licença (SPDX):** `Apache-2.0`
-- **Finalidade:** Fonte invisível usada na injeção da camada de texto pesquisável (`render_mode=3`) sem alterar a aparência das páginas digitalizadas.
-
-### Barlow Semi Condensed (`resources/fonts/Barlow_Semi_Condensed/`)
-- **Copyright:** Copyright 2017 The Barlow Project Authors (<https://github.com/jpt/barlow>)
-- **Licença (SPDX):** `OFL-1.1` (SIL Open Font License, Version 1.1)
-- **Texto da Licença:** [`resources/fonts/Barlow_Semi_Condensed/OFL.txt`](resources/fonts/Barlow_Semi_Condensed/OFL.txt)
-
-### Hepta Slab (`resources/fonts/Hepta_Slab/`)
-- **Copyright:** Copyright 2018 The Hepta Slab Project Authors (<https://github.com/mjlagattuta/Hepta-Slab>)
-- **Licença (SPDX):** `OFL-1.1` (SIL Open Font License, Version 1.1)
-- **Texto da Licença:** [`resources/fonts/Hepta_Slab/OFL.txt`](resources/fonts/Hepta_Slab/OFL.txt)
-
-### Ícones Vetoriais SVG (`resources/icons/`)
-- **Origem:** Ícones de traço vetorial estilo Lucide / Feather gerados via [`src/ui/components/generate_icons.py`](src/ui/components/generate_icons.py)
-- **Licença (SPDX):** `ISC` (Lucide Contributors) e `MIT` (Feather Icons, Cole Bemis)
-- **Website:** <https://lucide.dev/>
+- **GlyphLessFont (`resources/fonts/GlyphLessFont.ttf`)** — Derivada da fonte `pdf.ttf` do projeto Tesseract OCR (Google LLC). Licenciada sob `Apache-2.0`. Usada na injeção da camada de texto pesquisável invisível (`render_mode=3`).
+- **Barlow Semi Condensed (`resources/fonts/Barlow_Semi_Condensed/`)** — Copyright 2017 The Barlow Project Authors (<https://github.com/jpt/barlow>). Licenciada sob `OFL-1.1` ([`OFL.txt`](resources/fonts/Barlow_Semi_Condensed/OFL.txt)).
+- **Hepta Slab (`resources/fonts/Hepta_Slab/`)** — Copyright 2018 The Hepta Slab Project Authors (<https://github.com/mjlagattuta/Hepta-Slab>). Licenciada sob `OFL-1.1` ([`OFL.txt`](resources/fonts/Hepta_Slab/OFL.txt)).
+- **Ícones Vetoriais SVG (`resources/icons/`)** — Ícones estilo Lucide / Feather gerados via [`src/ui/components/generate_icons.py`](src/ui/components/generate_icons.py). Licenciados sob `ISC` (Lucide Contributors) e `MIT` (Feather Icons, Cole Bemis). Veja em: <https://lucide.dev/>.
 
 ---
 
-## 7. Modelos Multimodais Locais Opcionais (`models/`)
+## 7. Ferramentas de Desenvolvimento e Empacotamento (`[project.optional-dependencies].dev`)
 
-Os pesos binários em formato `.gguf` **não são distribuídos neste repositório Git** (ignorados no [`.gitignore`](.gitignore)) e devem ser obtidos separadamente pelo usuário conforme os termos de cada projeto:
-
-- **NuExtract3** — NuMind · Licença: `Apache-2.0`
-  ```text
-  Link: https://huggingface.co/numind/NuExtract3-GGUF
-  Baixe:
-          NuExtract3-Q5_K_M.gguf
-          mmproj-NuExtract3-BF16.gguf (salve em models/ como NuExtract3-Q5_K_M-mmproj-BF16.gguf)
-  ```
-
-- **Qwen3-VL-4B-Instruct** — Alibaba Cloud / Equipe Qwen (quantização GGUF por `noctrex`) · Licença: `Apache-2.0`
-  ```text
-  Link: https://huggingface.co/noctrex/Huihui-Qwen3-VL-4B-Instruct-abliterated-GGUF
-  Baixe:
-          Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf
-          mmproj-F16.gguf (salve em models/ como Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M-mmproj-F16.gguf)
-  ```
-
-> Modelos de terceiros adicionados manualmente pelo usuário na pasta `models/` permanecem regidos pelas licenças definidas por seus respectivos autores. Caso o usuário habilite provedores externos opcionais (Google Gemini, OpenAI, Anthropic ou Ollama), o uso dessas APIs sujeita-se aos termos de serviço do respectivo provedor.
+- **pytest** — Holger Krekel e equipe pytest-dev. Execução da suíte de testes automatizados em `tests/`. Licenciada sob `MIT`. Veja em: <https://docs.pytest.org/>.
+- **PyInstaller** — PyInstaller Development Team. Ferramenta opcional declarada para futuro empacotamento standalone em Windows. Licenciada sob `GPL-2.0-or-later WITH Bootloader-exception` (com exceção explícita do bootloader permitindo a distribuição sob a licença principal do aplicativo, `AGPL-3.0-or-later`). Veja em: <https://pyinstaller.org/en/stable/license.html>.
 
 ---
 

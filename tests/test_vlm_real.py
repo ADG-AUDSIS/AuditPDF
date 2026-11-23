@@ -1,5 +1,5 @@
 """
-Teste de integração real com o modelo multimodal VLM (Qwen-VL) local.
+Teste de integração real com o modelo multimodal VLM local descoberto em models/.
 AuditPDF - Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 Fase 5B - Inferência real em recorte de imagem com verificação de prontidão.
 """
@@ -17,7 +17,7 @@ from src.engines.local_ai_engine import VLMSession
 @pytest.mark.slow
 @pytest.mark.skipif(
     not VLMSession.check_availability()["available"],
-    reason="Modelo VLM 4B ou RAM livre indisponível",
+    reason="Modelo VLM local ou RAM livre indisponível",
 )
 class TestVlmRealInference:
     """Valida a inferência real do modelo multimodal local sobre recorte documental."""

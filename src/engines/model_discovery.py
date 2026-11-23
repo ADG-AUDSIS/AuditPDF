@@ -50,6 +50,7 @@ def find_matching_mmproj(model_path: Path, search_dir: Optional[Path] = None) ->
     # 1. Busca direta por stem exato
     direct_candidates = [
         p_dir / f"{stem}-mmproj-BF16.gguf",
+        p_dir / f"{stem}-mmproj-F16.gguf",
         p_dir / f"{stem}-mmproj.gguf",
         p_dir / f"{stem}.mmproj.gguf",
         p_dir / f"mmproj-{stem}.gguf",

@@ -1,22 +1,3 @@
-AuditPDF — OCR Inteligente e Análise Documental com IA Local
-Copyright (C) 2026 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)
-
-Public Open-Source Release / Uso Público Irrestrito:
-This software is free and open-source software released under the GNU Affero
-General Public License v3.0 or later (AGPL-3.0-or-later). Use of the AuditPDF
-source code and binaries is NOT restricted to CGM-Rio: anyone who downloads
-this software from the official repository may run, study, share, modify, and
-redistribute it freely under the terms of this license.
-
-Trademark Notice (AGPLv3 Section 7(e)):
-This license does not grant permission to use the official coat of arms,
-emblems, trademarks, or institutional logotypes of the Prefeitura da Cidade
-do Rio de Janeiro or CGM-Rio (including assets in resources/branding/) to
-endorse or promote products derived from this software.
-
-Third-party components and licenses are listed in THIRD_PARTY_NOTICES.md.
---------------------------------------------------------------------------------
-
                     GNU AFFERO GENERAL PUBLIC LICENSE
                        Version 3, 19 November 2007
 
@@ -32,7 +13,7 @@ cooperation with the community in the case of network server software.
 
   The licenses for most software and other practical works are designed
 to take away your freedom to share and change the works.  By contrast,
-our general public licenses are intended to guarantee your freedom to
+our General Public Licenses are intended to guarantee your freedom to
 share and change all versions of a program--to make sure it remains free
 software for all its users.
 
@@ -48,16 +29,23 @@ with two steps: (1) assert copyright on the software, and (2) offer
 you this License which gives you legal permission to copy, distribute
 and/or modify the software.
 
-  A more primitive license divides users into those who run the software
-and those who modify it.  The GNU General Public License is designed to
-protect everyone's freedom to use, modify, and redistribute the software.
-In addition, the GNU Affero General Public License is designed specifically
-to ensure that, in such cases, the modified source code becomes available
-to the community.  It requires the operator of a network server to provide
-the source code of the modified version running there to the users of that
-server.  Therefore, public use of a modified version, on a publicly
-accessible server, gives the public access to the source code of the
-modified version.
+  A secondary benefit of defending all users' freedom is that
+improvements made in alternate versions of the program, if they
+receive widespread use, become available for other developers to
+incorporate.  Many developers of free software are heartened and
+encouraged by the resulting cooperation.  However, in the case of
+software used on network servers, this result may fail to come about.
+The GNU General Public License permits making a modified version and
+letting the public access it on a server without ever releasing its
+source code to the public.
+
+  The GNU Affero General Public License is designed specifically to
+ensure that, in such cases, the modified source code becomes available
+to the community.  It requires the operator of a network server to
+provide the source code of the modified version running there to the
+users of that server.  Therefore, public use of a modified version, on
+a publicly accessible server, gives the public access to the source
+code of the modified version.
 
   An older license, called the Affero General Public License and
 published by Affero, was designed to accomplish similar goals.  This is
@@ -167,10 +155,10 @@ in force.  You may convey covered works to others for the sole purpose
 of having them make modifications exclusively for you, or provide you
 with facilities for running those works, provided that you comply with
 the terms of this License in conveying all material for which you do
-not control copyright.  Those who make or run the covered works for
-you must do so exclusively on your behalf, under your direction and
-control, on terms that prohibit them from making any copies of your
-copyrighted material outside their relationship with you.
+not control copyright.  Those thus making or running the covered works
+for you must do so exclusively on your behalf, under your direction
+and control, on terms that prohibit them from making any copies of
+your copyrighted material outside their relationship with you.
 
   Conveying under any other circumstances is permitted solely under
 the conditions stated below.  Sublicensing is not allowed; section 10
@@ -263,11 +251,11 @@ in one of these ways:
     product that is covered by this License, on a durable physical
     medium customarily used for software interchange, for a price no
     more than your reasonable cost of physically performing this
-    conveying of source, or (2) access to copy the Corresponding
-    Source from a network server at no charge.
+    conveying of source, or (2) access to copy the
+    Corresponding Source from a network server at no charge.
 
-    c) Convey individual copies of the object code with a copy of
-    the written offer to provide the Corresponding Source.  This
+    c) Convey individual copies of the object code with a copy of the
+    written offer to provide the Corresponding Source.  This
     alternative is allowed only occasionally and noncommercially, and
     only if you received the object code with such an offer, in accord
     with subsection 6b.
@@ -396,9 +384,9 @@ of that license document, provided that the further restriction does
 not survive such relicensing or conveying.
 
   If you add terms to a covered work in accord with this section, you
-must place, in the relevant source files, a statement of the additional
-terms that apply to those files, or a notice indicating where to find
-the applicable terms.
+must place, in the relevant source files, a statement of the
+additional terms that apply to those files, or a notice indicating
+where to find the applicable terms.
 
   Additional terms, permissive or non-permissive, may be stated in the
 form of a separately written license, or stated as exceptions;

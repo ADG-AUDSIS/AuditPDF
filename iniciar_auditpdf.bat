@@ -187,18 +187,11 @@ exit /b 1
 echo.
 
 :: -----------------------------------------------------------------------------
-:: Etapa 5 - Verificar Modelos VLM Locais
+:: Etapa 5 - Verificar Modelos VLM Locais (Auto-Discovery)
 :: -----------------------------------------------------------------------------
 echo [5/6] Verificando modelos neurais VLM em models\...
-if exist "models\NuExtract3-Q5_K_M.gguf" (
-    echo [OK] Modelo neural NuExtract3-Q5_K_M.gguf encontrado - Modo Hibrido IA habilitado.
-    goto VLM_DONE
-)
-if exist "models\4B.gguf" (
-    echo [OK] Modelo neural 4B.gguf encontrado - Modo Hibrido IA habilitado.
-    goto VLM_DONE
-)
-echo [INFO] Modelos VLM ausentes em models\ - operando em Modo Rapido Tesseract.
+"%VENV_PY%" -c "from src.config.constants import get_available_vlm_models; ms = get_available_vlm_models(); ready = [l for l, _ in ms if '(Sem Vis' not in l]; inc = [l for l, _ in ms if '(Sem Vis' in l]; print('[OK] Modelos VLM detectados em models\\: ' + ', '.join(ready) + ' - Modo Hibrido IA habilitado.' if ready else ('[AVISO] Modelos GGUF sem projetor mmproj em models\\: ' + ', '.join(inc) + ' - operando em Modo Rapido Tesseract.' if inc else '[INFO] Nenhum modelo VLM encontrado em models\\ - operando em Modo Rapido Tesseract.'))"
+if errorlevel 1 echo [INFO] Nao foi possivel verificar modelos em models\ - operando em Modo Rapido Tesseract.
 goto VLM_DONE
 
 :VLM_DONE

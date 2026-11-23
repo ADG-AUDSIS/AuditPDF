@@ -292,6 +292,7 @@ def resolve_mmproj_path(model_path: Optional[Union[str, Path]] = None) -> Path:
         # 1. Candidatos diretos
         for cand in (
             p_dir / f"{stem}-mmproj-BF16.gguf",
+            p_dir / f"{stem}-mmproj-F16.gguf",
             p_dir / f"{stem}-mmproj.gguf",
             p_dir / f"{stem}.mmproj.gguf",
             p_dir / f"mmproj-{stem}.gguf",

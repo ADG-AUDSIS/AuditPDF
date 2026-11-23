@@ -246,7 +246,7 @@ class TestHardwareFallbackToFastMode:
         monkeypatch.setattr("src.engines.ocr.text_layer.GLYPHLESS_FONT_PATH", Path("nonexistent_font.ttf"))
 
         def mock_failing_enter(self):
-            raise VLMUnavailableError("RAM insuficiente para carregar modelo 4B")
+            raise VLMUnavailableError("RAM insuficiente para carregar modelo VLM")
 
         monkeypatch.setattr(VLMSession, "__enter__", mock_failing_enter)
 
@@ -627,7 +627,11 @@ def test_local_ai_provider_locate_regions_and_transcribe_page_rgb_bytes(monkeypa
 
     monkeypatch.setattr("src.engines.local_ai_engine.VLMSession", DummyVLMSession)
 
-    provider = LocalAIProvider(model_path="models/4B.gguf", acceleration="cpu", thinking_mode=False)
+    provider = LocalAIProvider(
+        model_path="models/Qwen3-VL-4B-Instruct-Q5_K_M.gguf",
+        acceleration="cpu",
+        thinking_mode=False,
+    )
     sample_bytes = b"\x89PNG\r\n\x1a\nfake"
 
     regions = provider.locate_regions(sample_bytes)

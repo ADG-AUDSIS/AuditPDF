@@ -110,3 +110,32 @@ def test_discover_vlm_models_caches_unchanged_dir_and_avoids_log_spam(tmp_path, 
     assert len(updated) == 2
     info_msgs_after = [r.message for r in caplog.records if r.levelno == logging.INFO and "Modelos VLM descobertos" in r.message]
     assert len(info_msgs_after) == 1
+
+
+def test_discover_qwen3_vl_original_filenames(tmp_path):
+    """Garante que Qwen3-VL-4B-Instruct seja reconhecido pelo nome original sem alias hardcoded."""
+    models_dir = tmp_path / "models_qwen"
+    models_dir.mkdir()
+
+    m1 = models_dir / "Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf"
+    p1 = models_dir / "Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M-mmproj-F16.gguf"
+    m2 = models_dir / "Qwen3-VL-4B-Instruct-Q5_K_M.gguf"
+    p2 = models_dir / "Qwen3-VL-4B-Instruct-Q5_K_M-mmproj-BF16.gguf"
+
+    for f in (m1, p1, m2, p2):
+        f.write_bytes(GGUF_MAGIC + b"\x00" * 16)
+
+    assert find_matching_mmproj(m1, models_dir) == p1
+    assert find_matching_mmproj(m2, models_dir) == p2
+
+    discovered = discover_vlm_models(models_dir)
+    assert discovered == [
+        (
+            "Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M",
+            "models/Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf",
+        ),
+        (
+            "Qwen3-VL-4B-Instruct-Q5_K_M",
+            "models/Qwen3-VL-4B-Instruct-Q5_K_M.gguf",
+        ),
+    ]

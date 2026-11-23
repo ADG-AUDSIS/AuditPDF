@@ -1,8 +1,7 @@
 """
-Script de Benchmark Comparativo A/B de Modelos VLM:
-1. Qwen3-VL 4B (Linha de base institucional)
-2. NuExtract3 Non-Thinking (modo padrão determinístico)
-3. NuExtract3 Thinking 0.6 (modo de raciocínio profundo com temperature=0.6)
+Script de Benchmark Comparativo A/B de Modelos VLM Locais (Auto-Discovery em models/).
+Avalia dinamicamente os modelos GGUF com projetor multimodal disponíveis na pasta models/
+(incluindo modo Non-Thinking e, quando aplicável, Thinking 0.6).
 
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
@@ -22,6 +21,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from src.config.constants import get_available_vlm_models
 from src.core.memory_governor import MemoryGovernor
 from src.engines.local_ai_engine import (
     VLMSession,
@@ -190,29 +190,38 @@ def run_benchmark_configuration(
 
 
 def run_all_benchmarks() -> List[Dict[str, Any]]:
-    """Executa a suíte comparativa completa A/B."""
+    """Executa a suíte comparativa completa A/B sobre os modelos descobertos em models/."""
     crop_rgb = create_synthetic_audit_crop()
 
-    configs = [
-        {
-            "name": "Qwen3-VL 4B (Baseline)",
-            "model_path": "models/4B.gguf",
-            "mmproj_path": "models/4B-mmproj.gguf",
-            "thinking_mode": False,
-        },
-        {
-            "name": "NuExtract3 Non-Thinking",
-            "model_path": "models/NuExtract3-Q5_K_M.gguf",
-            "mmproj_path": str(resolve_mmproj_path("models/NuExtract3-Q5_K_M.gguf")),
-            "thinking_mode": False,
-        },
-        {
-            "name": "NuExtract3 Thinking 0.6",
-            "model_path": "models/NuExtract3-Q5_K_M.gguf",
-            "mmproj_path": str(resolve_mmproj_path("models/NuExtract3-Q5_K_M.gguf")),
-            "thinking_mode": True,
-        },
+    discovered = [
+        (label, rel_path)
+        for label, rel_path in get_available_vlm_models()
+        if "(Sem Visão" not in label
     ]
+    if not discovered:
+        logger.warning("Nenhum modelo VLM completo (.gguf + mmproj) encontrado em models/.")
+        return []
+
+    configs: List[Dict[str, Any]] = []
+    for label, rel_path in discovered:
+        mmproj = str(resolve_mmproj_path(rel_path))
+        configs.append(
+            {
+                "name": f"{label} (Non-Thinking)",
+                "model_path": rel_path,
+                "mmproj_path": mmproj,
+                "thinking_mode": False,
+            }
+        )
+        if "nuextract" in label.lower() or "thinking" in label.lower():
+            configs.append(
+                {
+                    "name": f"{label} (Thinking 0.6)",
+                    "model_path": rel_path,
+                    "mmproj_path": mmproj,
+                    "thinking_mode": True,
+                }
+            )
 
     results = []
     for cfg in configs:
