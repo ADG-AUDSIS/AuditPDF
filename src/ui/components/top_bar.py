@@ -101,15 +101,11 @@ class AppTopBar(QFrame):
 
         center_layout.addWidget(self.search_box, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        # Conexão de sinais de busca
+        # Conexão de sinais de busca (atalho global Ctrl+K registrado em MainWindow._setup_shortcuts)
         self.search_input.textChanged.connect(self.search_changed.emit)
         self.search_input.returnPressed.connect(
             lambda: self.search_submitted.emit(self.search_input.text().strip())
         )
-
-        # Atalho Ctrl+K funcional para focar na busca
-        self._search_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
-        self._search_shortcut.activated.connect(self._focus_search)
 
         main_layout.addWidget(center_container, 1, Qt.AlignmentFlag.AlignVCenter)
 

@@ -72,9 +72,10 @@ class HelpModal(QDialog):
                 <tr style="background-color: {tbl_hdr_bg}; color: {tbl_hdr_fg};"><th>Atalho</th><th>Ação</th></tr>
                 <tr><td><b>Ctrl + O</b></td><td>Abrir documento PDF, imagem ou Markdown</td></tr>
                 <tr><td><b>Ctrl + P</b></td><td>Abrir gaveta de OCR Inteligente</td></tr>
+                <tr><td><b>Ctrl + I</b></td><td>Abrir gaveta de Transcrição com IA</td></tr>
                 <tr><td><b>Ctrl + E</b></td><td>Abrir gaveta de Extração de Tabelas para Excel</td></tr>
-                <tr><td><b>Ctrl + K</b></td><td>Ativar barra de busca global de comandos e texto</td></tr>
-                <tr><td><b>+ / -</b></td><td>Aumentar / Diminuir zoom do visualizador</td></tr>
+                <tr><td><b>Ctrl + K / Ctrl + F</b></td><td>Ativar barra de busca global de comandos e texto</td></tr>
+                <tr><td><b>Ctrl + + / Ctrl + - / Ctrl + 0</b></td><td>Aumentar / Diminuir / Redefinir zoom do visualizador</td></tr>
                 <tr><td><b>Esc</b></td><td>Retornar ao catálogo de ferramentas / Fechar gaveta ativa</td></tr>
             </table>
         """)

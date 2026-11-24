@@ -111,6 +111,19 @@ class ExternalAIConsentDialog(QDialog):
         layout.addLayout(btn_layout)
 
 
+def clear_session_consent() -> None:
+    """Revoga todas as autorizações de IA externa concedidas na sessão ativa."""
+    global _SESSION_CONSENT_GRANTED
+    _SESSION_CONSENTED_TARGETS.clear()
+    _SESSION_CONSENT_GRANTED = False
+    logger.info("Consentimentos de sessão para IA externa revogados.")
+
+
+def has_session_consent(target_url: str) -> bool:
+    """Indica se o destino externo já recebeu consentimento explícito nesta sessão."""
+    return _normalize_target_key(target_url) in _SESSION_CONSENTED_TARGETS
+
+
 def ensure_external_ai_consent(target_url: str, model_name: str, parent=None) -> bool:
     """
     Exibe o diálogo de consentimento antes da primeira chamada externa para cada destino na sessão.
@@ -140,20 +153,27 @@ class ExternalAIConsentModal(ExternalAIConsentDialog):
         parent=None,
         target_url: Optional[str] = None,
         model_name: Optional[str] = None,
+        provider_type: Optional[str] = None,
     ) -> bool:
         from src.config.settings import settings
         from src.engines.providers.api_provider import DEFAULT_ENDPOINTS, DEFAULT_MODELS
 
-        provider_type = (getattr(settings, "api_provider_type", "gemini") or "gemini").lower()
+        if bool(getattr(settings, "strict_offline_lock", True)):
+            logger.info("Consentimento de IA externa negado: trava estrita offline (strict_offline_lock) está ativa.")
+            return False
+
+        saved_provider = (getattr(settings, "api_provider_type", "gemini") or "gemini").lower()
+        effective_provider = (provider_type or saved_provider).lower()
+        saved_base_url = getattr(settings, "api_base_url", "") if effective_provider == saved_provider else ""
         resolved_url = (
             target_url
-            or getattr(settings, "api_base_url", "")
-            or DEFAULT_ENDPOINTS.get(provider_type, "https://generativelanguage.googleapis.com")
+            or saved_base_url
+            or DEFAULT_ENDPOINTS.get(effective_provider, "https://generativelanguage.googleapis.com")
         )
         resolved_model = (
             model_name
-            or getattr(settings, "api_model_name", "")
-            or DEFAULT_MODELS.get(provider_type, "gemini-2.5-flash")
+            or (getattr(settings, "api_model_name", "") if effective_provider == saved_provider else "")
+            or DEFAULT_MODELS.get(effective_provider, "gemini-2.5-flash")
         )
         return ensure_external_ai_consent(
             target_url=resolved_url,

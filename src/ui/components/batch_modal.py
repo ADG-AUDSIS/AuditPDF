@@ -3,6 +3,7 @@ Modal de Configuração e Execução de Processamento em Lote (BatchModal).
 Suporta execução em lote para as 4 ferramentas do AuditPDF com seletor de pasta de saída.
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
+import html
 import os
 import logging
 from pathlib import Path
@@ -35,6 +36,7 @@ class BatchModal(QDialog):
         self.folder_path = folder_path
         self.pdf_files: List[Path] = scan_pdf_folder(folder_path, include_subfolders=True)
         self.is_running = False
+        self._was_cancelled = False
         self.current_worker: Optional[JobWorker] = None
 
         self.setWindowTitle("Processamento de Pasta em Lote — AuditPDF")
@@ -53,10 +55,10 @@ class BatchModal(QDialog):
         top_box.setObjectName("BatchHeaderBox")
         top_layout = QVBoxLayout(top_box)
 
-        lbl_folder = QLabel(f"📁 <b>Pasta Selecionada:</b> {self.folder_path}", top_box)
+        lbl_folder = QLabel(f"📁 <b>Pasta Selecionada:</b> {html.escape(str(self.folder_path))}", top_box)
         lbl_folder.setStyleSheet("font-size: 13px;")
         lbl_count = QLabel(f"Foram localizados <b>{len(self.pdf_files)} arquivos (PDF e imagens)</b> prontos para processamento.", top_box)
-        lbl_count.setStyleSheet("font-size: 12px; opacity: 0.8;")
+        lbl_count.setStyleSheet("font-size: 12px;")
         top_layout.addWidget(lbl_folder)
         top_layout.addWidget(lbl_count)
         layout.addWidget(top_box)
@@ -193,35 +195,45 @@ class BatchModal(QDialog):
 
         batch_options: Dict[str, Any] = {}
         is_locked = bool(getattr(settings, "strict_offline_lock", True))
-        if (not is_locked) and tool_id in ("ocr", "local-ai") and self.rb_batch_api.isChecked():
-            from src.engines.providers.api_provider import DEFAULT_ENDPOINTS
-            p_type = (getattr(settings, "api_provider_type", "gemini") or "gemini").lower()
-            m_name = getattr(settings, "api_model_name", "gemini-2.5-flash") or "gemini-2.5-flash"
-            resolved_url = getattr(settings, "api_base_url", "") or DEFAULT_ENDPOINTS.get(
-                p_type, "https://generativelanguage.googleapis.com"
-            )
-            if not ExternalAIConsentModal.request_consent_if_needed(
-                self, target_url=resolved_url, model_name=m_name
-            ):
-                return
-            api_key = get_api_key(f"api_key_{p_type}") or get_api_key() or ""
-            if not api_key and p_type != "ollama":
-                QMessageBox.warning(
-                    self,
-                    "Chave de API Não Localizada",
-                    f"Não foi localizada uma chave de API cadastrada para o provedor {p_type.upper()}.\n\n"
-                    f"Cadastre sua chave em 'Configurações Locais' antes de executar o lote com API externa.",
+        if tool_id in ("ocr", "local-ai"):
+            if (not is_locked) and self.rb_batch_api.isChecked():
+                from src.engines.providers.api_provider import DEFAULT_ENDPOINTS
+                p_type = (getattr(settings, "api_provider_type", "gemini") or "gemini").lower()
+                m_name = getattr(settings, "api_model_name", "gemini-2.5-flash") or "gemini-2.5-flash"
+                resolved_url = getattr(settings, "api_base_url", "") or DEFAULT_ENDPOINTS.get(
+                    p_type, "https://generativelanguage.googleapis.com"
                 )
-                return
-            batch_options = {
-                "ai_engine": "api",
-                "api_provider": p_type,
-                "api_model": m_name,
-                "api_key": api_key,
-            }
+                api_key = get_api_key(f"api_key_{p_type}") or ""
+                if not api_key and p_type != "ollama":
+                    QMessageBox.warning(
+                        self,
+                        "Chave de API Não Localizada",
+                        f"Não foi localizada uma chave de API cadastrada para o provedor {p_type.upper()}.\n\n"
+                        f"Cadastre sua chave em 'Configurações Locais' antes de executar o lote com API externa.",
+                    )
+                    return
+                if not ExternalAIConsentModal.request_consent_if_needed(
+                    self, target_url=resolved_url, model_name=m_name, provider_type=p_type
+                ):
+                    return
+                parent_win = self.parent()
+                top_bar = getattr(parent_win, "top_bar", None) if parent_win is not None else None
+                if top_bar is not None and hasattr(top_bar, "set_offline_mode"):
+                    top_bar.set_offline_mode(False)
+                batch_options = {
+                    "ai_engine": "api",
+                    "api_provider": p_type,
+                    "api_model": m_name,
+                    "api_base_url": resolved_url,
+                    "api_key": api_key,
+                }
+            else:
+                batch_options = {"ai_engine": "local"}
 
         self.is_running = True
+        self._was_cancelled = False
         self.btn_start.setEnabled(False)
+        self.btn_cancel.setEnabled(True)
         self.btn_cancel.setText(" Interromper Lote")
         self.combo_tool.setEnabled(False)
         self.ai_engine_box.setEnabled(False)
@@ -304,24 +316,52 @@ class BatchModal(QDialog):
 
     def _on_batch_finished(self, success: bool, msg: str) -> None:
         self.is_running = False
-        self.progress_bar.setValue(len(self.pdf_files))
+        cancelled = self._was_cancelled or (not success and self.current_worker is not None and self.current_worker.is_cancelled)
+        if not cancelled:
+            self.progress_bar.setValue(len(self.pdf_files))
+        self.btn_cancel.setEnabled(True)
         self.btn_cancel.setText(" Fechar")
         self.btn_start.setEnabled(True)
         self.combo_tool.setEnabled(True)
         self.ai_engine_box.setEnabled(True)
         self.rb_dest_same.setEnabled(True)
         self.rb_dest_custom.setEnabled(True)
-        QMessageBox.information(
-            self,
-            "Lote Concluído",
-            f"O processamento em lote foi finalizado para {len(self.pdf_files)} arquivos.\n"
-            f"Consulte os detalhes na tabela."
-        )
+        if cancelled:
+            QMessageBox.information(
+                self,
+                "Lote Interrompido",
+                "O processamento em lote foi interrompido pelo usuário.\n"
+                "Os arquivos já concluídos foram preservados; consulte a tabela de status.",
+            )
+        else:
+            QMessageBox.information(
+                self,
+                "Lote Concluído",
+                f"O processamento em lote foi finalizado para {len(self.pdf_files)} arquivos.\n"
+                f"Consulte os detalhes na tabela.",
+            )
 
     def _on_cancel_or_close(self) -> None:
         if self.is_running and self.current_worker:
+            self._was_cancelled = True
             self.current_worker.cancel()
             self.btn_cancel.setEnabled(False)
             self.btn_cancel.setText(" Cancelando...")
         else:
             self.accept()
+
+    def keyPressEvent(self, event) -> None:
+        """Evita fechamento via Esc durante lote ativo, disparando interrupção segura."""
+        if event.key() == Qt.Key.Key_Escape and self.is_running:
+            self._on_cancel_or_close()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def closeEvent(self, event) -> None:
+        """Bloqueia fechamento abrupto enquanto o worker do lote está ativo."""
+        if self.is_running:
+            self._on_cancel_or_close()
+            event.ignore()
+            return
+        super().closeEvent(event)

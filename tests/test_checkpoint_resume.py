@@ -57,7 +57,7 @@ def test_hybrid_pipeline_resume_no_duplicate_pages_and_preserves_markdown(tmp_pa
     export_only_selected_pages=False e export_markdown=True.
     Garante que páginas não selecionadas não são duplicadas e o .md preserva todas as folhas.
     """
-    import fitz
+    import pymupdf as fitz
     from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrWord
     from src.engines.ocr.pipeline import HybridOcrPipeline, PageResult
     from src.utils.hasher import compute_file_sha256

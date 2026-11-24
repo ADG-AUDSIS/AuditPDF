@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Tuple, List
 import cv2
 import numpy as np
-import fitz
+import pymupdf as fitz
 import pytesseract
 from PIL import Image
 
@@ -220,15 +220,41 @@ def rotate_orthogonal_with_matrix(cv_img: np.ndarray, cw_degrees: int) -> Tuple[
 def is_blank_page(cv_img: np.ndarray, std_threshold: float = 6.0) -> bool:
     """
     Identifica páginas em branco ou com ruídos insignificantes.
-    Calcula o desvio padrão da luminosidade e percentual de pixels brancos (> 245).
+    Inspeciona componentes conexos de tinta escura na área útil (descartando bordas de scanner)
+    para evitar falsos positivos em despachos curtos ou assinaturas esparsas.
     """
     if cv_img is None or cv_img.size == 0:
         return True
     gray = cv2.cvtColor(cv_img, cv2.COLOR_BGR2GRAY) if len(cv_img.shape) == 3 else cv_img
-    std = float(np.std(gray))
-    if std < std_threshold:
+    h, w = gray.shape[:2]
+    if h > 40 and w > 40:
+        my = max(1, int(h * 0.03))
+        mx = max(1, int(w * 0.03))
+        inner = gray[my : h - my, mx : w - mx]
+    else:
+        inner = gray
+
+    std_inner = float(np.std(inner))
+    if std_inner < 1.5 and float(np.mean(inner)) > 240.0:
         return True
-    white_ratio = float(np.sum(gray > 245) / float(gray.size))
+
+    # Detecta pixels de tinta escura usando limiar Otsu limitado (ou fallback < 200)
+    try:
+        otsu_val, _ = cv2.threshold(inner, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        eff_thresh = min(float(otsu_val), 200.0) if otsu_val > 0 else 185.0
+    except Exception:
+        eff_thresh = 185.0
+    ink_mask = (inner < eff_thresh).astype(np.uint8)
+    ink_count = int(np.count_nonzero(ink_mask))
+    if ink_count >= 120:
+        num_labels, _labels, stats, _centroids = cv2.connectedComponentsWithStats(ink_mask, connectivity=8)
+        sig_ink = int(sum(int(stats[i, cv2.CC_STAT_AREA]) for i in range(1, num_labels) if stats[i, cv2.CC_STAT_AREA] >= 12))
+        if sig_ink >= 120:
+            return False
+
+    if std_inner < std_threshold:
+        return True
+    white_ratio = float(np.sum(inner > 245) / float(inner.size))
     return bool(white_ratio > 0.992)
 
 
@@ -279,7 +305,7 @@ def clamp_safe_dpi(
     est_pixels = (w_pt / 72.0 * dpi) * (h_pt / 72.0 * dpi)
     if est_pixels > max_pixels:
         scale = math.sqrt(float(max_pixels) / est_pixels)
-        safe_dpi = max(72, int(dpi * scale))
+        safe_dpi = max(1, int(dpi * scale + 1e-9))
         logger.warning(
             f"Página fora de escala ({w_pt:.0f}x{h_pt:.0f} pt a {dpi} DPI ≈ {est_pixels:,.0f} px > "
             f"{max_pixels:,} px). Reduzindo DPI efetivo para {safe_dpi}."
@@ -306,6 +332,7 @@ def prepare_page(
     # Renderização da prancha do PDF para bitmap rasterizado sem transparência
     pix = page.get_pixmap(dpi=effective_dpi, alpha=False)
     cv_bgr = pixmap_to_opencv(pix)
+    del pix
 
     # Identificação rápida de folha em branco
     if is_blank_page(cv_bgr):

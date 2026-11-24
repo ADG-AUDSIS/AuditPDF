@@ -8,8 +8,6 @@ from typing import Optional
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
 
-from src.config.constants import APP_VERSION
-
 
 class InstitutionalFooter(QFrame):
     """

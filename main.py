@@ -5,11 +5,13 @@ Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 import sys
 import os
 import logging
+import traceback
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from typing import Optional
 from PySide6.QtWidgets import QApplication, QMessageBox
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QThread
 from PySide6.QtGui import QFontDatabase
 
 from src.config.constants import APP_NAME, APP_VERSION, FONTS_DIR, ICONS_DIR, LOGS_DIR, PACK_CGM_DIR, STYLES_DIR
@@ -20,13 +22,13 @@ from src.ui.main_window import MainWindow
 from src.ui.components.icon_provider import IconProvider
 from src.ui.theme import load_application_fonts, get_theme_stylesheet, DESIGN_TOKENS
 
-# Configuração de Logs Locais (RNF01 / RNF06 - sem telemetria externa)
+# Configuração de Logs Locais com rotação (RNF01 / RNF06 - sem telemetria externa)
 LOG_FILE = LOGS_DIR / "auditpdf.log"
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] (%(name)s) %(message)s",
     handlers=[
-        logging.FileHandler(str(LOG_FILE), encoding="utf-8"),
+        RotatingFileHandler(str(LOG_FILE), maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8"),
         logging.StreamHandler(sys.stdout)
     ]
 )
@@ -44,15 +46,28 @@ def load_stylesheet() -> str:
 
 def excepthook(exc_type, exc_value, exc_traceback):
     """Interceptador global de exceções para prevenir crash silencioso."""
-    logger.critical("Exceção não tratada capturada pelo interceptador global:", exc_info=(exc_type, exc_value, exc_traceback))
-    sys.__excepthook__(exc_type, exc_value, exc_traceback)
+    try:
+        from src.engines.providers.api_provider import sanitize_error_message
+    except Exception:
+        sanitize_error_message = lambda msg, secret="": str(msg or "")
+
+    raw_tb = "".join(traceback.format_exception(exc_type, exc_value, exc_traceback))
+    safe_tb = sanitize_error_message(raw_tb)
+    safe_exc = sanitize_error_message(str(exc_value))
+    logger.critical("Exceção não tratada capturada pelo interceptador global: %s\n%s", safe_exc, safe_tb)
+    if sys.stderr is not None:
+        try:
+            sys.stderr.write(safe_tb)
+            sys.stderr.flush()
+        except Exception:
+            pass
     app = QApplication.instance()
-    if app is not None:
+    if app is not None and QThread.currentThread() == app.thread():
         try:
             QMessageBox.critical(
                 None,
                 "Erro Inesperado — AuditPDF",
-                f"Ocorreu uma falha não tratada na aplicação:\n{exc_value}\n\n"
+                f"Ocorreu uma falha não tratada na aplicação:\n{safe_exc}\n\n"
                 f"Os detalhes técnicos foram gravados no log local de auditoria."
             )
         except Exception:

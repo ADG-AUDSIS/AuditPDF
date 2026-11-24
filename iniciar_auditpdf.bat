@@ -93,6 +93,11 @@ if /i "%ARG1%"=="--gpu" set "LLAMA_MODE=vulkan"
 if /i "%ARG1%"=="--vulkan" set "LLAMA_MODE=vulkan"
 if /i "%ARG1%"=="--cuda" set "LLAMA_MODE=cuda"
 
+:: Descobre dinamicamente qualquer wheel local llama_cpp_python em resources\wheels\
+:: (executado antes dos desvios --reinstall/--gpu/--vulkan/--cuda para uso offline)
+set "LOCAL_LLAMA_WHL="
+for %%F in ("resources\wheels\llama_cpp_python-*.whl") do set "LOCAL_LLAMA_WHL=%%~fF"
+
 if /i "%ARG1%"=="--reinstall" goto DO_INSTALL
 if /i "%ARG1%"=="--cpu" goto INSTALL_LLAMA_ONLY
 if /i "%ARG1%"=="--gpu" goto INSTALL_LLAMA_ONLY
@@ -101,10 +106,6 @@ if /i "%ARG1%"=="--cuda" goto INSTALL_LLAMA_ONLY
 if not exist ".venv\.installed" goto DO_INSTALL
 "%VENV_PY%" -c "import PySide6, fitz, cv2, pytesseract, openpyxl, pydantic, psutil, docx, llama_cpp" >nul 2>&1
 if errorlevel 1 goto DO_INSTALL
-
-:: Descobre dinamicamente qualquer wheel local llama_cpp_python em resources\wheels\
-set "LOCAL_LLAMA_WHL="
-for %%F in ("resources\wheels\llama_cpp_python-*.whl") do set "LOCAL_LLAMA_WHL=%%~fF"
 
 :: Se o ambiente foi instalado antes com wheel CPU-only (sem escolha explicita --cpu) e ha Vulkan, migra 1x
 if exist ".venv\.llama_mode_cpu" goto DEPS_ALREADY_OK

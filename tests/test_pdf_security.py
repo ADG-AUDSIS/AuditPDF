@@ -3,7 +3,7 @@ Testes automatizados de validação estrutural de PDFs e segurança de acesso.
 Cobre detecção de senhas, permissões, documentos corrompidos e renderização de miniaturas.
 """
 import pytest
-import fitz
+import pymupdf as fitz
 from pathlib import Path
 from PySide6.QtGui import QImage
 

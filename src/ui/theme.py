@@ -61,13 +61,18 @@ DESIGN_TOKENS: Dict[str, str] = {
     "@brand-charcoal@": "#293241",
 
     # Superfícies e Fundos
-    "@bg-app@": "#f8fafc",
+    "@bg-app@": NEUTROS_DERIVADOS["bg_app"],
     "@bg-surface@": "#ffffff",
+    "@bg_surface@": "#ffffff",
+    "@surface@": "#ffffff",
     "@bg-elevated@": "#f1f5f9",
+    "@bg_elevated@": "#f1f5f9",
 
     # Mapeamento Semântico Institucional
     "@text-primary@": "#293241",
+    "$text_primary": "#293241",
     "@text-secondary@": "#3D5A80",
+    "$text_secondary": "#3D5A80",
     "@text-muted@": "#64748b",
     "@primary@": "#3D5A80",
     "@primary-hover@": "#334d6d",
@@ -79,7 +84,9 @@ DESIGN_TOKENS: Dict[str, str] = {
     "@orange@": "#FC814A",
     "@orange-soft@": "#fff7ed",
     "@border-subtle@": "#aab9cf",
+    "@border_subtle@": "#aab9cf",
     "@border-hover@": "#8b9cb5",
+    "@border_hover@": "#8b9cb5",
     "@success@": "#7DCD85",
     "@success-soft@": "#f0fbf2",
     "@success-border@": "#b2e7b8",
@@ -126,7 +133,6 @@ DESIGN_TOKENS: Dict[str, str] = {
 
     "@white@": NEUTROS_DERIVADOS["white"],
     "@bg_app@": NEUTROS_DERIVADOS["bg_app"],
-    "@bg-app@": NEUTROS_DERIVADOS["bg_app"],
     "@bg_sunken@": NEUTROS_DERIVADOS["bg_sunken"],
     "@bg-sunken@": NEUTROS_DERIVADOS["bg_sunken"],
     "@border@": NEUTROS_DERIVADOS["border"],
@@ -323,7 +329,8 @@ def get_theme_stylesheet(theme_name: str = "light") -> str:
                 stylesheet = f.read()
 
             tokens = DARK_DESIGN_TOKENS if theme_name == "dark" else DESIGN_TOKENS
-            for token, value in tokens.items():
+            # Ordena por comprimento decrescente para evitar colisão de prefixos em tokens ($border vs $border_strong)
+            for token, value in sorted(tokens.items(), key=lambda kv: len(kv[0]), reverse=True):
                 stylesheet = stylesheet.replace(token, str(value))
 
             stylesheet = stylesheet.replace("@icons-dir@", ICONS_DIR.as_posix())

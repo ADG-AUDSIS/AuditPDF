@@ -678,7 +678,7 @@ def test_page_grid_virtualization_and_a4_scaled_pixmap_cache(qapp, monkeypatch):
 
 def test_main_window_global_search_debounce_on_large_pdf(qapp, tmp_path, monkeypatch):
     """Valida que documentos com >20 páginas usam o timer de debounce de 200ms na busca global."""
-    import fitz
+    import pymupdf as fitz
     from src.engines.pdf_structural import PDFStructuralEngine
 
     pdf_path = tmp_path / "doc_25p.pdf"

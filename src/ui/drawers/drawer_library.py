@@ -193,7 +193,17 @@ class DrawerLibrary(QWidget):
                 w.deleteLater()
 
         files = getattr(settings, "recent_files", []) or []
-        existing_files = [f for f in files if Path(f).is_file()]
+
+        def _is_accessible_without_network_stall(path_str: str) -> bool:
+            # Evita stat() síncrono em compartilhamentos SMB/UNC (\\servidor\...) que pode travar a UI por 15-30s
+            if path_str.startswith(("\\\\", "//")):
+                return True
+            try:
+                return Path(path_str).is_file()
+            except OSError:
+                return False
+
+        existing_files = [f for f in files if _is_accessible_without_network_stall(str(f))]
 
         if not existing_files:
             empty_lbl = QLabel("Nenhum documento recente na biblioteca.\nAbra um arquivo pela tela inicial.", self.list_container)

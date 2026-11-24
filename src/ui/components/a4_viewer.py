@@ -14,6 +14,131 @@ from PySide6.QtGui import (
 
 from src.engines.audit_ner import NEREntity
 
+
+class _A4OverlayCanvas(QLabel):
+    """
+    Canvas leve para a prancha A4 que desenha overlays (NER, busca e seleção) diretamente
+    em paintEvent() sobre o pixmap cacheado — sem realizar scaled.copy() a cada MouseMove.
+    """
+
+    def __init__(self, viewer: "A4DocumentViewer", parent=None):
+        super().__init__(parent)
+        self._viewer = viewer
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        viewer = self._viewer
+        scaled = viewer._scaled_pixmap_cache
+        if scaled is None or scaled.isNull() or viewer._base_pixmap is None or viewer._base_pixmap.isNull():
+            return
+        if not (
+            viewer._entities
+            or viewer._search_rects
+            or viewer._selected_word_indices
+            or (viewer._is_selecting and viewer._drag_start_pdf_pt and viewer._drag_current_pdf_pt)
+        ):
+            return
+        if viewer._base_pixmap.width() <= 0 or viewer._base_pixmap.height() <= 0:
+            return
+
+        logical_w, logical_h = viewer._get_logical_page_size()
+        scale_x = scaled.width() / logical_w
+        scale_y = scaled.height() / logical_h
+
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.Antialiasing)
+
+            # 1. Destaques de Entidades NER
+            for ent in viewer._entities:
+                x0, y0, x1, y1 = ent.bbox
+                if x1 > x0 and y1 > y0:
+                    rect = QRect(
+                        int(x0 * scale_x),
+                        int(y0 * scale_y),
+                        int((x1 - x0) * scale_x),
+                        int((y1 - y0) * scale_y),
+                    )
+                    if ent.entity_type == "CPF":
+                        pen = QPen(QColor("#1e40af"), 2, Qt.SolidLine if ent.is_valid_mod11 else Qt.DashLine)
+                        brush = QBrush(QColor(219, 234, 254, 120))
+                    elif ent.entity_type == "CNPJ":
+                        pen = QPen(QColor("#7c2d12"), 2, Qt.SolidLine if ent.is_valid_mod11 else Qt.DashLine)
+                        brush = QBrush(QColor(254, 215, 170, 120))
+                    elif ent.entity_type == "VALOR_BRL":
+                        pen = QPen(QColor("#166534"), 2)
+                        brush = QBrush(QColor(220, 252, 231, 120))
+                    elif ent.entity_type == "PROCESSO_SEI":
+                        pen = QPen(QColor("#6b21a8"), 2)
+                        brush = QBrush(QColor(243, 232, 255, 120))
+                    elif ent.entity_type in ("EMAIL", "TELEFONE", "PESSOA_LGPD"):
+                        pen = QPen(QColor("#be123c"), 2)
+                        brush = QBrush(QColor(255, 228, 230, 120))
+                    else:
+                        pen = QPen(QColor("#92400e"), 2)
+                        brush = QBrush(QColor(254, 243, 199, 120))
+                    painter.setPen(pen)
+                    painter.setBrush(brush)
+                    painter.drawRoundedRect(rect, 3, 3)
+
+            # 2. Destaques de Busca
+            for idx, (x0, y0, x1, y1) in enumerate(viewer._search_rects):
+                rect = QRect(
+                    int(x0 * scale_x),
+                    int(y0 * scale_y),
+                    max(1, int((x1 - x0) * scale_x)),
+                    max(1, int((y1 - y0) * scale_y)),
+                )
+                if idx == viewer._active_search_index:
+                    pen = QPen(QColor("#fc814a"), 2)
+                    brush = QBrush(QColor(252, 129, 74, 130))
+                else:
+                    pen = QPen(QColor("#d6c841"), 1)
+                    brush = QBrush(QColor(214, 200, 65, 110))
+                painter.setPen(pen)
+                painter.setBrush(brush)
+                painter.drawRoundedRect(rect, 2, 2)
+
+            # 3. Palavras Selecionadas
+            if viewer._selected_word_indices:
+                painter.setPen(QPen(Qt.NoPen))
+                painter.setBrush(QBrush(QColor(61, 90, 128, 85)))
+                for i in viewer._selected_word_indices:
+                    if 0 <= i < len(viewer._words):
+                        bbox = viewer._words[i].get("bbox")
+                        if bbox:
+                            x0, y0, x1, y1 = bbox
+                            painter.drawRect(
+                                QRect(
+                                    int(x0 * scale_x),
+                                    int(y0 * scale_y),
+                                    max(1, int((x1 - x0) * scale_x)),
+                                    max(1, int((y1 - y0) * scale_y)),
+                                )
+                            )
+
+            # 4. Retângulo de Seleção durante o arraste
+            if viewer._is_selecting and viewer._drag_start_pdf_pt and viewer._drag_current_pdf_pt:
+                p1 = viewer._drag_start_pdf_pt
+                p2 = viewer._drag_current_pdf_pt
+                sel_x0 = min(p1[0], p2[0])
+                sel_y0 = min(p1[1], p2[1])
+                sel_x1 = max(p1[0], p2[0])
+                sel_y1 = max(p1[1], p2[1])
+                painter.setPen(QPen(QColor("#3d5a80"), 1, Qt.DashLine))
+                painter.setBrush(QBrush(QColor(61, 90, 128, 45)))
+                painter.drawRect(
+                    QRect(
+                        int(sel_x0 * scale_x),
+                        int(sel_y0 * scale_y),
+                        int((sel_x1 - sel_x0) * scale_x),
+                        int((sel_y1 - sel_y0) * scale_y),
+                    )
+                )
+        finally:
+            painter.end()
+
+
 class A4DocumentViewer(QScrollArea):
     """Área rolável contendo a prancha A4 central de alta fidelidade."""
     zoom_changed = Signal(float)
@@ -32,8 +157,8 @@ class A4DocumentViewer(QScrollArea):
         self.container_layout.setAlignment(Qt.AlignCenter)
         self.container_layout.setContentsMargins(20, 20, 20, 20)
 
-        # Prancha A4 central
-        self.a4_sheet = QLabel()
+        # Prancha A4 central com overlays pintados diretamente em paintEvent()
+        self.a4_sheet = _A4OverlayCanvas(self)
         self.a4_sheet.setObjectName("A4DocumentStage")
         self.a4_sheet.setAlignment(Qt.AlignCenter)
         self.a4_sheet.setMinimumSize(420, 594)
@@ -50,8 +175,10 @@ class A4DocumentViewer(QScrollArea):
         self._current_zoom: float = 1.0
         self._entities: List[NEREntity] = []
 
-        # Estado de seleção e busca de texto
+        # Estado de seleção e busca de texto (com índice espacial por faixas verticais de 16 pt)
         self._words: List[dict] = []
+        self._word_y_buckets: Dict[int, List[int]] = {}
+        self._WORD_BUCKET_PT: float = 16.0
         self._selected_word_indices: Set[int] = set()
         self._selected_text: str = ""
         self._search_rects: List[Tuple[float, float, float, float]] = []
@@ -88,10 +215,27 @@ class A4DocumentViewer(QScrollArea):
         py = y * (logical_h / float(self.a4_sheet.height()))
         return (px, py)
 
-    def _find_word_at_point(self, px: float, py: float) -> Optional[int]:
-        """Localiza a palavra que contém o ponto em pontos do PDF."""
+    def _rebuild_word_index(self) -> None:
+        """Indexa palavras por faixa vertical (bucket de 16 pt) para hit-test O(1) médio no MouseMove."""
+        buckets: Dict[int, List[int]] = {}
+        b_size = self._WORD_BUCKET_PT
         for idx, w in enumerate(self._words):
             bbox = w.get("bbox")
+            if not bbox:
+                continue
+            b0 = int(bbox[1] // b_size)
+            b1 = int(bbox[3] // b_size)
+            for b in range(b0, b1 + 1):
+                buckets.setdefault(b, []).append(idx)
+        self._word_y_buckets = buckets
+
+    def _find_word_at_point(self, px: float, py: float) -> Optional[int]:
+        """Localiza a palavra que contém o ponto em pontos do PDF usando o índice por faixa Y."""
+        candidates = self._word_y_buckets.get(int(py // self._WORD_BUCKET_PT))
+        if not candidates:
+            return None
+        for idx in candidates:
+            bbox = self._words[idx].get("bbox")
             if bbox and bbox[0] <= px <= bbox[2] and bbox[1] <= py <= bbox[3]:
                 return idx
         return None
@@ -136,15 +280,23 @@ class A4DocumentViewer(QScrollArea):
             max(p1[0], p2[0]),
             max(p1[1], p2[1]),
         )
+        b0 = int(sel_rect[1] // self._WORD_BUCKET_PT)
+        b1 = int(sel_rect[3] // self._WORD_BUCKET_PT)
+        candidate_indices: Set[int] = set()
+        for b in range(b0, b1 + 1):
+            bucket = self._word_y_buckets.get(b)
+            if bucket:
+                candidate_indices.update(bucket)
+
         self._selected_word_indices = {
             i
-            for i, w in enumerate(self._words)
+            for i in candidate_indices
             if (
-                w.get("bbox")
-                and w["bbox"][2] >= sel_rect[0]
-                and w["bbox"][0] <= sel_rect[2]
-                and w["bbox"][3] >= sel_rect[1]
-                and w["bbox"][1] <= sel_rect[3]
+                self._words[i].get("bbox")
+                and self._words[i]["bbox"][2] >= sel_rect[0]
+                and self._words[i]["bbox"][0] <= sel_rect[2]
+                and self._words[i]["bbox"][3] >= sel_rect[1]
+                and self._words[i]["bbox"][1] <= sel_rect[3]
             )
         }
         self._selected_text = self._build_selected_text()
@@ -253,6 +405,7 @@ class A4DocumentViewer(QScrollArea):
             self._words = list(words)
         else:
             self._words = []
+        self._rebuild_word_index()
         self._selected_word_indices.clear()
         self._selected_text = ""
         self._render_view()
@@ -260,6 +413,7 @@ class A4DocumentViewer(QScrollArea):
     def set_page_words(self, words: List[dict]) -> None:
         """Atualiza a lista de palavras estruturais da página e limpa seleção anterior."""
         self._words = list(words or [])
+        self._rebuild_word_index()
         self._selected_word_indices.clear()
         self._selected_text = ""
         self._render_view()
@@ -372,116 +526,18 @@ class A4DocumentViewer(QScrollArea):
                 target_w, target_h, Qt.KeepAspectRatio, Qt.SmoothTransformation
             )
             self._cached_zoom = self._current_zoom
-
-        scaled = self._scaled_pixmap_cache
-
-        has_entities = bool(self._entities)
-        has_search = bool(self._search_rects)
-        has_selection = bool(self._selected_word_indices)
-        has_drag = bool(self._is_selecting and self._drag_start_pdf_pt and self._drag_current_pdf_pt)
-
-        if (
-            (has_entities or has_search or has_selection or has_drag)
-            and self._base_pixmap.width() > 0
-            and self._base_pixmap.height() > 0
-        ):
-            annotated = scaled.copy()
-            painter = QPainter(annotated)
-            painter.setRenderHint(QPainter.Antialiasing)
-
-            scale_x = scaled.width() / logical_w
-            scale_y = scaled.height() / logical_h
-
-            # 1. Destaques de Entidades NER
-            for ent in self._entities:
-                x0, y0, x1, y1 = ent.bbox
-                if x1 > x0 and y1 > y0:
-                    rx = int(x0 * scale_x)
-                    ry = int(y0 * scale_y)
-                    rw = int((x1 - x0) * scale_x)
-                    rh = int((y1 - y0) * scale_y)
-                    rect = QRect(rx, ry, rw, rh)
-
-                    if ent.entity_type == "CPF":
-                        pen = QPen(QColor("#1e40af"), 2, Qt.SolidLine if ent.is_valid_mod11 else Qt.DashLine)
-                        brush = QBrush(QColor(219, 234, 254, 120))
-                    elif ent.entity_type == "CNPJ":
-                        pen = QPen(QColor("#7c2d12"), 2, Qt.SolidLine if ent.is_valid_mod11 else Qt.DashLine)
-                        brush = QBrush(QColor(254, 215, 170, 120))
-                    elif ent.entity_type == "VALOR_BRL":
-                        pen = QPen(QColor("#166534"), 2)
-                        brush = QBrush(QColor(220, 252, 231, 120))
-                    elif ent.entity_type == "PROCESSO_SEI":
-                        pen = QPen(QColor("#6b21a8"), 2)
-                        brush = QBrush(QColor(243, 232, 255, 120))
-                    elif ent.entity_type in ("EMAIL", "TELEFONE", "PESSOA_LGPD"):
-                        pen = QPen(QColor("#be123c"), 2)
-                        brush = QBrush(QColor(255, 228, 230, 120))
-                    else:  # DATA
-                        pen = QPen(QColor("#92400e"), 2)
-                        brush = QBrush(QColor(254, 243, 199, 120))
-
-                    painter.setPen(pen)
-                    painter.setBrush(brush)
-                    painter.drawRoundedRect(rect, 3, 3)
-
-            # 2. Destaques de Busca (self._search_rects)
-            for idx, (x0, y0, x1, y1) in enumerate(self._search_rects):
-                rx = int(x0 * scale_x)
-                ry = int(y0 * scale_y)
-                rw = max(1, int((x1 - x0) * scale_x))
-                rh = max(1, int((y1 - y0) * scale_y))
-                rect = QRect(rx, ry, rw, rh)
-
-                if idx == self._active_search_index:
-                    pen = QPen(QColor("#fc814a"), 2)
-                    brush = QBrush(QColor(252, 129, 74, 130))
-                else:
-                    pen = QPen(QColor("#d6c841"), 1)
-                    brush = QBrush(QColor(214, 200, 65, 110))
-
-                painter.setPen(pen)
-                painter.setBrush(brush)
-                painter.drawRoundedRect(rect, 2, 2)
-
-            # 3. Palavras Selecionadas (self._selected_word_indices)
-            pen_sel = QPen(Qt.NoPen)
-            brush_sel = QBrush(QColor(61, 90, 128, 85))
-            painter.setPen(pen_sel)
-            painter.setBrush(brush_sel)
-            for i in self._selected_word_indices:
-                if 0 <= i < len(self._words):
-                    bbox = self._words[i].get("bbox")
-                    if bbox:
-                        x0, y0, x1, y1 = bbox
-                        rx = int(x0 * scale_x)
-                        ry = int(y0 * scale_y)
-                        rw = max(1, int((x1 - x0) * scale_x))
-                        rh = max(1, int((y1 - y0) * scale_y))
-                        painter.drawRect(QRect(rx, ry, rw, rh))
-
-            # 4. Retângulo de Seleção durante o arraste (self._is_selecting)
-            if self._is_selecting and self._drag_start_pdf_pt and self._drag_current_pdf_pt:
-                p1 = self._drag_start_pdf_pt
-                p2 = self._drag_current_pdf_pt
-                sel_x0 = min(p1[0], p2[0])
-                sel_y0 = min(p1[1], p2[1])
-                sel_x1 = max(p1[0], p2[0])
-                sel_y1 = max(p1[1], p2[1])
-                rx = int(sel_x0 * scale_x)
-                ry = int(sel_y0 * scale_y)
-                rw = int((sel_x1 - sel_x0) * scale_x)
-                rh = int((sel_y1 - sel_y0) * scale_y)
-                pen_drag = QPen(QColor("#3d5a80"), 1, Qt.DashLine)
-                brush_drag = QBrush(QColor(61, 90, 128, 45))
-                painter.setPen(pen_drag)
-                painter.setBrush(brush_drag)
-                painter.drawRect(QRect(rx, ry, rw, rh))
-
-            painter.end()
-            self.a4_sheet.setPixmap(annotated)
-            self.a4_sheet.setFixedSize(scaled.width(), scaled.height())
+            self.a4_sheet.setPixmap(self._scaled_pixmap_cache)
+            self.a4_sheet.setFixedSize(
+                self._scaled_pixmap_cache.width(),
+                self._scaled_pixmap_cache.height(),
+            )
         else:
-            self.a4_sheet.setPixmap(scaled)
-            self.a4_sheet.setFixedSize(scaled.width(), scaled.height())
+            # Reutiliza o pixmap escalado sem cópia; overlays são repintados em _A4OverlayCanvas.paintEvent()
+            if self.a4_sheet.pixmap() is None or self.a4_sheet.pixmap().isNull():
+                self.a4_sheet.setPixmap(self._scaled_pixmap_cache)
+                self.a4_sheet.setFixedSize(
+                    self._scaled_pixmap_cache.width(),
+                    self._scaled_pixmap_cache.height(),
+                )
+            self.a4_sheet.update()
 

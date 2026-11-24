@@ -2,38 +2,49 @@
 Auxiliares de conversão de imagens entre PyMuPDF, OpenCV e PySide6 (Qt6).
 AuditPDF - CGM-Rio.
 """
-import fitz
+import pymupdf as fitz
 import numpy as np
 import cv2
 from PySide6.QtGui import QImage, QPixmap
 
+def _ensure_rgb_pixmap(pix: fitz.Pixmap, keep_alpha: bool = True) -> fitz.Pixmap:
+    """
+    Normaliza pixmaps grayscale (n=1/2) ou CMYK (n=4/5) para RGB/RGBA antes de converter
+    para QImage ou OpenCV, evitando falhas de reshape e distorção de canais.
+    """
+    color_channels = pix.n - (1 if pix.alpha else 0)
+    if color_channels == 3 and (keep_alpha or not pix.alpha):
+        return pix
+    rgb_pix = fitz.Pixmap(fitz.csRGB, pix)
+    if not keep_alpha and rgb_pix.alpha:
+        rgb_pix = fitz.Pixmap(rgb_pix, 0)
+    return rgb_pix
+
+
 def pixmap_to_qimage(pix: fitz.Pixmap) -> QImage:
-    """Converte fitz.Pixmap do PyMuPDF em QImage sem cópias redundantes de memória."""
-    if pix.alpha:
-        # Se tem canal alpha, converte para RGBA
+    """Converte fitz.Pixmap (RGB, RGBA, Grayscale ou CMYK) em QImage de forma segura."""
+    norm_pix = _ensure_rgb_pixmap(pix, keep_alpha=True)
+    if norm_pix.alpha:
         fmt = QImage.Format.Format_RGBA8888
-        img = QImage(pix.samples, pix.width, pix.height, pix.stride, fmt)
     else:
         fmt = QImage.Format.Format_RGB888
-        img = QImage(pix.samples, pix.width, pix.height, pix.stride, fmt)
-    return img.copy() # Cria cópia desvinculada do buffer C do MuPDF
+    img = QImage(norm_pix.samples, norm_pix.width, norm_pix.height, norm_pix.stride, fmt)
+    return img.copy()  # Cria cópia desvinculada do buffer C do MuPDF
+
 
 def pixmap_to_qpixmap(pix: fitz.Pixmap) -> QPixmap:
     """Converte fitz.Pixmap diretamente em QPixmap para renderização no Qt."""
     qimg = pixmap_to_qimage(pix)
     return QPixmap.fromImage(qimg)
 
+
 def pixmap_to_opencv(pix: fitz.Pixmap) -> np.ndarray:
-    """Converte fitz.Pixmap em imagem BGR do OpenCV."""
-    # Garante espaço RGB
-    if pix.n - pix.alpha < 3:
-        # Grayscale
+    """Converte fitz.Pixmap (Grayscale, Gray+Alpha, RGB, RGBA ou CMYK) em imagem BGR do OpenCV."""
+    if pix.n == 1 and not pix.alpha:
         img_np = np.frombuffer(pix.samples, dtype=np.uint8).reshape((pix.height, pix.width))
         return cv2.cvtColor(img_np, cv2.COLOR_GRAY2BGR)
-    
-    img_np = np.frombuffer(pix.samples, dtype=np.uint8).reshape((pix.height, pix.width, pix.n))
-    if pix.alpha:
-        return cv2.cvtColor(img_np, cv2.COLOR_RGBA2BGR)
+    norm_pix = _ensure_rgb_pixmap(pix, keep_alpha=False)
+    img_np = np.frombuffer(norm_pix.samples, dtype=np.uint8).reshape((norm_pix.height, norm_pix.width, 3))
     return cv2.cvtColor(img_np, cv2.COLOR_RGB2BGR)
 
 def opencv_to_qpixmap(img_cv: np.ndarray) -> QPixmap:

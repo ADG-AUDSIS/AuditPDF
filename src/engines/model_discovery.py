@@ -3,7 +3,9 @@ Módulo de Descoberta Automática de Modelos VLM Locais (Auto-Discovery).
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 Detecta modelos GGUF e projetores multimodais (mmproj) adicionados à pasta models/.
 """
+import glob
 import os
+import re
 import logging
 from pathlib import Path
 from typing import List, Tuple, Dict, Optional, Any
@@ -59,9 +61,14 @@ def find_matching_mmproj(model_path: Path, search_dir: Optional[Path] = None) ->
         if is_valid_gguf(cand):
             return cand
 
-    # 2. Busca por glob com stem
+    # 2. Busca por glob com stem escapado (suporta nomes de modelos com '[' ou ']')
+    escaped_stem = glob.escape(stem)
     try:
-        for pattern in (f"{stem}*-mmproj*.gguf", f"{stem}*mmproj*.gguf", f"mmproj*{stem}*.gguf"):
+        for pattern in (
+            f"{escaped_stem}*-mmproj*.gguf",
+            f"{escaped_stem}*mmproj*.gguf",
+            f"mmproj*{escaped_stem}*.gguf",
+        ):
             matched = sorted(p_dir.glob(pattern))
             for m in matched:
                 if is_valid_gguf(m):
@@ -69,13 +76,25 @@ def find_matching_mmproj(model_path: Path, search_dir: Optional[Path] = None) ->
     except Exception:
         pass
 
-    # 3. Busca por prefixo antes do primeiro hífen
-    prefix = stem.split("-")[0]
-    if prefix and len(prefix) >= 2 and prefix != stem:
+    # 3. Busca por base stem removendo apenas sufixo de quantização/precisão
+    base_stem = re.sub(
+        r"(?:[-_](?:U?Q\d+[A-Z0-9_]*|IQ\d+[A-Z0-9_]*|BF16|F16|F32|FP16|GGUF))+$",
+        "",
+        stem,
+        flags=re.IGNORECASE,
+    )
+    if base_stem and len(base_stem) >= 2 and base_stem != stem:
+        escaped_base = glob.escape(base_stem)
         try:
-            for pattern in (f"{prefix}*-mmproj*.gguf", f"mmproj*{prefix}*.gguf"):
-                matched_prefix = sorted(p_dir.glob(pattern))
-                for m in matched_prefix:
+            for pattern in (
+                f"{escaped_base}-mmproj*.gguf",
+                f"{escaped_base}_mmproj*.gguf",
+                f"{escaped_base}.mmproj*.gguf",
+                f"mmproj-{escaped_base}*.gguf",
+                f"mmproj_{escaped_base}*.gguf",
+            ):
+                matched_base = sorted(p_dir.glob(pattern))
+                for m in matched_base:
                     if is_valid_gguf(m):
                         return m
         except Exception:

@@ -3,6 +3,7 @@ Modal reativo de telemetria em lote, medição de RAM e cancelamento seguro (SAD
 AuditPDF - CGM-Rio.
 Utiliza ícones vetoriais SVG e padronização visual da CGM.
 """
+import html
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QProgressBar, QPushButton, QFrame, QSizePolicy
 )
@@ -28,6 +29,8 @@ class ProgressModal(QDialog):
 
         self.total_pages = max(1, total_pages)
         self.is_paused = False
+        self._completed = False
+        self._cancel_requested_flag = False
 
         self._init_ui(task_name)
 
@@ -36,8 +39,8 @@ class ProgressModal(QDialog):
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(12)
 
-        # 1. Título da Tarefa
-        title_lbl = QLabel(f"<b>Executando Tarefa:</b> {task_name}")
+        # 1. Título da Tarefa (escapado contra RichText injection)
+        title_lbl = QLabel(f"<b>Executando Tarefa:</b> {html.escape(str(task_name))}")
         title_lbl.setWordWrap(True)
         title_lbl.setProperty("class", "ModalTitle")
         layout.addWidget(title_lbl)
@@ -140,7 +143,34 @@ class ProgressModal(QDialog):
         self.pause_toggled.emit()
 
     def _on_cancel_clicked(self) -> None:
+        if self._cancel_requested_flag:
+            return
+        self._cancel_requested_flag = True
         self.lbl_batch_status.setText("Solicitando interrupção segura... Finalizando lote atual.")
         self.btn_cancel.setEnabled(False)
         self.btn_pause.setEnabled(False)
         self.cancel_requested.emit()
+
+    def accept(self) -> None:
+        self._completed = True
+        super().accept()
+
+    def reject(self) -> None:
+        self._completed = True
+        super().reject()
+
+    def keyPressEvent(self, event) -> None:
+        """Impede fechamento silencioso via Esc: aciona cancelamento cooperativo seguro."""
+        if event.key() == Qt.Key.Key_Escape and not self._completed:
+            self._on_cancel_clicked()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def closeEvent(self, event) -> None:
+        """Impede fechamento da janela enquanto o worker ainda está ativo."""
+        if not self._completed:
+            self._on_cancel_clicked()
+            event.ignore()
+            return
+        super().closeEvent(event)

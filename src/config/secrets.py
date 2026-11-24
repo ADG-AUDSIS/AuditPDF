@@ -59,7 +59,7 @@ if os.name == "nt":
 def _dpapi_protect(plaintext: str) -> Optional[str]:
     """Cifra dados usando a chave de usuário do Windows (DPAPI)."""
     if os.name != "nt":
-        return base64.b64encode(plaintext.encode("utf-8")).decode("ascii")
+        return None
 
     try:
         crypt32, kernel32 = _configure_dpapi_signatures()
@@ -80,10 +80,7 @@ def _dpapi_protect(plaintext: str) -> Optional[str]:
 def _dpapi_unprotect(ciphertext_b64: str) -> Optional[str]:
     """Decifra dados usando a chave de usuário do Windows (DPAPI)."""
     if os.name != "nt":
-        try:
-            return base64.b64decode(ciphertext_b64.encode("ascii")).decode("utf-8")
-        except Exception:
-            return None
+        return None
 
     try:
         crypt32, kernel32 = _configure_dpapi_signatures()
@@ -122,24 +119,28 @@ def _write_vault(vault: Dict[str, str]) -> None:
         vault_file.parent.mkdir(parents=True, exist_ok=True)
         with open(vault_file, "w", encoding="utf-8") as f:
             json.dump(vault, f)
+        if os.name != "nt":
+            os.chmod(vault_file, 0o600)
     except Exception as e:
         logger.debug(f"Falha ao salvar no arquivo de cofre: {e}")
 
 
 def _resolve_single_key(name: str) -> Optional[str]:
     """Tenta resolver uma chave específica por variáveis de ambiente, memória, keyring e vault."""
-    # 1. Variáveis de ambiente
+    # 1. Variáveis de ambiente (chaves específicas do provedor têm prioridade; genérica só para DEFAULT_KEY_NAME)
     env_keys = [
-        "AUDITPDF_API_KEY",
         name.upper(),
         f"AUDITPDF_{name.upper()}",
     ]
-    if "gemini" in name.lower():
+    low_name = name.lower()
+    if "gemini" in low_name:
         env_keys.extend(["GEMINI_API_KEY", "GOOGLE_API_KEY"])
-    elif "anthropic" in name.lower() or "claude" in name.lower():
+    elif "anthropic" in low_name or "claude" in low_name:
         env_keys.append("ANTHROPIC_API_KEY")
-    elif "openai" in name.lower() or "gpt" in name.lower():
+    elif "openai" in low_name or "gpt" in low_name:
         env_keys.append("OPENAI_API_KEY")
+    elif name == DEFAULT_KEY_NAME:
+        env_keys.append("AUDITPDF_API_KEY")
 
     for k in env_keys:
         val = os.environ.get(k)
@@ -173,17 +174,16 @@ def _resolve_single_key(name: str) -> Optional[str]:
     return None
 
 
-def get_api_key(key_name: str = DEFAULT_KEY_NAME) -> Optional[str]:
+def get_api_key(key_name: str = DEFAULT_KEY_NAME, fallback_default: bool = False) -> Optional[str]:
     """
-    Recupera a chave de API segura com máxima resiliência:
-    Primeiro busca estritamente pelo nome da chave solicitada (ex: api_key_openai).
-    Se não encontrar e key_name != DEFAULT_KEY_NAME, recorre à chave padrão do sistema.
+    Recupera a chave de API segura respeitando isolamento estrito por provedor.
+    Por padrão (fallback_default=False), nunca vaza a chave padrão do sistema para outro provedor.
     """
     resolved = _resolve_single_key(key_name)
     if resolved:
         return resolved
 
-    if key_name != DEFAULT_KEY_NAME:
+    if fallback_default and key_name != DEFAULT_KEY_NAME:
         return _resolve_single_key(DEFAULT_KEY_NAME)
 
     return None
@@ -209,13 +209,14 @@ def set_api_key(api_key: str, key_name: str = DEFAULT_KEY_NAME) -> bool:
     except Exception as e:
         logger.warning(f"Keyring falhou ao gravar: {e}")
 
-    # 3. Grava no cofre DPAPI do usuário como salvaguarda
-    enc_val = _dpapi_protect(clean_key)
-    if enc_val:
-        vault = _read_vault()
-        vault[key_name] = enc_val
-        _write_vault(vault)
-        success = True
+    # 3. Grava no cofre DPAPI do usuário como salvaguarda no Windows ou fallback quando keyring falhar
+    if (not success) or os.name == "nt":
+        enc_val = _dpapi_protect(clean_key)
+        if enc_val:
+            vault = _read_vault()
+            vault[key_name] = enc_val
+            _write_vault(vault)
+            success = True
 
     return success
 

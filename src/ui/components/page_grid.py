@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QWidget, QScrollArea, QGridLayout, QLabel, QPushButton,
     QVBoxLayout, QHBoxLayout, QFrame
 )
-from PySide6.QtCore import Qt, Signal, QSize
+from PySide6.QtCore import Qt, Signal, QSize, QTimer
 from PySide6.QtGui import QPixmap, QImage, QMouseEvent
 
 from src.config.settings import settings
@@ -124,8 +124,18 @@ class PageGridWorkspace(QScrollArea):
         self.cards: Dict[int, PageThumbnailCard] = {}
         self._current_cols: int = 4
         self._texture_cache: "OrderedDict[int, QImage]" = OrderedDict()
+        self._resident_pages: Set[int] = set()
         self._thumbnail_loader: Optional[Callable[[int], Optional[Union[QPixmap, QImage]]]] = None
-        self.verticalScrollBar().valueChanged.connect(self._update_visible_textures)
+        self._scroll_debounce_timer = QTimer(self)
+        self._scroll_debounce_timer.setSingleShot(True)
+        self._scroll_debounce_timer.setInterval(35)
+        self._scroll_debounce_timer.timeout.connect(self._update_visible_textures)
+        self.verticalScrollBar().valueChanged.connect(self._schedule_visible_texture_update)
+
+    def _schedule_visible_texture_update(self) -> None:
+        """Agrupa eventos rápidos de scroll em janelas de 35 ms evitando trabalho redundante."""
+        if len(self.cards) > self._MAX_RESIDENT_TEXTURES:
+            self._scroll_debounce_timer.start()
 
     def set_thumbnail_loader(
         self, loader_fn: Optional[Callable[[int], Optional[Union[QPixmap, QImage]]]]
@@ -135,12 +145,14 @@ class PageGridWorkspace(QScrollArea):
 
     def clear(self) -> None:
         """Limpa o grid e libera os widgets e texturas em cache com segurança."""
+        self._scroll_debounce_timer.stop()
         for card in self.cards.values():
             card.evict_pixmap()
             self.grid_layout.removeWidget(card)
             card.deleteLater()
         self.cards.clear()
         self._texture_cache.clear()
+        self._resident_pages.clear()
 
     def _compute_optimal_columns(self) -> int:
         """Calcula dinamicamente a quantidade de colunas com base na largura útil do viewport."""
@@ -200,26 +212,44 @@ class PageGridWorkspace(QScrollArea):
             self._texture_cache.popitem(last=False)
 
     def _update_visible_textures(self) -> None:
-        """Mantém pixmaps residentes apenas para a janela visível quando total > _MAX_RESIDENT_TEXTURES."""
+        """
+        Mantém pixmaps residentes apenas para a janela visível quando total > _MAX_RESIDENT_TEXTURES.
+        Opera em O(janela_visível) rastreando `_resident_pages` em vez de varrer todos os N cards.
+        """
         if len(self.cards) <= self._MAX_RESIDENT_TEXTURES:
             return
         visible_pages = self._visible_page_window()
-        for page_num, card in self.cards.items():
-            if page_num not in visible_pages:
+
+        # 1. Libera apenas cards que saíram da janela visível
+        to_evict = self._resident_pages - visible_pages
+        for page_num in to_evict:
+            card = self.cards.get(page_num)
+            if card is not None:
                 card.evict_pixmap()
-            elif card._cached_pixmap is None:
-                cached = self._texture_cache.get(page_num)
-                if cached is not None:
-                    self._texture_cache.move_to_end(page_num)
-                    card.set_pixmap(cached)
-                elif self._thumbnail_loader is not None:
-                    try:
-                        loaded = self._thumbnail_loader(page_num)
-                        if loaded is not None:
-                            self._cache_texture(page_num, loaded)
-                            card.set_pixmap(loaded)
-                    except Exception:
-                        pass
+        self._resident_pages.difference_update(to_evict)
+
+        # 2. Carrega apenas cards recém-visíveis sem textura residente
+        for page_num in visible_pages:
+            card = self.cards.get(page_num)
+            if card is None:
+                continue
+            if card._cached_pixmap is not None:
+                self._resident_pages.add(page_num)
+                continue
+            cached = self._texture_cache.get(page_num)
+            if cached is not None:
+                self._texture_cache.move_to_end(page_num)
+                card.set_pixmap(cached)
+                self._resident_pages.add(page_num)
+            elif self._thumbnail_loader is not None:
+                try:
+                    loaded = self._thumbnail_loader(page_num)
+                    if loaded is not None:
+                        self._cache_texture(page_num, loaded)
+                        card.set_pixmap(loaded)
+                        self._resident_pages.add(page_num)
+                except Exception:
+                    pass
 
     def populate_pages(
         self,
@@ -245,6 +275,8 @@ class PageGridWorkspace(QScrollArea):
 
             self.grid_layout.addWidget(card, row, col)
             self.cards[i] = card
+            if card._cached_pixmap is not None:
+                self._resident_pages.add(i)
 
         if virtualize:
             self._update_visible_textures()
@@ -257,7 +289,10 @@ class PageGridWorkspace(QScrollArea):
             self._cache_texture(page_number, pixmap)
             if page_number in self._visible_page_window():
                 self.cards[page_number].set_pixmap(pixmap)
+                self._resident_pages.add(page_number)
             else:
                 self.cards[page_number].evict_pixmap()
+                self._resident_pages.discard(page_number)
         else:
             self.cards[page_number].set_pixmap(pixmap)
+            self._resident_pages.add(page_number)

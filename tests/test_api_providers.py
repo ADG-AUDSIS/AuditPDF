@@ -34,7 +34,14 @@ def isolated_secrets(monkeypatch, tmp_path):
     yield fake_keyring
 
 
-def test_gemini_provider_payload_and_parsing():
+@pytest.fixture
+def unlocked_offline_mode(monkeypatch):
+    """Desbloqueia temporariamente strict_offline_lock apenas para testes unitários de API externa."""
+    monkeypatch.setattr(settings, "strict_offline_lock", False)
+    yield
+
+
+def test_gemini_provider_payload_and_parsing(unlocked_offline_mode):
     """Valida formato específico da API Google Gemini (inline_data base64 e parsing de candidates)."""
     provider = ExternalAPIProvider(
         base_url="https://generativelanguage.googleapis.com",
@@ -82,7 +89,7 @@ def test_gemini_provider_payload_and_parsing():
         assert payload["contents"][0]["parts"][1]["inline_data"]["mime_type"] == "image/png"
 
 
-def test_openai_provider_payload_and_parsing():
+def test_openai_provider_payload_and_parsing(unlocked_offline_mode):
     """Valida formato específico da API OpenAI / GPT (chat/completions e image_url)."""
     provider = ExternalAPIProvider(
         base_url="https://api.openai.com/v1",
@@ -124,7 +131,7 @@ def test_openai_provider_payload_and_parsing():
         assert any(item.get("type") == "image_url" for item in user_msg)
 
 
-def test_anthropic_provider_payload_and_parsing():
+def test_anthropic_provider_payload_and_parsing(unlocked_offline_mode):
     """Valida formato específico da API Anthropic Claude (/messages e base64 source)."""
     provider = ExternalAPIProvider(
         base_url="https://api.anthropic.com/v1",
@@ -255,8 +262,8 @@ def test_ocr_options_widget_api_engine(qapp, isolated_secrets):
         settings.ai_engine_type = orig_engine
 
 
-def test_external_ocr_adapter_transcribe_crop():
-    """Valida envio de recorte ao provedor de API externa e salvaguardas de fallback."""
+def test_external_ocr_adapter_transcribe_crop(unlocked_offline_mode):
+    """Valida envio de recorte ao provedor de API externa e salvaguardas de falha fechada."""
     adapter = ExternalAPIOCRAdapter(provider_type="gemini", api_key="test-key")
     adapter.provider.transcribe_page = MagicMock(return_value="Texto transcrito pela API")
 
@@ -280,10 +287,10 @@ def test_external_ocr_adapter_transcribe_crop():
     assert adapter.transcribe_crop(None, tesseract_hint="hint") == ""
     assert adapter.transcribe_crop(np.zeros((0, 0, 3), dtype=np.uint8), tesseract_hint="hint") == ""
 
-    # 3. Exceção na API -> fallback seguro para tesseract_hint
+    # 3. Exceção na API -> retorna string vazia (nunca tesseract_hint como vlm_aligned)
     adapter.provider.transcribe_page.side_effect = RuntimeError("Erro de conexão com API")
     fallback_res = adapter.transcribe_crop(crop_rgb, tesseract_hint="hint fallback")
-    assert fallback_res == "hint fallback"
+    assert fallback_res == ""
 
 
 def test_api_key_persistence_and_retrieval(isolated_secrets):
@@ -312,7 +319,7 @@ def test_api_key_persistence_and_retrieval(isolated_secrets):
     assert unk_val in ("segredo_openai", "segredo_gemini", None)
 
 
-def test_test_connection_endpoint_normalization():
+def test_test_connection_endpoint_normalization(unlocked_offline_mode):
     """Valida que endpoints com /v1 ou /v1beta pré-existentes na base_url não sofrem duplicação de path."""
     mock_urlopen = MagicMock()
     mock_resp = MagicMock()
@@ -441,7 +448,7 @@ def test_external_ai_transcription_task_success_and_audit_log(qapp, tmp_path, is
     garantindo gravação na trilha de auditoria (RNF06) com status='SUCCESS'
     e geração do arquivo Markdown final.
     """
-    import fitz
+    import pymupdf as fitz
     import time
     from unittest.mock import patch, MagicMock
     from PySide6.QtWidgets import QMessageBox
@@ -542,7 +549,7 @@ def test_external_ai_transcription_failure_and_audit_log_error(qapp, tmp_path, i
     Valida resiliência a falhas de rede/API externa, garantindo registro na trilha
     de auditoria com status='ERROR', emissão do sinal de erro e término sem crash.
     """
-    import fitz
+    import pymupdf as fitz
     import time
     from unittest.mock import patch
     from PySide6.QtWidgets import QMessageBox
@@ -615,7 +622,7 @@ def test_runner_selection_fallback_when_ai_engine_omitted(qapp, tmp_path, isolat
     2. BatchProcessor.process_single_file
     3. AIOptionsWidget.reset_options
     """
-    import fitz
+    import pymupdf as fitz
     import time
     from unittest.mock import patch, MagicMock
     from pathlib import Path
@@ -704,7 +711,7 @@ def test_runner_selection_fallback_when_ai_engine_omitted(qapp, tmp_path, isolat
             JobController.shutdown(wait_ms=1000)
             win.close()
 
-        # 3. Valida BatchProcessor.process_single_file com ai_engine omitido
+        # 3. Valida BatchProcessor.process_single_file exigindo ai_engine='api' explícito
         out_batch_md = tmp_path / "out_batch.md"
         with patch.object(ExternalAPIProvider, "transcribe_page", return_value="Batch API Text") as mock_api_trans, \
              patch.object(LocalAIEngine, "transcribe_document") as mock_local_trans:
@@ -712,9 +719,20 @@ def test_runner_selection_fallback_when_ai_engine_omitted(qapp, tmp_path, isolat
                 file_path=Path(test_pdf),
                 tool_id="local-ai",
                 output_file=out_batch_md,
-                options={},  # 'ai_engine' omitido!
+                options={},  # 'ai_engine' omitido -> mantém IA local segura por padrão!
             )
             assert res["status"] == "OK"
+            assert mock_local_trans.called
+            assert not mock_api_trans.called
+
+            mock_local_trans.reset_mock()
+            res_api = BatchProcessor.process_single_file(
+                file_path=Path(test_pdf),
+                tool_id="local-ai",
+                output_file=out_batch_md,
+                options={"ai_engine": "api", "api_provider": "gemini", "api_key": "test-key"},
+            )
+            assert res_api["status"] == "OK"
             assert mock_api_trans.called
             assert not mock_local_trans.called
     finally:
@@ -841,7 +859,7 @@ def test_strict_offline_lock_enforcement(qapp, isolated_secrets, tmp_path, monke
         settings.save()
 
 
-def test_gemini_auto_detect_and_fallback_on_deprecated_model():
+def test_gemini_auto_detect_and_fallback_on_deprecated_model(unlocked_offline_mode):
     """
     Valida auto-detecção dinâmica de modelos via GET /v1beta/models quando:
     1) model='auto' ou test_connection() encontra apenas modelos diferentes de gemini-2.5-flash;
@@ -942,10 +960,11 @@ def test_gemini_auto_detect_and_fallback_on_deprecated_model():
         assert prov_fb.model in ("gemini-3-flash-preview", "gemini-2.0-flash")
 
 
-def test_settings_workspace_detect_models_button(qapp, isolated_secrets):
+def test_settings_workspace_detect_models_button(qapp, isolated_secrets, unlocked_offline_mode):
     """Valida que SettingsWorkspace._detect_api_models popula o combo e salva em settings."""
     from PySide6.QtWidgets import QMessageBox
     from src.ui.components.settings_workspace import SettingsWorkspace
+    from src.ui.components.external_ai_consent import ExternalAIConsentModal
 
     initialize_database()
     orig_model = settings.api_model_name
@@ -957,6 +976,10 @@ def test_settings_workspace_detect_models_button(qapp, isolated_secrets):
         try:
             ws.txt_api_key.setText("fake-gemini-key")
             with patch.object(
+                ExternalAIConsentModal,
+                "request_consent_if_needed",
+                return_value=True,
+            ), patch.object(
                 ExternalAPIProvider,
                 "list_available_models",
                 return_value=["gemini-2.0-flash", "gemini-2.5-pro"],
@@ -976,7 +999,7 @@ def test_settings_workspace_detect_models_button(qapp, isolated_secrets):
         settings.save()
 
 
-def test_gemini_failover_on_quota_and_high_demand():
+def test_gemini_failover_on_quota_and_high_demand(unlocked_offline_mode):
     """
     Valida failover automático multi-modelo em transcribe_page() quando:
     - O modelo atual falha com HTTP 429 (quota esgotada);
@@ -1043,7 +1066,7 @@ def test_gemini_failover_on_quota_and_high_demand():
         assert "gemini-2.0-flash-lite:generateContent" in attempted_urls[0]
 
 
-def test_gemini_auto_detect_probes_and_skips_quota_and_overloaded_models():
+def test_gemini_auto_detect_probes_and_skips_quota_and_overloaded_models(unlocked_offline_mode):
     """
     Valida que auto_detect_model(force=True, probe=True):
     1) Prioriza modelos estáveis de produção antes de previews;
@@ -1103,7 +1126,7 @@ def test_gemini_auto_detect_probes_and_skips_quota_and_overloaded_models():
         assert prov.detected_models[0] == "gemini-2.0-flash-lite"
 
 
-def test_auto_detect_never_selects_skipped_model_on_timeout_or_quota():
+def test_auto_detect_never_selects_skipped_model_on_timeout_or_quota(unlocked_offline_mode):
     """
     Reproduz o cenário em que os primeiros modelos falham por 429/503, o modelo seguinte
     sofre TimeoutError na sondagem e o quarto modelo (gemini-2.0-flash) responde 200 OK.
@@ -1205,7 +1228,9 @@ def test_gemini_never_puts_api_key_in_url_and_sanitizes_errors():
     assert "key=********" in sanitized
 
 
-def test_secrets_isolated_per_provider_and_consent_tracks_targets(qapp, isolated_secrets, monkeypatch):
+def test_secrets_isolated_per_provider_and_consent_tracks_targets(
+    qapp, isolated_secrets, unlocked_offline_mode, monkeypatch
+):
     """Valida isolamento de chaves por provedor e rastreamento de consentimento por destino."""
     from PySide6.QtWidgets import QDialog
     from src.ui.components import external_ai_consent

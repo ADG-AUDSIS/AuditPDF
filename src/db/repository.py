@@ -88,8 +88,13 @@ def save_pages_metadata(session_id: int, pages: List[Dict[str, Any]]) -> None:
             )
 
 
-def save_ner_entities(session_id: int, entities: List[Any]) -> None:
-    """Persiste em lote (executemany) as entidades mapeadas pelo AuditNER vinculadas às páginas da sessão."""
+def save_ner_entities(session_id: int, entities: List[Any], mask_pii: bool = True) -> None:
+    """
+    Persiste em lote (executemany) as entidades mapeadas pelo AuditNER vinculadas às páginas da sessão.
+    Por padrão (mask_pii=True), aplica máscara LGPD em dados pessoais sensíveis antes de gravar no SQLite.
+    """
+    from src.utils.formatters import PII_ENTITY_TYPES, mask_pii_value
+
     with get_db_cursor() as cursor:
         cursor.execute("SELECT id, page_number FROM pages WHERE session_id = ?", (session_id,))
         page_id_map = {int(r["page_number"]): int(r["id"]) for r in cursor.fetchall()}
@@ -107,12 +112,18 @@ def save_ner_entities(session_id: int, entities: List[Any]) -> None:
                 continue
             bbox = getattr(ent, "bbox", (0.0, 0.0, 0.0, 0.0))
             bbox_coords = f"({bbox[0]:.1f}, {bbox[1]:.1f}, {bbox[2]:.1f}, {bbox[3]:.1f})"
+            ent_type = str(getattr(ent, "entity_type", ""))
+            raw_val = str(getattr(ent, "raw_value", ""))
+            norm_val = str(getattr(ent, "normalized_value", ""))
+            if mask_pii and ent_type in PII_ENTITY_TYPES:
+                raw_val = mask_pii_value(ent_type, raw_val)
+                norm_val = mask_pii_value(ent_type, norm_val)
             rows.append(
                 (
                     page_id,
-                    str(getattr(ent, "entity_type", "")),
-                    str(getattr(ent, "raw_value", "")),
-                    str(getattr(ent, "normalized_value", "")),
+                    ent_type,
+                    raw_val,
+                    norm_val,
                     1 if getattr(ent, "is_valid_mod11", False) else 0,
                     bbox_coords,
                 )

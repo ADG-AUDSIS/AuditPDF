@@ -12,11 +12,18 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Tuple, Optional, Set, Dict
-import fitz
+import pymupdf as fitz
 
 from src.config.constants import BATCH_SIZE
 from src.core.memory_governor import MemoryGovernor
-from src.utils.formatters import format_cpf, format_cnpj, mask_cpf
+from src.utils.formatters import (
+    PII_ENTITY_TYPES,
+    format_cpf,
+    format_cnpj,
+    mask_cpf,
+    mask_pii_value,
+    sanitize_excel_text,
+)
 
 logger = logging.getLogger("AuditPDF.AuditNER")
 
@@ -29,6 +36,7 @@ class NEREntity:
     is_valid_mod11: bool
     page_number: int         # 1-based
     bbox: Tuple[float, float, float, float]  # (x0, y0, x1, y1) em pontos do PDF
+    bboxes: Tuple[Tuple[float, float, float, float], ...] = ()
 
 
 class AuditNER:
@@ -38,13 +46,13 @@ class AuditNER:
         r"\b(?:SEI[-\s]*)?\d{2,6}/\d{3}\.?\d{3}/\d{4}\b|\b\d{5}\.\d{6}/\d{4}-\d{2}\b"
     )
     _RE_CNPJ = re.compile(
-        r"(?<!\d)(?:\d{2}[\.\s]?\d{3}[\.\s]?\d{3}\s*/\s*\d{4}[-\s]?\d{2}|\d{14})(?!\d)"
+        r"(?<!\d)(?:\d{2}(?:\.\s*|\s)?\d{3}(?:\.\s*|\s)?\d{3}\s*/\s*\d{4}(?:-\s*|\s)?\d{2}|\d{14})(?!\d)"
     )
     _RE_CPF = re.compile(
-        r"(?<![\d/])\d{3}[\.\s]?\d{3}[\.\s]?\d{3}[-\s]?\d{2}(?![\d/])"
+        r"(?<!\d)\d{3}(?:\.\s*|\s)?\d{3}(?:\.\s*|\s)?\d{3}(?:-\s*|\s)?\d{2}(?!\d|/\d{4}-?\d{2})"
     )
     _RE_VALOR = re.compile(
-        r"(?:-\s*)?(?:R\$|RS)\s*(?:\(\s*)?-?\s*\d{1,3}(?:\.\d{3})*(?:,\d{2})?(?:\s*\))?"
+        r"(?:-\s*)?(?:R\$|RS)\s*(?:\(\s*)?-?\s*(?:\d{1,3}(?:\.\d{3})+(?:,\d{2})?|\d+(?:,\d{2})?)(?:\s*\))?"
     )
     _RE_DATA_NUM = re.compile(r"\b([0-3]?\d)[/\.-]([01]?\d)[/\.-]((?:19|20)\d{2})\b")
     _RE_DATA_ISO = re.compile(r"\b((?:19|20)\d{2})-([01]\d)-([0-3]\d)\b")
@@ -57,9 +65,11 @@ class AuditNER:
     _RE_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
     _RE_TEL = re.compile(r"(?<!\d)(?:\+55\s*)?(?:\(\d{2}\)\s*|\d{2}\s+)(?:9\s?)?\d{4}[-\s]\d{4}(?!\d)")
     _RE_PESSOA = re.compile(
-        r"(?:Servidor(?:a)?|Interessad[oa]|Requerente|Contratad[oa]|Representante|"
+        r"(?i:Servidor(?:a)?|Interessad[oa]|Requerente|Contratad[oa]|Representante|"
         r"Respons[aá]vel|Auditor(?:a)?|Nome|Sr\.?\(?a?\)?|Signat[aá]ri[oa])\s*[:\-]\s*"
-        r"([A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]+(?:\s+(?:da|de|do|dos|das|e|[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]+)){1,5})"
+        r"([A-ZÁÉÍÓÚÂÊÔÃÕÇ](?:[a-záéíóúâêôãõç'’]+|[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{1,}|\.)"
+        r"(?:[ \t]+(?:da|de|do|dos|das|e|DA|DE|DO|DOS|DAS|E|"
+        r"[A-ZÁÉÍÓÚÂÊÔÃÕÇ](?:[a-záéíóúâêôãõç'’]+|[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{1,}|\.))){1,11})"
     )
 
     @staticmethod
@@ -121,18 +131,20 @@ class AuditNER:
     def _extract_ocr_text_and_words(
         page: fitz.Page, dpi: int = 200
     ) -> Tuple[str, List[Tuple[float, float, float, float, str]]]:
-        """Executa OCR leve em memória para folhas digitalizadas sem camada de texto."""
+        """Executa OCR leve em memória para folhas digitalizadas ou híbridas com imagem dominante."""
         try:
             import numpy as np
+            from src.engines.ocr.preprocess import clamp_safe_dpi
             from src.engines.ocr.tesseract_layout import extract_tesseract_layout
 
-            pix = page.get_pixmap(dpi=dpi, alpha=False)
+            rect = page.rect
+            safe_dpi = clamp_safe_dpi(rect, dpi)
+            pix = page.get_pixmap(dpi=safe_dpi, colorspace=fitz.csRGB, alpha=False)
             rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
             if pix.n == 4:
                 rgb = rgb[:, :, :3]
             blocks = extract_tesseract_layout(rgb, lang="por")
-            scale = 72.0 / float(dpi)
-            rect = page.rect
+            scale = 72.0 / float(safe_dpi)
             ocr_words: List[Tuple[float, float, float, float, str]] = []
             lines_txt: List[str] = []
             for blk in blocks:
@@ -158,22 +170,76 @@ class AuditNER:
             return "", []
 
     @staticmethod
-    def _resolve_entity_bbox(
+    def _page_has_dominant_image(page: fitz.Page, min_area_ratio: float = 0.25) -> bool:
+        """
+        Verifica se a folha contém imagem raster cobrindo fração relevante da área da página
+        (ex.: anexo escaneado com carimbo/cabeçalho nativo SEI-Rio).
+        """
+        try:
+            page_rect = page.rect
+            page_area = float(page_rect.width) * float(page_rect.height)
+            if page_area <= 0.0:
+                return False
+            covered_area = 0.0
+            seen_xrefs: Set[int] = set()
+            for img_info in page.get_images(full=False):
+                xref = int(img_info[0])
+                if xref in seen_xrefs:
+                    continue
+                seen_xrefs.add(xref)
+                for r in page.get_image_rects(xref):
+                    inter = r & page_rect
+                    if not inter.is_empty:
+                        area = float(inter.width) * float(inter.height)
+                        if area / page_area >= min_area_ratio:
+                            return True
+                        covered_area += area
+                        if covered_area / page_area >= min_area_ratio:
+                            return True
+        except Exception as exc:
+            logger.debug(f"Falha ao inspecionar cobertura de imagens na página: {exc}")
+        return False
+
+    @staticmethod
+    def _match_glued_token_suffix(token: str, target_clean: str) -> str:
+        """
+        Para tokens com prefixo colado (ex.: 'cpf:123.456.' frente a '123.456.789-01'),
+        retorna o sufixo do token que coincide com o início de target_clean, ou ''.
+        """
+        if not token or not target_clean:
+            return ""
+        # 1. Tenta sufixos imediatamente após delimitadores comuns (:, #, (, [, =, /, ;, ,)
+        for idx, ch in enumerate(token):
+            if ch in ":#([=/;,-":
+                suffix = token[idx + 1 :]
+                if len(suffix) >= 2 and target_clean.startswith(suffix):
+                    return suffix
+        # 2. Fallback: maior sufixo significativo (>= 4 chars) que seja prefixo de target_clean
+        max_len = min(len(token) - 1, len(target_clean))
+        for length in range(max_len, 3, -1):
+            suffix = token[-length:]
+            if target_clean.startswith(suffix):
+                return suffix
+        return ""
+
+    @staticmethod
+    def _resolve_entity_bboxes(
         page: fitz.Page,
         raw_value: str,
         occurrence_cache: Dict[str, int],
         page_words: Optional[List[Tuple[float, float, float, float, str]]] = None,
-        used_word_starts: Optional[Set[int]] = None,
+        used_word_starts: Optional[Set[object]] = None,
         ocr_mode: bool = False,
-    ) -> Tuple[float, float, float, float]:
+    ) -> Tuple[Tuple[float, float, float, float], ...]:
         """
-        Resolve a bounding box exata da k-ésima ocorrência do termo na página,
-        evitando atribuir `bboxes[0]` repetidamente a ocorrências distintas.
+        Resolve uma ou mais caixas delimitadoras (por linha, sem união entre linhas)
+        da k-ésima ocorrência do termo na página.
         """
         collapsed = " ".join(raw_value.split())
         occ_key = collapsed.lower()
         occ_idx = occurrence_cache.get(occ_key, 0)
         occurrence_cache[occ_key] = occ_idx + 1
+        target_clean = re.sub(r"\s+", "", raw_value).lower()
 
         # 1. Busca direta no PyMuPDF quando há camada de texto nativa
         if not ocr_mode:
@@ -190,42 +256,119 @@ class AuditNER:
                     break
 
             if candidates:
-                chosen = candidates[occ_idx] if occ_idx < len(candidates) else candidates[-1]
-                return (float(chosen.x0), float(chosen.y0), float(chosen.x1), float(chosen.y1))
+                groups: List[List[fitz.Rect]] = []
+                cur_group: List[fitz.Rect] = []
+                cur_acc = ""
+                for rect in candidates:
+                    try:
+                        clip_txt = re.sub(r"\s+", "", page.get_text("text", clip=rect) or "").lower()
+                    except Exception:
+                        clip_txt = ""
+                    if not cur_group and target_clean and target_clean in clip_txt:
+                        groups.append([rect])
+                    else:
+                        cur_group.append(rect)
+                        cur_acc += clip_txt
+                        if not target_clean or target_clean in cur_acc:
+                            groups.append(cur_group)
+                            cur_group = []
+                            cur_acc = ""
+                if cur_group:
+                    groups.append(cur_group)
 
-        # 2. Fallback por sequência de palavras (suporta quebras de linha e folhas OCR)
+                chosen_group = groups[occ_idx] if occ_idx < len(groups) else groups[-1]
+                return tuple(
+                    (float(r.x0), float(r.y0), float(r.x1), float(r.y1))
+                    for r in chosen_group
+                )
+
+        # 2. Fallback por sequência de palavras (suporta quebras de linha por linha separada e prefixos colados)
         if page_words:
-            target_clean = re.sub(r"\s+", "", raw_value).lower()
             if not target_clean:
-                return (0.0, 0.0, 0.0, 0.0)
+                return ((0.0, 0.0, 0.0, 0.0),)
             used = used_word_starts if used_word_starts is not None else set()
             n_words = len(page_words)
             for start_i in range(n_words):
-                if start_i in used:
+                pair_key = (start_i, target_clean)
+                if start_i in used or pair_key in used:
                     continue
                 acc = ""
                 end_i = start_i
                 while end_i < n_words and len(acc) < len(target_clean) + 12:
                     w_txt = re.sub(r"\s+", "", str(page_words[end_i][4])).lower()
-                    acc += w_txt
+                    if end_i == start_i:
+                        if target_clean in w_txt:
+                            acc = target_clean
+                        elif target_clean.startswith(w_txt):
+                            acc = w_txt
+                        else:
+                            glued = AuditNER._match_glued_token_suffix(w_txt, target_clean)
+                            if not glued:
+                                break
+                            acc = glued
+                    else:
+                        acc += w_txt
                     if target_clean in acc:
-                        # Calcula união das caixas das palavras de start_i..end_i
-                        xs0 = [float(page_words[k][0]) for k in range(start_i, end_i + 1)]
-                        ys0 = [float(page_words[k][1]) for k in range(start_i, end_i + 1)]
-                        xs1 = [float(page_words[k][2]) for k in range(start_i, end_i + 1)]
-                        ys1 = [float(page_words[k][3]) for k in range(start_i, end_i + 1)]
-                        used.add(start_i)
-                        return (min(xs0), min(ys0), max(xs1), max(ys1))
+                        # Agrupa palavras por linha para não cruzar toda a largura da página em quebra de linha
+                        line_boxes: List[Tuple[float, float, float, float]] = []
+                        cur_words = [page_words[start_i]]
+                        for k in range(start_i + 1, end_i + 1):
+                            pw = page_words[k]
+                            prev_w = cur_words[-1]
+                            line_h = max(4.0, float(prev_w[3]) - float(prev_w[1]))
+                            if abs(float(pw[1]) - float(prev_w[1])) <= max(4.0, line_h * 0.65):
+                                cur_words.append(pw)
+                            else:
+                                line_boxes.append((
+                                    min(float(w[0]) for w in cur_words),
+                                    min(float(w[1]) for w in cur_words),
+                                    max(float(w[2]) for w in cur_words),
+                                    max(float(w[3]) for w in cur_words),
+                                ))
+                                cur_words = [pw]
+                        line_boxes.append((
+                            min(float(w[0]) for w in cur_words),
+                            min(float(w[1]) for w in cur_words),
+                            max(float(w[2]) for w in cur_words),
+                            max(float(w[3]) for w in cur_words),
+                        ))
+                        used.add(pair_key)
+                        return tuple(line_boxes)
                     if not target_clean.startswith(acc):
                         break
                     end_i += 1
 
-        return (0.0, 0.0, 0.0, 0.0)
+        return ((0.0, 0.0, 0.0, 0.0),)
+
+    @staticmethod
+    def _resolve_entity_bbox(
+        page: fitz.Page,
+        raw_value: str,
+        occurrence_cache: Dict[str, int],
+        page_words: Optional[List[Tuple[float, float, float, float, str]]] = None,
+        used_word_starts: Optional[Set[object]] = None,
+        ocr_mode: bool = False,
+    ) -> Tuple[float, float, float, float]:
+        """Resolve a bounding box principal da k-ésima ocorrência do termo na página."""
+        boxes = AuditNER._resolve_entity_bboxes(
+            page, raw_value, occurrence_cache, page_words, used_word_starts, ocr_mode
+        )
+        return boxes[0] if boxes else (0.0, 0.0, 0.0, 0.0)
 
     @staticmethod
     def _overlaps_span(span: Tuple[int, int], occupied: List[Tuple[int, int]]) -> bool:
         s0, s1 = span
         return any(s0 < o1 and s1 > o0 for o0, o1 in occupied)
+
+    @staticmethod
+    def _bboxes_overlap(
+        a: Tuple[float, float, float, float], b: Tuple[float, float, float, float], pad: float = 4.0
+    ) -> bool:
+        ax0, ay0, ax1, ay1 = a
+        bx0, by0, bx1, by1 = b
+        if ax1 <= ax0 or ay1 <= ay0 or bx1 <= bx0 or by1 <= by0:
+            return False
+        return (ax0 - pad) < bx1 and (ax1 + pad) > bx0 and (ay0 - pad) < by1 and (ay1 + pad) > by0
 
     @classmethod
     def find_entities_in_page(
@@ -238,34 +381,100 @@ class AuditNER:
     ) -> List[NEREntity]:
         """
         Busca e mapeia coordenadas geométricas de todas as entidades reconhecidas na folha.
+        Em páginas híbridas (texto nativo curto + imagem escaneada dominante), executa OCR
+        complementar para evitar omissão de PII em anexos digitalizados com carimbo SEI.
         """
-        text = page.get_text("text")
-        ocr_mode = False
-        page_words: List[Tuple[float, float, float, float, str]] = []
+        native_text = page.get_text("text") or ""
+        native_stripped = native_text.strip()
+        active_types = allowed_types if allowed_types is not None else {"CPF", "CNPJ", "VALOR_BRL", "DATA"}
+        has_images = len(page.get_images()) > 0 if use_ocr_fallback else False
 
-        if (not text or len(text.strip()) < 15) and use_ocr_fallback and len(page.get_images()) > 0:
-            ocr_text, ocr_words = cls._extract_ocr_text_and_words(page)
-            if ocr_text.strip():
-                text = ocr_text
-                page_words = ocr_words
-                ocr_mode = True
+        # Caso 1: Página essencialmente escaneada (< 15 chars nativos) -> OCR integral (preserva nativo curto se existir)
+        ocr_pre_entities: List[NEREntity] = []
+        if len(native_stripped) < 15:
+            if has_images:
+                ocr_text, ocr_words = cls._extract_ocr_text_and_words(page)
+                if ocr_text.strip():
+                    ocr_pre_entities = cls._extract_entities_from_text(
+                        page=page,
+                        text=ocr_text,
+                        page_number=page_number,
+                        active_types=active_types,
+                        strict_mod11=strict_mod11,
+                        page_words=ocr_words,
+                        ocr_mode=True,
+                    )
+                    if not native_stripped:
+                        return ocr_pre_entities
+            if not native_stripped:
+                return []
 
+        # Caso 2: Extração na camada de texto nativa
+        try:
+            raw_pw = page.get_text("words")
+            native_words = [
+                (float(w[0]), float(w[1]), float(w[2]), float(w[3]), str(w[4]))
+                for w in raw_pw
+                if len(w) >= 5 and str(w[4]).strip()
+            ]
+        except Exception:
+            native_words = []
+
+        entities = cls._extract_entities_from_text(
+            page=page,
+            text=native_text,
+            page_number=page_number,
+            active_types=active_types,
+            strict_mod11=strict_mod11,
+            page_words=native_words,
+            ocr_mode=False,
+        )
+
+        # Caso 3: Folha híbrida (texto nativo + imagem raster dominante) ou fusão do Caso 1
+        if ocr_pre_entities or (has_images and cls._page_has_dominant_image(page)):
+            if not ocr_pre_entities:
+                ocr_text, ocr_words = cls._extract_ocr_text_and_words(page)
+                if ocr_text.strip():
+                    ocr_pre_entities = cls._extract_entities_from_text(
+                        page=page,
+                        text=ocr_text,
+                        page_number=page_number,
+                        active_types=active_types,
+                        strict_mod11=strict_mod11,
+                        page_words=ocr_words,
+                        ocr_mode=True,
+                    )
+            for cand in ocr_pre_entities:
+                is_dup = any(
+                    e.entity_type == cand.entity_type
+                    and e.normalized_value == cand.normalized_value
+                    and (
+                        cls._bboxes_overlap(e.bbox, cand.bbox)
+                        or cand.bbox == (0.0, 0.0, 0.0, 0.0)
+                    )
+                    for e in entities
+                )
+                if not is_dup:
+                    entities.append(cand)
+
+        return entities
+
+    @classmethod
+    def _extract_entities_from_text(
+        cls,
+        page: fitz.Page,
+        text: str,
+        page_number: int,
+        active_types: Set[str],
+        strict_mod11: bool,
+        page_words: List[Tuple[float, float, float, float, str]],
+        ocr_mode: bool,
+    ) -> List[NEREntity]:
+        """Executa o casamento regex + validação Módulo 11 + resolução de bbox em uma camada textual."""
         if not text or not text.strip():
             return []
 
-        if not ocr_mode:
-            try:
-                raw_pw = page.get_text("words")
-                page_words = [
-                    (float(w[0]), float(w[1]), float(w[2]), float(w[3]), str(w[4]))
-                    for w in raw_pw
-                    if len(w) >= 5 and str(w[4]).strip()
-                ]
-            except Exception:
-                page_words = []
-
         entities: List[NEREntity] = []
-        active_types = allowed_types if allowed_types is not None else {"CPF", "CNPJ", "VALOR_BRL", "DATA"}
         occurrence_cache: Dict[str, int] = {}
         used_word_starts: Set[int] = set()
         claimed_spans: List[Tuple[int, int]] = []
@@ -286,7 +495,7 @@ class AuditNER:
             for m in re_processo.finditer(text):
                 raw = m.group().strip()
                 claimed_spans.append(m.span())
-                bbox = cls._resolve_entity_bbox(
+                boxes = cls._resolve_entity_bboxes(
                     page, raw, occurrence_cache, page_words, used_word_starts, ocr_mode
                 )
                 entities.append(
@@ -296,7 +505,8 @@ class AuditNER:
                         normalized_value=" ".join(raw.split()),
                         is_valid_mod11=True,
                         page_number=page_number,
-                        bbox=bbox,
+                        bbox=boxes[0],
+                        bboxes=boxes,
                     )
                 )
 
@@ -313,7 +523,7 @@ class AuditNER:
                 if strict_mod11 and not is_valid:
                     continue
                 claimed_spans.append(m.span())
-                bbox = cls._resolve_entity_bbox(
+                boxes = cls._resolve_entity_bboxes(
                     page, raw, occurrence_cache, page_words, used_word_starts, ocr_mode
                 )
                 entities.append(
@@ -323,7 +533,8 @@ class AuditNER:
                         normalized_value=format_cnpj(raw),
                         is_valid_mod11=is_valid,
                         page_number=page_number,
-                        bbox=bbox,
+                        bbox=boxes[0],
+                        bboxes=boxes,
                     )
                 )
 
@@ -340,7 +551,7 @@ class AuditNER:
                 if strict_mod11 and not is_valid:
                     continue
                 claimed_spans.append(m.span())
-                bbox = cls._resolve_entity_bbox(
+                boxes = cls._resolve_entity_bboxes(
                     page, raw, occurrence_cache, page_words, used_word_starts, ocr_mode
                 )
                 entities.append(
@@ -350,7 +561,8 @@ class AuditNER:
                         normalized_value=format_cpf(raw),
                         is_valid_mod11=is_valid,
                         page_number=page_number,
-                        bbox=bbox,
+                        bbox=boxes[0],
+                        bboxes=boxes,
                     )
                 )
 
@@ -363,7 +575,7 @@ class AuditNER:
                 # Se OCR leu "RS" em vez de "R$", exige centavos ",dd" para evitar falso positivo ("RS 2026")
                 if "R$" not in raw.upper() and not re.search(r",\d{2}", raw):
                     continue
-                bbox = cls._resolve_entity_bbox(
+                boxes = cls._resolve_entity_bboxes(
                     page, raw, occurrence_cache, page_words, used_word_starts, ocr_mode
                 )
                 norm_val = re.sub(r"\s+", " ", raw).replace("RS ", "R$ ")
@@ -374,7 +586,8 @@ class AuditNER:
                         normalized_value=norm_val,
                         is_valid_mod11=True,
                         page_number=page_number,
-                        bbox=bbox,
+                        bbox=boxes[0],
+                        bboxes=boxes,
                     )
                 )
 
@@ -387,7 +600,7 @@ class AuditNER:
                     continue
                 seen_data_spans.append(m.span())
                 raw = m.group().strip()
-                bbox = cls._resolve_entity_bbox(
+                boxes = cls._resolve_entity_bboxes(
                     page, raw, occurrence_cache, page_words, used_word_starts, ocr_mode
                 )
                 entities.append(
@@ -397,7 +610,8 @@ class AuditNER:
                         normalized_value=raw,
                         is_valid_mod11=True,
                         page_number=page_number,
-                        bbox=bbox,
+                        bbox=boxes[0],
+                        bboxes=boxes,
                     )
                 )
 
@@ -409,7 +623,7 @@ class AuditNER:
                     continue
                 seen_data_spans.append(m.span())
                 raw = m.group().strip()
-                bbox = cls._resolve_entity_bbox(
+                boxes = cls._resolve_entity_bboxes(
                     page, raw, occurrence_cache, page_words, used_word_starts, ocr_mode
                 )
                 entities.append(
@@ -419,7 +633,8 @@ class AuditNER:
                         normalized_value=raw,
                         is_valid_mod11=True,
                         page_number=page_number,
-                        bbox=bbox,
+                        bbox=boxes[0],
+                        bboxes=boxes,
                     )
                 )
 
@@ -428,7 +643,7 @@ class AuditNER:
                 if not (1 <= day_num <= 31):
                     continue
                 raw = m.group().strip()
-                bbox = cls._resolve_entity_bbox(
+                boxes = cls._resolve_entity_bboxes(
                     page, raw, occurrence_cache, page_words, used_word_starts, ocr_mode
                 )
                 entities.append(
@@ -438,7 +653,8 @@ class AuditNER:
                         normalized_value=" ".join(raw.split()),
                         is_valid_mod11=True,
                         page_number=page_number,
-                        bbox=bbox,
+                        bbox=boxes[0],
+                        bboxes=boxes,
                     )
                 )
 
@@ -446,7 +662,7 @@ class AuditNER:
         if "EMAIL" in active_types:
             for m in re_email.finditer(text):
                 raw = m.group().strip()
-                bbox = cls._resolve_entity_bbox(
+                boxes = cls._resolve_entity_bboxes(
                     page, raw, occurrence_cache, page_words, used_word_starts, ocr_mode
                 )
                 entities.append(
@@ -456,7 +672,8 @@ class AuditNER:
                         normalized_value=raw.lower(),
                         is_valid_mod11=True,
                         page_number=page_number,
-                        bbox=bbox,
+                        bbox=boxes[0],
+                        bboxes=boxes,
                     )
                 )
 
@@ -465,7 +682,7 @@ class AuditNER:
                 if cls._overlaps_span(m.span(), claimed_spans):
                     continue
                 raw = m.group().strip()
-                bbox = cls._resolve_entity_bbox(
+                boxes = cls._resolve_entity_bboxes(
                     page, raw, occurrence_cache, page_words, used_word_starts, ocr_mode
                 )
                 entities.append(
@@ -475,7 +692,8 @@ class AuditNER:
                         normalized_value=" ".join(raw.split()),
                         is_valid_mod11=True,
                         page_number=page_number,
-                        bbox=bbox,
+                        bbox=boxes[0],
+                        bboxes=boxes,
                     )
                 )
 
@@ -484,7 +702,7 @@ class AuditNER:
                 raw = m.group(1).strip()
                 if len(raw) < 5:
                     continue
-                bbox = cls._resolve_entity_bbox(
+                boxes = cls._resolve_entity_bboxes(
                     page, raw, occurrence_cache, page_words, used_word_starts, ocr_mode
                 )
                 entities.append(
@@ -494,7 +712,8 @@ class AuditNER:
                         normalized_value=" ".join(raw.split()),
                         is_valid_mod11=True,
                         page_number=page_number,
-                        bbox=bbox,
+                        bbox=boxes[0],
+                        bboxes=boxes,
                     )
                 )
 
@@ -543,15 +762,29 @@ class AuditNER:
     ) -> str:
         """
         Aplica tarjamento digital permanente (LGPD) sobre as entidades mapeadas,
-        removendo os glifos de texto sob a tarja e preservando imagens fora das caixas.
+        removendo glifos de texto e destruindo irreversivelmente os pixels das imagens
+        sob as caixas tarjadas (PDF_REDACT_IMAGE_PIXELS), preservando o restante da folha.
         """
-        target_types = redact_types or {"CPF", "CNPJ", "EMAIL", "TELEFONE", "PESSOA_LGPD"}
-        by_page: Dict[int, List[NEREntity]] = {}
+        target_types = set(redact_types) if redact_types is not None else set(PII_ENTITY_TYPES)
+        by_page: Dict[int, List[Tuple[float, float, float, float]]] = {}
+        invalid_bbox_count = 0
         for ent in entities:
             if ent.entity_type in target_types:
-                x0, y0, x1, y1 = ent.bbox
-                if x1 > x0 and y1 > y0:
-                    by_page.setdefault(ent.page_number, []).append(ent)
+                raw_boxes = ent.bboxes if getattr(ent, "bboxes", ()) else (ent.bbox,)
+                valid_boxes = [
+                    box for box in raw_boxes
+                    if len(box) == 4 and box[2] > box[0] and box[3] > box[1]
+                ]
+                if valid_boxes:
+                    by_page.setdefault(ent.page_number, []).extend(valid_boxes)
+                else:
+                    invalid_bbox_count += 1
+
+        if invalid_bbox_count > 0:
+            logger.warning(
+                f"Tarjamento LGPD: {invalid_bbox_count} entidade(s) PII sem coordenadas válidas "
+                f"(bbox nula) detectada(s) em {input_path}."
+            )
 
         out_file = Path(output_path)
         out_file.parent.mkdir(parents=True, exist_ok=True)
@@ -559,20 +792,47 @@ class AuditNER:
 
         from src.engines.pdf_structural import PDFStructuralEngine
 
-        with PDFStructuralEngine.open_document_as_pdf(input_path) as doc:
-            for p_num, page_ents in by_page.items():
-                idx = p_num - 1
-                if 0 <= idx < len(doc):
-                    page = doc[idx]
-                    for ent in page_ents:
-                        page.add_redact_annot(fitz.Rect(ent.bbox), fill=(0, 0, 0))
-                    page.apply_redactions(
-                        images=fitz.PDF_REDACT_IMAGE_NONE,
-                        graphics=fitz.PDF_REDACT_LINE_ART_NONE,
-                    )
-            doc.save(str(tmp_file), deflate=True, garbage=3)
+        try:
+            with PDFStructuralEngine.open_document_as_pdf(input_path) as doc:
+                # Remove anotações pré-existentes e metadados que possam conter PII residual
+                for pg in doc:
+                    for annot in list(pg.annots() or []):
+                        try:
+                            pg.delete_annot(annot)
+                        except Exception:
+                            pass
+                for p_num, page_boxes in by_page.items():
+                    idx = p_num - 1
+                    if 0 <= idx < len(doc):
+                        page = doc[idx]
+                        for box in page_boxes:
+                            page.add_redact_annot(fitz.Rect(box), fill=(0, 0, 0))
+                        page.apply_redactions(
+                            images=fitz.PDF_REDACT_IMAGE_PIXELS,
+                            graphics=fitz.PDF_REDACT_LINE_ART_NONE,
+                        )
+                try:
+                    doc.set_metadata({})
+                except Exception:
+                    pass
+                try:
+                    doc.del_xml_metadata()
+                except Exception:
+                    pass
+                try:
+                    doc.set_toc([])
+                except Exception:
+                    pass
+                doc.save(str(tmp_file), deflate=True, garbage=3)
 
-        os.replace(str(tmp_file), str(out_file))
+            os.replace(str(tmp_file), str(out_file))
+        except Exception:
+            if tmp_file.exists():
+                try:
+                    tmp_file.unlink()
+                except OSError:
+                    pass
+            raise
         logger.info(f"Tarjamento LGPD aplicado em {len(by_page)} folha(s): {out_file}")
         return str(out_file)
 
@@ -581,14 +841,19 @@ class AuditNER:
         cls,
         entities: List[NEREntity],
         output_path: str,
+        include_raw_pii: bool = False,
     ) -> str:
-        """Exporta inventário de entidades mapeadas e mascaradas (LGPD) para planilha Excel."""
+        """
+        Exporta inventário de entidades mapeadas para planilha Excel com proteção LGPD
+        (PII mascarado por padrão) e sanitização contra Formula Injection (CWE-1236).
+        """
         import openpyxl
         from openpyxl.styles import Font, PatternFill, Alignment
         from openpyxl.utils import get_column_letter
 
         out_file = Path(output_path)
         out_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp_file = out_file.parent / f".tmp_ner_{uuid.uuid4().hex}.xlsx"
 
         wb = openpyxl.Workbook()
         ws = wb.active
@@ -605,24 +870,43 @@ class AuditNER:
             c.alignment = Alignment(horizontal="center", vertical="center")
 
         for row_idx, ent in enumerate(entities, start=2):
-            lgpd_val = mask_cpf(ent.normalized_value) if ent.entity_type == "CPF" else ent.normalized_value
+            is_pii = ent.entity_type in PII_ENTITY_TYPES
+            lgpd_val = mask_pii_value(ent.entity_type, ent.normalized_value) if is_pii else ent.normalized_value
+            found_val = (
+                ent.raw_value
+                if (include_raw_pii or not is_pii)
+                else mask_pii_value(ent.entity_type, ent.raw_value)
+            )
             mod11_txt = (
                 "Válido" if ent.is_valid_mod11 else "Dígito Inválido / Simulado"
             ) if ent.entity_type in ("CPF", "CNPJ") else "N/A"
             bbox_txt = f"({ent.bbox[0]:.1f}, {ent.bbox[1]:.1f}, {ent.bbox[2]:.1f}, {ent.bbox[3]:.1f})"
 
             ws.cell(row=row_idx, column=1, value=ent.page_number)
-            ws.cell(row=row_idx, column=2, value=ent.entity_type)
-            ws.cell(row=row_idx, column=3, value=ent.raw_value)
-            ws.cell(row=row_idx, column=4, value=lgpd_val)
-            ws.cell(row=row_idx, column=5, value=mod11_txt)
-            ws.cell(row=row_idx, column=6, value=bbox_txt)
+            ws.cell(row=row_idx, column=2, value=sanitize_excel_text(ent.entity_type))
+            ws.cell(row=row_idx, column=3, value=sanitize_excel_text(found_val))
+            ws.cell(row=row_idx, column=4, value=sanitize_excel_text(lgpd_val))
+            ws.cell(row=row_idx, column=5, value=sanitize_excel_text(mod11_txt))
+            ws.cell(row=row_idx, column=6, value=sanitize_excel_text(bbox_txt))
 
         for col in ws.columns:
             max_len = max((len(str(c.value or "")) for c in col), default=10)
             ws.column_dimensions[get_column_letter(col[0].column)].width = min(max(max_len + 4, 12), 48)
 
-        wb.save(str(out_file))
-        wb.close()
+        try:
+            wb.save(str(tmp_file))
+            wb.close()
+            os.replace(str(tmp_file), str(out_file))
+        except Exception:
+            try:
+                wb.close()
+            except Exception:
+                pass
+            if tmp_file.exists():
+                try:
+                    tmp_file.unlink()
+                except OSError:
+                    pass
+            raise
         logger.info(f"Relatório AuditNER exportado: {out_file}")
         return str(out_file)

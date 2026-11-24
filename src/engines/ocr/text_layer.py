@@ -20,7 +20,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional, Tuple
 
-import fitz
+import pymupdf as fitz
 
 from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrWord, PlacedWord
 
@@ -257,6 +257,12 @@ def strip_existing_invisible_ocr_text(page: fitz.Page) -> int:
     if not traces:
         return 0
 
+    visible_rects = [
+        fitz.Rect(span["bbox"])
+        for span in traces
+        if span.get("type") != 3 and span.get("bbox")
+    ]
+
     invisible_spans_count = 0
     for span in traces:
         # Verifica se o modo de renderização do span é 3 (Neither fill nor stroke)
@@ -270,6 +276,10 @@ def strip_existing_invisible_ocr_text(page: fitz.Page) -> int:
                 if rect.height <= 0:
                     rect.y1 = rect.y0 + 1.0
 
+                # Protege textos nativos visíveis que interceptem a caixa da camada OCR prévia
+                if any(rect.intersects(vr) for vr in visible_rects):
+                    continue
+
                 page.add_redact_annot(rect)
                 invisible_spans_count += 1
 
@@ -281,6 +291,60 @@ def strip_existing_invisible_ocr_text(page: fitz.Page) -> int:
         )
 
     return invisible_spans_count
+
+
+_FONT_RESOLUTION_CACHE: dict = {}
+
+
+def _resolve_cached_ocr_font(font_path: Optional[Path]) -> tuple:
+    """
+    Resolve e armazena em cache por processo a fonte da camada de texto invisível,
+    evitando reabertura e inspeção de GlyphLessFont.ttf em disco a cada página.
+    """
+    font_file = Path(font_path or GLYPHLESS_FONT_PATH)
+    cache_key = str(font_file)
+    cached = _FONT_RESOLUTION_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    used_fontname = "helv"
+    font_obj: fitz.Font = fitz.Font("helv")
+    embed_path: Optional[str] = None
+
+    if font_file.is_file():
+        try:
+            candidate_font = fitz.Font(fontfile=str(font_file))
+            if candidate_font.has_glyph(ord("A")) > 0:
+                font_obj = candidate_font
+                used_fontname = "GlyphLessFont"
+                embed_path = str(font_file)
+            else:
+                unicode_ttf = _PROJECT_ROOT / "resources" / "fonts" / "Barlow_Semi_Condensed" / "BarlowSemiCondensed-Regular.ttf"
+                if unicode_ttf.is_file():
+                    font_obj = fitz.Font(fontfile=str(unicode_ttf))
+                    used_fontname = "AuditOCRFont"
+                    embed_path = str(unicode_ttf)
+                else:
+                    logger.debug(
+                        "Fonte %s não possui glifos mapeados em CMAP Unicode (has_glyph('A') == 0). "
+                        "Utilizando fonte padrão 'helv' para garantir compatibilidade /ToUnicode.",
+                        font_file,
+                    )
+        except Exception as exc:
+            logger.warning(
+                "Falha ao carregar fonte GlyphLessFont (%s): %s. Usando fallback 'helv'.",
+                font_file,
+                exc,
+            )
+    else:
+        logger.warning(
+            "Fonte GlyphLessFont não encontrada em %s. Usando fallback 'helv'.",
+            font_file,
+        )
+
+    result = (used_fontname, font_obj, embed_path)
+    _FONT_RESOLUTION_CACHE[cache_key] = result
+    return result
 
 
 def write_invisible_text_layer(
@@ -331,43 +395,9 @@ def write_invisible_text_layer(
     if not placed_words:
         return 0
 
-    font_file = Path(font_path or GLYPHLESS_FONT_PATH)
-    used_fontname = "helv"
-    font_obj: Optional[fitz.Font] = None
-
-    if font_file.is_file():
-        try:
-            candidate_font = fitz.Font(fontfile=str(font_file))
-            if candidate_font.has_glyph(ord("A")) > 0:
-                page.insert_font(fontname="GlyphLessFont", fontfile=str(font_file))
-                font_obj = candidate_font
-                used_fontname = "GlyphLessFont"
-            else:
-                # GlyphLessFont bruta (ex: 572 bytes) não possui tabela CMAP Unicode interna.
-                # Utiliza 'helv' como padrão: render_mode=3 garante invisibilidade total
-                # (ISO 32000-1 Tabela 106) e 'helv' preserva 100% da indexação Unicode e acentuação.
-                logger.debug(
-                    "Fonte %s não possui glifos mapeados em CMAP Unicode (has_glyph('A') == 0). "
-                    "Utilizando fonte padrão 'helv' para garantir compatibilidade /ToUnicode.",
-                    font_file,
-                )
-                font_obj = fitz.Font("helv")
-                used_fontname = "helv"
-        except Exception as exc:
-            logger.warning(
-                "Falha ao carregar fonte GlyphLessFont (%s): %s. Usando fallback 'helv'.",
-                font_file,
-                exc,
-            )
-            font_obj = fitz.Font("helv")
-            used_fontname = "helv"
-    else:
-        logger.warning(
-            "Fonte GlyphLessFont não encontrada em %s. Usando fallback 'helv'.",
-            font_file,
-        )
-        font_obj = fitz.Font("helv")
-        used_fontname = "helv"
+    used_fontname, font_obj, embed_path = _resolve_cached_ocr_font(font_path)
+    if embed_path is not None:
+        page.insert_font(fontname=used_fontname, fontfile=embed_path)
 
     asc = float(getattr(font_obj, "ascender", 1.075) or 1.075)
     desc = float(getattr(font_obj, "descender", -0.299) or -0.299)
@@ -393,9 +423,13 @@ def write_invisible_text_layer(
         box_w = max(1.0, float(x1 - x0))
         box_h = max(1.0, float(y1 - y0))
 
+        # Cálculo tipográfico exato da altura e linha de base (ascender/descender)
+        fontsize = max(1.0, box_h / total_h_ratio)
+
         # Detecção adaptativa de palavra adjacente na mesma linha (preservação de espaço no MuPDF)
         has_abutting_next = False
         needed_margin = 0.5
+        min_word_gap = max(2.5, fontsize * 0.28)
         for j in range(i + 1, n_words):
             next_cand = placed_words[j]
             if not getattr(next_cand, "text", "").strip():
@@ -407,9 +441,9 @@ def write_invisible_text_layer(
             v_overlap = max(0.0, min(y1, ny1) - max(y0, ny0))
             if v_overlap > 0.5 * min(box_h, ny1 - ny0):
                 gap = nx0 - x1
-                if gap < 2.5:
+                if gap < min_word_gap:
                     has_abutting_next = True
-                    needed_margin = max(1.5, 2.5 - gap)
+                    needed_margin = max(1.5, min_word_gap - gap)
             break
 
         if has_abutting_next:
@@ -418,9 +452,6 @@ def write_invisible_text_layer(
             right_margin = min(0.5, max(0.0, box_w * 0.01))
 
         target_w = max(0.5, box_w - right_margin)
-
-        # Cálculo tipográfico exato da altura e linha de base (ascender/descender)
-        fontsize = max(1.0, box_h / total_h_ratio)
         origin_y = y0 + asc * fontsize
         origin = fitz.Point(x0, origin_y)
 
@@ -482,6 +513,11 @@ def apply_pdfa2b_metadata(doc: fitz.Document, title: str = "Documento AuditPDF")
         .replace("'", "&apos;")
     )
 
+    from datetime import datetime, timezone
+    now_utc = datetime.now(timezone.utc)
+    xmp_date = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    pdf_date = now_utc.strftime("D:%Y%m%d%H%M%SZ")
+
     xmp_packet = f"""<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
@@ -499,6 +535,8 @@ def apply_pdfa2b_metadata(doc: fitz.Document, title: str = "Documento AuditPDF")
       </dc:title>
       <pdf:Producer>AuditPDF CGM-Rio</pdf:Producer>
       <xmp:CreatorTool>AuditPDF OCR Híbrido</xmp:CreatorTool>
+      <xmp:CreateDate>{xmp_date}</xmp:CreateDate>
+      <xmp:ModifyDate>{xmp_date}</xmp:ModifyDate>
     </rdf:Description>
   </rdf:RDF>
 </x:xmpmeta>
@@ -514,6 +552,8 @@ def apply_pdfa2b_metadata(doc: fitz.Document, title: str = "Documento AuditPDF")
             "title": title,
             "producer": "AuditPDF CGM-Rio",
             "creator": "AuditPDF OCR Híbrido",
+            "creationDate": pdf_date,
+            "modDate": pdf_date,
         })
     except Exception as exc:
         logger.warning("Falha ao definir metadados de catálogo do PDF: %s", exc)

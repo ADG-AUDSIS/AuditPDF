@@ -11,9 +11,9 @@ import logging
 import os
 import uuid
 from pathlib import Path
-from typing import List, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
-import fitz
+import pymupdf as fitz
 
 from src.config.constants import (
     BATCH_SIZE,
@@ -24,6 +24,7 @@ from src.core.checkpoint_manager import CheckpointManager
 from src.core.chunk_streamer import ChunkStreamer
 from src.core.memory_governor import MemoryGovernor
 from src.db.repository import get_active_prompt_rules
+from src.utils.atomic_io import write_text_atomic
 from src.utils.hasher import compute_file_sha256
 from src.engines.ocr.aligner import (
     align_vlm_to_tesseract_block,
@@ -439,18 +440,45 @@ class HybridOcrPipeline:
         all_md_pages: List[str] = []
         output_doc = fitz.open()
 
+        expected_sig = {
+            "pages": sorted(selected_set),
+            "export_only_selected_pages": only_selected,
+            "remove_blank": self.remove_blank,
+            "force_ocr": self.force_ocr,
+        }
+
         if resume_state and partial_pdf_path.is_file() and partial_pdf_path.stat().st_size > 0:
             try:
-                output_doc.close()
-                output_doc = fitz.open(str(partial_pdf_path))
-                completed_pages_list = list(resume_state.get("completed_pages", []))
-                inserted_pages_list = list(resume_state.get("inserted_pages", completed_pages_list))
+                saved_opts = resume_state.get("options") or {}
+                saved_sig = {
+                    "pages": saved_opts.get("pages"),
+                    "export_only_selected_pages": saved_opts.get("export_only_selected_pages"),
+                    "remove_blank": saved_opts.get("remove_blank"),
+                    "force_ocr": saved_opts.get("force_ocr"),
+                }
+                if any(v is not None for v in saved_sig.values()) and saved_sig != expected_sig:
+                    raise ValueError("Opções do checkpoint incompatíveis com a execução atual.")
+
+                # Carrega para um documento novo em memória e fecha partial_pdf_path imediatamente,
+                # evitando lock de arquivo (PermissionError) no os.replace() dos checkpoints no Windows.
+                with fitz.open(str(partial_pdf_path)) as prev_doc:
+                    completed_pages_list = list(resume_state.get("completed_pages", []))
+                    inserted_pages_list = list(resume_state.get("inserted_pages", completed_pages_list))
+                    if len(prev_doc) != len(inserted_pages_list):
+                        raise ValueError(
+                            f"Contagem divergente no checkpoint ({len(prev_doc)} != {len(inserted_pages_list)})."
+                        )
+                    output_doc.insert_pdf(prev_doc)
                 all_md_pages = list(resume_state.get("markdown_pages", []))
                 logger.info(
                     f"Retomando OCR: {len(completed_pages_list)} páginas reaproveitadas de checkpoint anterior."
                 )
             except Exception as e:
                 logger.warning(f"Falha ao reabrir PDF parcial de checkpoint, iniciando novo: {e}")
+                try:
+                    output_doc.close()
+                except Exception:
+                    pass
                 output_doc = fitz.open()
                 completed_pages_list = []
                 inserted_pages_list = []
@@ -466,11 +494,18 @@ class HybridOcrPipeline:
 
         def _persist_partial_checkpoint(is_final: bool = False):
             """Grava incrementalmente o PDF parcial e o estado em disco."""
+            tmp_part: Optional[Path] = None
             try:
                 if len(output_doc) > 0 and not is_final:
-                    tmp_part = partial_pdf_path.with_suffix(".tmp")
+                    tmp_part = partial_pdf_path.with_name(
+                        f"{partial_pdf_path.stem}.{uuid.uuid4().hex[:8]}.tmp"
+                    )
                     output_doc.save(str(tmp_part), deflate=True)
+                    with open(tmp_part, "r+b") as _fp:
+                        _fp.flush()
+                        os.fsync(_fp.fileno())
                     os.replace(str(tmp_part), str(partial_pdf_path))
+                    tmp_part = None
 
                 CheckpointManager.save_job_state(
                     input_path=input_path,
@@ -479,7 +514,11 @@ class HybridOcrPipeline:
                     total_pages=total_to_ocr,
                     completed_pages=completed_pages_list,
                     partial_pdf_path=str(partial_pdf_path),
-                    options={"mode": self.mode.value, "lang": self.lang},
+                    options={
+                        "mode": self.mode.value,
+                        "lang": self.lang,
+                        **expected_sig,
+                    },
                     inserted_pages=inserted_pages_list,
                     markdown_pages=all_md_pages,
                 )
@@ -493,7 +532,12 @@ class HybridOcrPipeline:
                     output_partial_file=str(out_file),
                 )
             except Exception as ex_p:
-                logger.debug(f"Aviso ao salvar checkpoint parcial: {ex_p}")
+                if tmp_part is not None and tmp_part.exists():
+                    try:
+                        tmp_part.unlink()
+                    except OSError:
+                        pass
+                logger.warning(f"Falha ao persistir checkpoint parcial em disco: {ex_p}")
 
         try:
             for chunk in ChunkStreamer.get_chunks(total_pages, batch_size=BATCH_SIZE):
@@ -550,10 +594,13 @@ class HybridOcrPipeline:
                         logger.info(f"Cancelamento detectado durante a folha {page_num}; página incompleta descartada.")
                         break
 
-                    # Descarte de páginas em branco se solicitado
+                    # Descarte de páginas em branco se solicitado (preserva ao menos 1 página)
                     if res.is_blank and self.remove_blank:
-                        if len(output_doc) > 1 or total_pages > 1:
+                        if len(output_doc) > 1:
                             output_doc.delete_page(len(output_doc) - 1)
+                            if inserted_pages_list and inserted_pages_list[-1] == page_num:
+                                inserted_pages_list.pop()
+                            inserted_set.discard(page_num)
                             logger.info(f"Folha {page_num} removida por ter sido classificada em branco.")
 
                     if res.markdown_text:
@@ -573,12 +620,13 @@ class HybridOcrPipeline:
                         if hasattr(worker, "signals") and hasattr(worker.signals, "page_completed"):
                             worker.signals.page_completed.emit(page_num, "OK")
 
+                    MemoryGovernor.check_and_reclaim()
+
                     # Persistência de checkpoint incremental
                     if completed_pages % freq == 0:
                         _persist_partial_checkpoint(is_final=False)
 
-                # Coleta ativa de lixo ao término de cada lote de 50 páginas (RNF03)
-                MemoryGovernor.enforce_clean_cycle()
+                # Nota: ChunkStreamer.get_chunks já executa MemoryGovernor.enforce_clean_cycle() entre lotes
 
             cancelled = bool(worker and worker.is_cancelled)
 
@@ -590,24 +638,18 @@ class HybridOcrPipeline:
                     f"Processamento OCR cancelado na folha {completed_pages} de {total_pages}. Checkpoint preservado."
                 )
             else:
+                if len(output_doc) == 0:
+                    raise RuntimeError("Nenhuma página válida gerada para o PDF de saída.")
+
                 # Aplicação de metadados ISO 19005-2 (PDF/A-2b)
-                if self.pdfa and len(output_doc) > 0:
+                if self.pdfa:
                     apply_pdfa2b_metadata(output_doc, title=Path(input_path).stem)
 
                 # Gravação atômica do documento final
-                if len(output_doc) > 0:
-                    output_doc.save(str(tmp_file), deflate=True, garbage=3)
-
-                # Exportação opcional de transcrições consolidadas em Markdown
-                if self.export_markdown and all_md_pages:
-                    md_path = Path(output_path).with_suffix(".md")
-                    md_path.write_text("\n\n---\n\n".join(all_md_pages), encoding="utf-8")
-                    logger.info(f"Transcrição Markdown consolidada gerada em: {md_path}")
-
-                # Limpa checkpoint e pasta do job após conclusão com sucesso
-                CheckpointManager.clear_job(doc_hash)
-                CheckpointManager.clear_checkpoint()
-                logger.info(f"Processamento de OCR concluído com sucesso: {output_path}")
+                output_doc.save(str(tmp_file), deflate=True, garbage=3)
+                with open(tmp_file, "r+b") as _fp_out:
+                    _fp_out.flush()
+                    os.fsync(_fp_out.fileno())
 
         finally:
             src_doc.close()
@@ -621,8 +663,25 @@ class HybridOcrPipeline:
 
         # Substituição atômica no disco para prevenir corrupção em caso de desligamento abrupto
         cancelled = bool(worker and worker.is_cancelled)
-        if not cancelled and tmp_file.exists():
-            os.replace(str(tmp_file), str(out_file))
+        if not cancelled:
+            if not tmp_file.exists():
+                raise RuntimeError("Arquivo PDF temporário de saída não foi gerado.")
+            try:
+                os.replace(str(tmp_file), str(out_file))
+            except Exception:
+                tmp_file.unlink(missing_ok=True)
+                raise
+
+            # Exportação opcional de transcrições consolidadas em Markdown após consolidação do PDF
+            if self.export_markdown and all_md_pages:
+                md_path = Path(output_path).with_suffix(".md")
+                write_text_atomic(md_path, "\n\n---\n\n".join(all_md_pages))
+                logger.info(f"Transcrição Markdown consolidada gerada em: {md_path}")
+
+            # Limpa checkpoint e pasta do job apenas após substituição atômica bem-sucedida
+            CheckpointManager.clear_job(doc_hash)
+            CheckpointManager.clear_checkpoint()
+            logger.info(f"Processamento de OCR concluído com sucesso: {output_path}")
         elif tmp_file.exists():
             tmp_file.unlink(missing_ok=True)
 

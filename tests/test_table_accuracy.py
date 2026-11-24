@@ -2,7 +2,7 @@
 Testes de acurácia numérica e calculabilidade no Microsoft Excel (=SOMA()).
 Garante conformidade com SAD v1.0 / RF02 / RNF02.
 """
-import fitz
+import pymupdf as fitz
 import pytest
 import openpyxl
 from pathlib import Path

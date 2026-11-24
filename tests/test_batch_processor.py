@@ -3,7 +3,7 @@ Testes unitários automatizados para o BatchProcessor e processamento em lote da
 Verifica ordenação natural, resolução de destinos e resiliência a erros.
 """
 import pytest
-import fitz
+import pymupdf as fitz
 from pathlib import Path
 
 from src.core.batch_processor import BatchProcessor, scan_pdf_folder, natural_sort_key
@@ -143,5 +143,7 @@ def test_batch_process_auditner_exports_xlsx(tmp_path):
 
     assert "CPF" in classes
     assert "VALOR_BRL" in classes
-    assert any("123.456.789-09" in str(v) for v in values)
+    # Relatório LGPD mascara PII (CPF) por padrão e preserva valores contábeis
+    assert any("123.***.***-09" in str(v) for v in values)
+    assert not any("123.456.789-09" in str(v) for v in values)
     assert any("1.250,00" in str(v) for v in values)

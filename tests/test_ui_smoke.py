@@ -4,7 +4,7 @@ Valida o novo catálogo enxuto de 4 ferramentas, integridade visual de BrandMark
 ausência de stylesheets truncadores nas gavetas e renderização estrutural com PyMuPDF.
 """
 from pathlib import Path
-import fitz
+import pymupdf as fitz
 import pytest
 
 from PySide6.QtCore import Qt, QTimer

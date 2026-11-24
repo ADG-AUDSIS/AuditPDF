@@ -62,15 +62,21 @@ class LocalAIProvider(BaseAIProvider):
         image_bytes: bytes,
         prompt: str = "",
         rules_prompt: str = "",
-        thinking_mode: bool = False,
+        thinking_mode: Optional[bool] = None,
         lang: str = "por",
     ) -> str:
         from src.engines.local_ai_engine import VLMSession
+
+        effective_rules = "\n\n".join(
+            part.strip() for part in (rules_prompt or "", prompt or "") if part and part.strip()
+        )
+        effective_thinking = self.thinking_mode if thinking_mode is None else bool(thinking_mode)
+
         with VLMSession(model_path=self.model_path, acceleration=self.acceleration) as vlm:
             return vlm.transcribe_crop(
                 crop_rgb=image_bytes,
-                rules_prompt=rules_prompt,
-                thinking_mode=thinking_mode or self.thinking_mode,
+                rules_prompt=effective_rules,
+                thinking_mode=effective_thinking,
                 lang=lang,
             )
 

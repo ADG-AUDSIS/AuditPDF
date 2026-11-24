@@ -7,8 +7,10 @@ AuditPDF - CGM-Rio.
 """
 import io
 import os
-import fitz
+import threading
+import pymupdf as fitz
 import logging
+from collections import OrderedDict
 from enum import Enum
 from typing import Dict, Optional, Any, List, Tuple
 from pathlib import Path
@@ -33,6 +35,9 @@ class PDFStructuralEngine:
     """Operações estruturais de alta performance na árvore de objetos de documentos PDF."""
 
     _SESSION_PASSWORDS: Dict[str, str] = {}
+    _IMAGE_PDF_CACHE: "OrderedDict[Tuple[str, int, int], bytes]" = OrderedDict()
+    _IMAGE_PDF_CACHE_MAX = 4
+    _IMAGE_PDF_CACHE_LOCK = threading.Lock()
 
     @staticmethod
     def _normalize_path_key(file_path: str) -> str:
@@ -134,10 +139,21 @@ class PDFStructuralEngine:
     @classmethod
     def _image_to_pdf_bytes(cls, file_path: Path) -> bytes:
         """
-        Converte transparentemente arquivo de imagem em bytes PDF em memória.
-        Usa conversão nativa do MuPDF para formatos suportados sem rotação EXIF
-        e recorre ao Pillow para WebP ou normalização de orientação EXIF.
+        Converte transparentemente arquivo de imagem em bytes PDF em memória com cache LRU
+        indexado por (caminho, mtime_ns, tamanho), evitando reconversão repetida por navegação.
         """
+        cache_key: Optional[Tuple[str, int, int]] = None
+        try:
+            st = file_path.stat()
+            cache_key = (cls._normalize_path_key(str(file_path)), int(st.st_mtime_ns), int(st.st_size))
+            with cls._IMAGE_PDF_CACHE_LOCK:
+                cached = cls._IMAGE_PDF_CACHE.get(cache_key)
+                if cached is not None:
+                    cls._IMAGE_PDF_CACHE.move_to_end(cache_key)
+                    return cached
+        except OSError:
+            cache_key = None
+
         from PIL import Image
 
         Image.MAX_IMAGE_PIXELS = 50_000_000
@@ -152,18 +168,27 @@ class PDFStructuralEngine:
             )
 
         if is_webp or orientation != 1:
-            return cls._build_pdf_bytes_with_pillow(file_path)
+            pdf_bytes = cls._build_pdf_bytes_with_pillow(file_path)
+        else:
+            try:
+                with fitz.open(str(file_path)) as img_doc:
+                    if len(img_doc) == 0:
+                        raise ValueError(f"Imagem vazia: {file_path}")
+                    pdf_bytes = img_doc.convert_to_pdf()
+            except Exception as exc_fitz:
+                logger.debug(
+                    f"Fallback para Pillow na conversão de imagem '{file_path.name}': {exc_fitz}"
+                )
+                pdf_bytes = cls._build_pdf_bytes_with_pillow(file_path)
 
-        try:
-            with fitz.open(str(file_path)) as img_doc:
-                if len(img_doc) == 0:
-                    raise ValueError(f"Imagem vazia: {file_path}")
-                return img_doc.convert_to_pdf()
-        except Exception as exc_fitz:
-            logger.debug(
-                f"Fallback para Pillow na conversão de imagem '{file_path.name}': {exc_fitz}"
-            )
-            return cls._build_pdf_bytes_with_pillow(file_path)
+        if cache_key is not None and pdf_bytes:
+            with cls._IMAGE_PDF_CACHE_LOCK:
+                cls._IMAGE_PDF_CACHE[cache_key] = pdf_bytes
+                cls._IMAGE_PDF_CACHE.move_to_end(cache_key)
+                while len(cls._IMAGE_PDF_CACHE) > cls._IMAGE_PDF_CACHE_MAX:
+                    cls._IMAGE_PDF_CACHE.popitem(last=False)
+
+        return pdf_bytes
 
     @classmethod
     def open_document_as_pdf(
@@ -296,60 +321,69 @@ class PDFStructuralEngine:
             }
 
     @staticmethod
+    def _safe_zoom_matrix(page: fitz.Page, zoom: float) -> fitz.Matrix:
+        """Limita o fator de zoom para impedir estouro de RAM em folhas de dimensões gigantes."""
+        import math
+        from src.engines.ocr.preprocess import MAX_RENDER_PIXELS, clamp_safe_dpi
+
+        req_zoom = max(0.1, float(zoom))
+        req_dpi = max(1, int(round(req_zoom * 72.0)))
+        safe_dpi = clamp_safe_dpi(page.rect, req_dpi)
+        eff_zoom = min(req_zoom, safe_dpi / 72.0)
+
+        # Proteção extra para folhas cuja área em pontos já excede MAX_RENDER_PIXELS mesmo a 72 DPI
+        est_px = abs(float(page.rect.width)) * abs(float(page.rect.height)) * (eff_zoom ** 2)
+        if est_px > MAX_RENDER_PIXELS and est_px > 0:
+            eff_zoom *= math.sqrt(float(MAX_RENDER_PIXELS) / est_px)
+        return fitz.Matrix(eff_zoom, eff_zoom)
+
+    @staticmethod
     def render_thumbnail_from_doc(doc: fitz.Document, page_number: int, dpi: int = DEFAULT_THUMBNAIL_DPI) -> QImage:
         """Renderiza miniatura de página a partir de documento pré-aberto (alta performance em loops)."""
+        from src.engines.ocr.preprocess import clamp_safe_dpi
+
         idx = page_number - 1
         if idx < 0 or idx >= len(doc):
             raise IndexError(f"Página {page_number} fora do intervalo (1 a {len(doc)})")
         page = doc[idx]
-        pix = page.get_pixmap(dpi=dpi, alpha=False)
+        safe_dpi = clamp_safe_dpi(page.rect, dpi)
+        pix = page.get_pixmap(dpi=safe_dpi, colorspace=fitz.csRGB, alpha=False)
         return pixmap_to_qimage(pix)
 
     @staticmethod
     def render_thumbnail_qimage(file_path: str, page_number: int, dpi: int = DEFAULT_THUMBNAIL_DPI) -> QImage:
         """Renderiza miniatura de página em 72 DPI como QImage (100% thread-safe para workers)."""
         with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
-            idx = page_number - 1
-            if idx < 0 or idx >= len(doc):
-                raise IndexError(f"Página {page_number} fora do intervalo (1 a {len(doc)})")
-            page = doc[idx]
-            pix = page.get_pixmap(dpi=dpi, alpha=False)
-            return pixmap_to_qimage(pix)
+            return PDFStructuralEngine.render_thumbnail_from_doc(doc, page_number, dpi=dpi)
 
     @staticmethod
     def render_thumbnail(file_path: str, page_number: int, dpi: int = DEFAULT_THUMBNAIL_DPI) -> QPixmap:
         """Renderiza miniatura de página em 72 DPI para o grid."""
-        with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
-            idx = page_number - 1
-            if idx < 0 or idx >= len(doc):
-                raise IndexError(f"Página {page_number} fora do intervalo (1 a {len(doc)})")
-            page = doc[idx]
-            pix = page.get_pixmap(dpi=dpi, alpha=False)
-            return pixmap_to_qpixmap(pix)
+        qimg = PDFStructuralEngine.render_thumbnail_qimage(file_path, page_number, dpi=dpi)
+        return QPixmap.fromImage(qimg)
+
+    @staticmethod
+    def render_page_qimage_from_doc(doc: fitz.Document, page_number: int, zoom: float = 1.0) -> QImage:
+        """Renderiza página para o palco A4 a partir de documento já aberto (evita reaberturas)."""
+        idx = page_number - 1
+        if idx < 0 or idx >= len(doc):
+            raise IndexError(f"Página {page_number} fora do intervalo (1 a {len(doc)})")
+        page = doc[idx]
+        mat = PDFStructuralEngine._safe_zoom_matrix(page, zoom)
+        pix = page.get_pixmap(matrix=mat, colorspace=fitz.csRGB, alpha=False)
+        return pixmap_to_qimage(pix)
 
     @staticmethod
     def render_page_qimage(file_path: str, page_number: int, zoom: float = 1.0) -> QImage:
         """Renderiza página para o palco A4 central como QImage (100% thread-safe para workers)."""
         with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
-            idx = page_number - 1
-            if idx < 0 or idx >= len(doc):
-                raise IndexError(f"Página {page_number} fora do intervalo (1 a {len(doc)})")
-            page = doc[idx]
-            mat = fitz.Matrix(zoom, zoom)
-            pix = page.get_pixmap(matrix=mat, alpha=False)
-            return pixmap_to_qimage(pix)
+            return PDFStructuralEngine.render_page_qimage_from_doc(doc, page_number, zoom=zoom)
 
     @staticmethod
     def render_page(file_path: str, page_number: int, zoom: float = 1.0) -> QPixmap:
         """Renderiza página para o palco A4 central com fator de zoom."""
-        with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
-            idx = page_number - 1
-            if idx < 0 or idx >= len(doc):
-                raise IndexError(f"Página {page_number} fora do intervalo (1 a {len(doc)})")
-            page = doc[idx]
-            mat = fitz.Matrix(zoom, zoom)
-            pix = page.get_pixmap(matrix=mat, alpha=False)
-            return pixmap_to_qpixmap(pix)
+        qimg = PDFStructuralEngine.render_page_qimage(file_path, page_number, zoom=zoom)
+        return QPixmap.fromImage(qimg)
 
     @staticmethod
     def extract_text(file_path: str, page_number: Optional[int] = None) -> str:
@@ -361,23 +395,28 @@ class PDFStructuralEngine:
             return "\n--- PÁGINA ---\n".join([page.get_text() for page in doc])
 
     @staticmethod
+    def extract_page_words_from_doc(doc: fitz.Document, page_number: int) -> List[Dict[str, Any]]:
+        """Extrai palavras estruturais a partir de documento já aberto."""
+        if page_number < 1 or page_number > len(doc):
+            return []
+        raw_words = doc[page_number - 1].get_text("words")
+        return [
+            {
+                "bbox": (float(w[0]), float(w[1]), float(w[2]), float(w[3])),
+                "text": str(w[4]),
+                "block_no": int(w[5]),
+                "line_no": int(w[6]),
+                "word_no": int(w[7]),
+            }
+            for w in raw_words
+            if len(w) >= 8 and str(w[4]).strip()
+        ]
+
+    @staticmethod
     def extract_page_words(file_path: str, page_number: int) -> List[Dict[str, Any]]:
         """Extrai palavras individuais com caixas delimitadoras e posições estruturais na página."""
         with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
-            if page_number < 1 or page_number > len(doc):
-                return []
-            raw_words = doc[page_number - 1].get_text("words")
-            return [
-                {
-                    "bbox": (float(w[0]), float(w[1]), float(w[2]), float(w[3])),
-                    "text": str(w[4]),
-                    "block_no": int(w[5]),
-                    "line_no": int(w[6]),
-                    "word_no": int(w[7]),
-                }
-                for w in raw_words
-                if len(w) >= 8 and str(w[4]).strip()
-            ]
+            return PDFStructuralEngine.extract_page_words_from_doc(doc, page_number)
 
     @staticmethod
     def search_page_text(file_path: str, page_number: int, query: str) -> List[Tuple[float, float, float, float]]:

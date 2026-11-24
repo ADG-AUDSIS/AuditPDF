@@ -9,7 +9,12 @@ import logging
 import numpy as np
 from typing import Optional, Any, List
 
-from src.engines.providers.api_provider import ExternalAPIProvider
+from src.engines.providers.api_provider import (
+    DEFAULT_MODELS,
+    ExternalAPIProvider,
+    _enforce_offline_lock,
+    sanitize_error_message,
+)
 from src.config.secrets import get_api_key
 from src.config.settings import settings
 
@@ -26,11 +31,17 @@ class ExternalAPIOCRAdapter:
         base_url: Optional[str] = None,
         api_key: Optional[str] = None,
     ):
-        p_type = provider_type or getattr(settings, "api_provider_type", "gemini")
-        m_name = model_name or getattr(settings, "api_model_name", "gemini-2.5-flash")
+        _enforce_offline_lock()
         saved_prov = getattr(settings, "api_provider_type", "gemini")
+        p_type = provider_type or saved_prov
+        m_name = model_name or (
+            getattr(settings, "api_model_name", None)
+            if p_type == saved_prov
+            else DEFAULT_MODELS.get(p_type, "gemini-2.5-flash")
+        ) or DEFAULT_MODELS.get(p_type, "gemini-2.5-flash")
         b_url = base_url or (settings.api_base_url if p_type == saved_prov else None)
-        key = api_key or get_api_key(f"api_key_{p_type}") or get_api_key() or ""
+        key = api_key or get_api_key(f"api_key_{p_type}") or ""
+        self._fatal_error: Optional[str] = None
 
         self.provider = ExternalAPIProvider(
             base_url=b_url,
@@ -64,7 +75,7 @@ class ExternalAPIOCRAdapter:
         **kwargs,
     ) -> str:
         """Converte o recorte de imagem e envia para a API externa transcrever com máxima acurácia."""
-        if crop_rgb is None or crop_rgb.size == 0:
+        if crop_rgb is None or crop_rgb.size == 0 or self._fatal_error is not None:
             return ""
 
         try:
@@ -75,7 +86,7 @@ class ExternalAPIOCRAdapter:
             crop_bgr = cv2.cvtColor(crop_rgb, cv2.COLOR_RGB2BGR)
             success, encoded_img = cv2.imencode(".png", crop_bgr)
             if not success:
-                return tesseract_hint
+                return ""
 
             img_bytes = encoded_img.tobytes()
             prompt = (
@@ -90,7 +101,12 @@ class ExternalAPIOCRAdapter:
                 thinking_mode=thinking_mode,
                 lang=lang,
             )
-            return transcription.strip() or tesseract_hint
+            return transcription.strip()
+        except (PermissionError, ValueError):
+            raise
         except Exception as e:
-            logger.warning(f"Falha ao transcrever recorte via API Externa ({self.provider.provider_name}): {e}")
-            return tesseract_hint
+            safe_err = sanitize_error_message(str(e), getattr(self.provider, "api_key", ""))
+            if any(code in safe_err for code in ("HTTP 401", "HTTP 403", "HTTP 404", "401", "403", "404")):
+                self._fatal_error = safe_err
+            logger.warning(f"Falha ao transcrever recorte via API Externa ({self.provider.provider_name}): {safe_err}")
+            return ""

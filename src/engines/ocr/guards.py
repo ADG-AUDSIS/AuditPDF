@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 
 from src.engines.ocr.models import BBox, OcrBlock
+from src.utils.formatters import unwrap_markdown_fences
 
 logger = logging.getLogger("AuditPDF.OCR.Guards")
 
@@ -133,18 +134,12 @@ def validate_orphan_region_ink(
         return (False, 0.0, "empty_image_crop")
 
     try:
-        gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY) if len(crop_bgr.shape) == 3 else crop_bgr
-        # Binarização com Otsu invertido: tinta = 255, fundo de papel = 0
-        _, thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        from src.engines.ocr.preprocess import has_meaningful_ink
 
-        ink_pixels = int(np.sum(thresh > 0))
-        total_pixels = max(1, thresh.size)
-        ink_ratio = float(ink_pixels) / float(total_pixels)
-
-        if ink_ratio >= min_ink_ratio:
+        is_valid, ink_ratio = has_meaningful_ink(crop_bgr, min_ink_ratio=min_ink_ratio)
+        if is_valid:
             return (True, ink_ratio, "valid_ink")
-        else:
-            return (False, ink_ratio, "insufficient_ink")
+        return (False, ink_ratio, "insufficient_ink")
     except Exception as e:
         logger.warning(f"Erro ao calcular razão de tinta na região: {e}")
         return (False, 0.0, f"error_processing_ink: {e}")
@@ -165,8 +160,8 @@ def evaluate_vlm_block_transcription(block: OcrBlock, vlm_text: str) -> GuardRes
          rejeita a transcrição do VLM (rejected_low_similarity_high_conf_tess).
        - Caso contrário, aceita a transcrição enriquecida do VLM.
     """
-    # 1. Higienização preliminar de cercas de código markdown e espaços
-    cleaned_vlm = re.sub(r"```[\s\S]*?```", " ", vlm_text or "").replace("```", " ").strip()
+    # 1. Higienização preliminar de cercas de código markdown preservando o conteúdo interno
+    cleaned_vlm = unwrap_markdown_fences(vlm_text or "", strip_inline_code_blocks=False)
 
     tess_text = block.text.strip() if getattr(block, "text", None) else ""
     mean_conf = float(getattr(block, "mean_confidence", 0.0))

@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Tuple, Dict, Any
 import cv2
 import numpy as np
-import fitz
+import pymupdf as fitz
 import pytesseract
 from PIL import Image
 
@@ -265,8 +265,14 @@ class TableExtractor:
             logger.debug(f"Detecção vetorial Lattice falhou na folha {page_number}: {exc_vec}")
 
         # 2. Segmentação morfológica OpenCV para páginas digitalizadas / imagens
-        pix = page.get_pixmap(dpi=dpi, alpha=False)
+        from src.engines.ocr.preprocess import clamp_safe_dpi
+
+        safe_dpi = clamp_safe_dpi(page.rect, dpi)
+        pix = page.get_pixmap(dpi=safe_dpi, colorspace=fitz.csRGB, alpha=False)
+        scale_x = float(page.rect.width) / float(max(1, pix.width))
+        scale_y = float(page.rect.height) / float(max(1, pix.height))
         cv_img = pixmap_to_opencv(pix)
+        del pix
         gray = cv2.cvtColor(cv_img, cv2.COLOR_BGR2GRAY)
         h, w = gray.shape
 
@@ -308,9 +314,11 @@ class TableExtractor:
                     table_idx + 1,
                     page_number,
                     page,
-                    dpi,
+                    safe_dpi,
                     merge_spans=merge_spans,
                     convert_float=convert_float,
+                    scale_x=scale_x,
+                    scale_y=scale_y,
                 )
                 if grid and grid.row_count > 1 and grid.col_count > 1:
                     table_idx += 1
@@ -401,6 +409,8 @@ class TableExtractor:
         dpi: int,
         merge_spans: bool = True,
         convert_float: bool = True,
+        scale_x: Optional[float] = None,
+        scale_y: Optional[float] = None,
     ) -> Optional[TableGrid]:
         """Recorta as células individuais dentro do retângulo da tabela e detecta spans."""
         roi_mask = table_mask[ty : ty + th, tx : tx + tw]
@@ -430,7 +440,10 @@ class TableExtractor:
         if row_count < 2 or col_count < 2:
             return None
 
-        scale_factor = 72.0 / dpi
+        sx = float(scale_x) if scale_x is not None else (72.0 / dpi)
+        sy = float(scale_y) if scale_y is not None else (72.0 / dpi)
+        page_x0 = float(page.rect.x0)
+        page_y0 = float(page.rect.y0)
         cells: List[TableCell] = []
         rows_text: List[List[str]] = [["" for _ in range(col_count)] for _ in range(row_count)]
 
@@ -439,6 +452,7 @@ class TableExtractor:
 
         occupied = set()
         raw_cells.sort(key=lambda r: (r[1], r[0]))
+        roi_ocr_words: Optional[List[Tuple[float, float, int, int, str]]] = None
 
         for cx, cy, cw, ch in raw_cells:
             c_start = min(col_count - 1, _nearest_line_idx(cx, x_lines))
@@ -456,16 +470,36 @@ class TableExtractor:
                     occupied.add((r_start + dr, c_start + dc))
 
             pdf_rect = fitz.Rect(
-                cx * scale_factor,
-                cy * scale_factor,
-                (cx + cw) * scale_factor,
-                (cy + ch) * scale_factor,
+                page_x0 + cx * sx,
+                page_y0 + cy * sy,
+                page_x0 + (cx + cw) * sx,
+                page_y0 + (cy + ch) * sy,
             )
             cell_text = page.get_text("text", clip=pdf_rect).strip()
 
             if not cell_text:
-                cell_crop = gray_img[cy : cy + ch, cx : cx + cw]
-                cell_text = cls._ocr_cell_crop(cell_crop)
+                # OCR único na ROI completa da tabela (evita 1-2 subprocessos Tesseract por célula)
+                if roi_ocr_words is None:
+                    roi_ocr_words = cls._ocr_table_roi_words(gray_img, roi_mask, tx, ty, tw, th)
+                matched_words = [
+                    (ln, lx, txt)
+                    for (wcx, wcy, ln, lx, txt) in roi_ocr_words
+                    if cx <= wcx <= (cx + cw) and cy <= wcy <= (cy + ch)
+                ]
+                if matched_words:
+                    matched_words.sort(key=lambda item: (item[0], item[1]))
+                    cell_text = " ".join(item[2] for item in matched_words).strip()
+                else:
+                    cell_crop = gray_img[cy : cy + ch, cx : cx + cw]
+                    # Só dispara fallback por célula se o interior realmente apresentar tinta
+                    pad_in = min(4, max(1, min(ch, cw) // 10))
+                    inner = (
+                        cell_crop[pad_in : ch - pad_in, pad_in : cw - pad_in]
+                        if ch > 2 * pad_in + 4 and cw > 2 * pad_in + 4
+                        else cell_crop
+                    )
+                    if inner.size > 0 and float(np.std(inner)) >= 6.0:
+                        cell_text = cls._ocr_cell_crop(cell_crop)
 
             rows_text[r_start][c_start] = cell_text
             numeric_val = parse_brazilian_currency_to_float(cell_text) if convert_float else None
@@ -484,10 +518,10 @@ class TableExtractor:
 
         img_h, img_w = gray_img.shape[:2]
         pdf_bbox = (
-            tx * scale_factor,
-            ty * scale_factor,
-            (tx + tw) * scale_factor,
-            (ty + th) * scale_factor,
+            page_x0 + tx * sx,
+            page_y0 + ty * sy,
+            page_x0 + (tx + tw) * sx,
+            page_y0 + (ty + th) * sy,
         )
         # Rejeita moldura de página contendo texto corrido longo
         if not cls._is_valid_table_structure(rows_text, pdf_bbox, page.rect, is_stream=False):
@@ -501,6 +535,69 @@ class TableExtractor:
             cells=cells,
             bbox=(tx, ty, tw, th),
         )
+
+    @staticmethod
+    def _ocr_table_roi_words(
+        gray_img: np.ndarray,
+        roi_mask: np.ndarray,
+        tx: int,
+        ty: int,
+        tw: int,
+        th: int,
+    ) -> List[Tuple[float, float, int, int, str]]:
+        """
+        Executa uma única passada de `pytesseract.image_to_data` sobre toda a ROI da tabela
+        (apagando previamente as linhas da grade para evitar artefatos '|'), retornando
+        palavras com centro geométrico em coordenadas da página: (cx, cy, line_num, left, text).
+        """
+        roi_gray = gray_img[ty : ty + th, tx : tx + tw]
+        if roi_gray.size == 0 or th < 10 or tw < 10:
+            return []
+        try:
+            cleaned = roi_gray.copy()
+            bg_val = int(np.median(cleaned))
+            if roi_mask.shape[:2] == cleaned.shape[:2]:
+                line_mask = cv2.dilate(roi_mask, np.ones((3, 3), np.uint8), iterations=1)
+                cleaned[line_mask > 0] = bg_val
+
+            pad = 12
+            padded = cv2.copyMakeBorder(cleaned, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=bg_val)
+            try:
+                data = pytesseract.image_to_data(
+                    Image.fromarray(padded),
+                    lang="por",
+                    config="--psm 6",
+                    output_type=pytesseract.Output.DICT,
+                )
+            except Exception:
+                data = pytesseract.image_to_data(
+                    Image.fromarray(padded),
+                    config="--psm 6",
+                    output_type=pytesseract.Output.DICT,
+                )
+
+            words: List[Tuple[float, float, int, int, str]] = []
+            texts = data.get("text") or []
+            for i, raw_tok in enumerate(texts):
+                tok = str(raw_tok or "").strip()
+                if not tok or tok in ("|", "||", "___"):
+                    continue
+                left = int(data["left"][i]) - pad
+                top = int(data["top"][i]) - pad
+                w_px = int(data["width"][i])
+                h_px = int(data["height"][i])
+                if w_px <= 0 or h_px <= 0:
+                    continue
+                wcx = float(tx + left + w_px / 2.0)
+                wcy = float(ty + top + h_px / 2.0)
+                line_num = int(data.get("block_num", [0] * len(texts))[i]) * 1000 + int(
+                    data.get("line_num", [0] * len(texts))[i]
+                )
+                words.append((wcx, wcy, line_num, tx + left, tok))
+            return words
+        except Exception as exc_roi:
+            logger.debug(f"OCR único por tabela falhou, usando fallback por célula: {exc_roi}")
+            return []
 
     @staticmethod
     def _run_tesseract_str(img_arr: np.ndarray, psm: int = 6) -> str:
@@ -562,8 +659,14 @@ class TableExtractor:
         Fallback para modo Stream em páginas digitalizadas/rasterizadas sem camada de texto:
         agrupa palavras do Tesseract por linha visual e colunas separadas por lacunas horizontais.
         """
-        pix = page.get_pixmap(dpi=dpi, alpha=False)
+        from src.engines.ocr.preprocess import clamp_safe_dpi
+
+        safe_dpi = clamp_safe_dpi(page.rect, dpi)
+        pix = page.get_pixmap(dpi=safe_dpi, colorspace=fitz.csRGB, alpha=False)
+        scale_x = float(page.rect.width) / float(max(1, pix.width))
+        scale_y = float(page.rect.height) / float(max(1, pix.height))
         cv_img = pixmap_to_opencv(pix)
+        del pix
         gray = cv2.cvtColor(cv_img, cv2.COLOR_BGR2GRAY)
         _, page_w = gray.shape[:2]
 
@@ -672,7 +775,6 @@ class TableExtractor:
         if len(cur_block) >= 2:
             blocks.append(cur_block)
 
-        scale_factor = 72.0 / dpi
         valid_grids: List[TableGrid] = []
 
         for block in blocks:
@@ -731,11 +833,13 @@ class TableExtractor:
                 if not has_numeric_col:
                     continue
 
+            page_x0 = float(page.rect.x0)
+            page_y0 = float(page.rect.y0)
             pdf_bbox = (
-                bx0 * scale_factor,
-                by0 * scale_factor,
-                bx1 * scale_factor,
-                by1 * scale_factor,
+                page_x0 + bx0 * scale_x,
+                page_y0 + by0 * scale_y,
+                page_x0 + bx1 * scale_x,
+                page_y0 + by1 * scale_y,
             )
             if not cls._is_valid_table_structure(rows_text, pdf_bbox, page.rect, is_stream=True):
                 continue

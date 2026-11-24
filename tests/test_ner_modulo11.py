@@ -3,7 +3,7 @@ Testes unitários para o validador do algoritmo Módulo 11 da Receita Federal (A
 resolução de bounding boxes múltiplos, entidades LGPD e tarjamento digital.
 Garante precisão matemática estrita (SAD v1.0 / RF08).
 """
-import fitz
+import pymupdf as fitz
 import openpyxl
 import pytest
 from src.engines.audit_ner import AuditNER
@@ -117,12 +117,14 @@ class TestNERModulo11:
 
         with get_db_cursor() as cur:
             cur.execute(
-                "SELECT ne.entity_type, ne.normalized_value FROM ner_entities ne "
+                "SELECT ne.entity_type, ne.raw_value, ne.normalized_value FROM ner_entities ne "
                 "JOIN pages p ON p.id = ne.page_id WHERE p.session_id = ? ORDER BY p.page_number",
                 (sid,),
             )
             rows = cur.fetchall()
+        # PII é mascarado por padrão no SQLite (LGPD); entidades contábeis permanecem íntegras
         assert [(r["entity_type"], r["normalized_value"]) for r in rows] == [
-            ("CPF", "123.456.789-09"),
+            ("CPF", "123.***.***-09"),
             ("VALOR_BRL", "R$ 500,00"),
         ]
+        assert rows[0]["raw_value"] == "123.***.***-09"

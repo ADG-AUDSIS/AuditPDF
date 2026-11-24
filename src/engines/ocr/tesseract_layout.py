@@ -300,6 +300,8 @@ def extract_tesseract_layout(
             config=f"--oem 1 --psm {psm}",
             output_type=pytesseract.Output.DICT
         )
+    except pytesseract.TesseractNotFoundError:
+        raise
     except Exception as e:
         logger.error(f"Erro ao executar image_to_data no Tesseract: {e}")
         return []

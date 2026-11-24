@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 
 from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrWord, VlmRegion
+from src.utils.formatters import unwrap_markdown_fences
 
 logger = logging.getLogger("AuditPDF.OCR.Aligner")
 
@@ -83,15 +84,13 @@ def normalize_token_for_match(token: str) -> str:
 def tokenize_vlm_text(text: str) -> List[str]:
     """
     Higieniza e tokeniza a transcrição textual fornecida pelo VLM:
-    - Remove cercas triplas de código markdown (```...```).
-    - Preserva o conteúdo textual útil e divide por whitespaces em tokens não vazios.
+    - Remove delimitadores de cercas Markdown preservando o conteúdo útil.
+    - Descarta eventuais snippets inline cercados por ``` em meio à prosa.
+    - Divide por whitespaces em tokens não vazios.
     """
     if not text:
         return []
-    # Remove blocos completos com cercas triplas (ex.: ```markdown ... ``` ou ``` ... ```)
-    cleaned = re.sub(r"```[\s\S]*?```", " ", text)
-    # Remove eventuais marcadores residuais de cercas
-    cleaned = cleaned.replace("```", " ")
+    cleaned = unwrap_markdown_fences(text, strip_inline_code_blocks=True)
     return [tok for tok in cleaned.split() if tok]
 
 
@@ -665,8 +664,9 @@ def validate_and_align(
     )
 
     if is_orphan_cond or is_handwritten_low_conf:
-        # Poda de cercas e repetições
-        cleaned = re.sub(r"```[\s\S]*?```", " ", vlm_text or "").replace("```", " ").strip()
+        # Poda de cercas e repetições preservando conteúdo transcrito
+        from src.utils.formatters import unwrap_markdown_fences
+        cleaned = unwrap_markdown_fences(vlm_text or "", strip_inline_code_blocks=False)
         stripped_lower = re.sub(r"[\[\]\.\s]+", "", cleaned.lower())
         if not cleaned or stripped_lower in {"ilegível", "ilegivel", "illegible", ""}:
             return (False, list(getattr(block, "lines", [])), "rejected_empty_vlm")

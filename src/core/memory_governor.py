@@ -24,7 +24,7 @@ logger = logging.getLogger("AuditPDF.MemoryGovernor")
 def _shrink_mupdf_store() -> None:
     """Libera caches internos C de glifos e pixmaps acumulados pelo PyMuPDF."""
     try:
-        import fitz
+        import pymupdf as fitz
         if hasattr(fitz, "TOOLS") and hasattr(fitz.TOOLS, "store_shrink"):
             fitz.TOOLS.store_shrink(100)
     except Exception:
@@ -35,6 +35,9 @@ class MemoryGovernor:
     """Monitor ativo de uso de memória com coleta seletiva e orçamento adaptativo."""
 
     _reserved_model_mb: float = 0.0
+    _process: "psutil.Process" = psutil.Process(os.getpid())
+    _last_reclaim_ts: float = 0.0
+    _RECLAIM_COOLDOWN_SEC: float = 1.0
 
     @classmethod
     def reserve_model_mb(cls, mb: float) -> None:
@@ -97,11 +100,11 @@ class MemoryGovernor:
             logger.warning(f"Falha ao consultar RAM disponível do sistema: {e}")
             return 0.0
 
-    @staticmethod
-    def get_current_rss_mb() -> float:
-        """Retorna o consumo RSS em MB do processo atual."""
+    @classmethod
+    def get_current_rss_mb(cls) -> float:
+        """Retorna o consumo RSS em MB do processo atual (reutilizando handle psutil.Process)."""
         try:
-            return round(psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024), 1)
+            return round(cls._process.memory_info().rss / (1024 * 1024), 1)
         except Exception:
             return 0.0
 
@@ -109,20 +112,21 @@ class MemoryGovernor:
     def check_and_reclaim(cls) -> Tuple[float, bool]:
         """
         Verifica o uso atual de RAM do pipeline e dispara coleta de lixo + limpeza
-        de cache MuPDF caso ultrapasse o soft limit.
+        de cache MuPDF caso ultrapasse o soft limit (com cooldown de 1s contra thrashing).
         Retorna (pipeline_ram_em_mb, foi_necessario_reclaim).
         """
         pipeline_mb = cls.get_pipeline_rss_mb()
         reclaimed = False
+        now = time.monotonic()
 
-        if pipeline_mb > RAM_SOFT_LIMIT_MB:
+        if pipeline_mb > RAM_SOFT_LIMIT_MB and (now - cls._last_reclaim_ts) >= cls._RECLAIM_COOLDOWN_SEC:
+            cls._last_reclaim_ts = now
             logger.info(
                 f"Buffers do pipeline atingiram {pipeline_mb} MB (soft limit: {RAM_SOFT_LIMIT_MB} MB). "
                 "Executando store_shrink e gc.collect()..."
             )
             _shrink_mupdf_store()
             gc.collect()
-            time.sleep(0.05)  # Pausa mínima para liberação de páginas pelo SO
             new_mb = cls.get_pipeline_rss_mb()
             logger.info(f"Memória líquida após coleta: {new_mb} MB (liberados: {round(pipeline_mb - new_mb, 1)} MB)")
             pipeline_mb = new_mb

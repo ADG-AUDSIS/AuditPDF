@@ -36,7 +36,13 @@ from src.ui.theme import apply_theme
 from src.ui.components.icon_provider import IconProvider
 from src.core.checkpoint_manager import JOBS_DIR
 from src.config.secrets import get_api_key, set_api_key
-from src.engines.providers.api_provider import ExternalAPIProvider, normalize_model_name
+from src.engines.providers.api_provider import (
+    DEFAULT_ENDPOINTS,
+    ExternalAPIProvider,
+    normalize_model_name,
+    sanitize_error_message,
+)
+from src.ui.components.external_ai_consent import ExternalAIConsentModal, clear_session_consent
 
 logger = logging.getLogger("AuditPDF.SettingsWorkspace")
 
@@ -259,15 +265,15 @@ class SettingsWorkspace(QWidget):
         self.txt_api_key = QLineEdit(api_form)
         self.txt_api_key.setEchoMode(QLineEdit.EchoMode.Password)
         self.txt_api_key.setPlaceholderText("Armazenada com segurança no Windows Credential Manager")
-        saved_key = get_api_key(f"api_key_{saved_provider}") or get_api_key() or ""
+        saved_key = get_api_key(f"api_key_{saved_provider}") or ""
         if saved_key:
             self.txt_api_key.setText(saved_key)
         key_row.addWidget(self.txt_api_key, 1)
 
-        btn_test_conn = QPushButton(" Testar Conexão", api_form)
-        btn_test_conn.setCursor(Qt.PointingHandCursor)
-        btn_test_conn.clicked.connect(self._test_api_connection)
-        key_row.addWidget(btn_test_conn)
+        self.btn_test_conn = QPushButton(" Testar Conexão", api_form)
+        self.btn_test_conn.setCursor(Qt.PointingHandCursor)
+        self.btn_test_conn.clicked.connect(self._test_api_connection)
+        key_row.addWidget(self.btn_test_conn)
         key_layout.addLayout(key_row)
         api_layout.addLayout(key_layout)
 
@@ -323,6 +329,7 @@ class SettingsWorkspace(QWidget):
         settings.strict_offline_lock = bool(checked)
         if checked:
             settings.ai_engine_type = "local"
+            clear_session_consent()
         settings.save()
         self.settings_saved.emit()
 
@@ -340,7 +347,7 @@ class SettingsWorkspace(QWidget):
             default_url, default_model = endpoints[provider]
             self.txt_api_url.setText(default_url)
             self._populate_api_model_combo([], default_model)
-            key = get_api_key(f"api_key_{provider}") or get_api_key() or ""
+            key = get_api_key(f"api_key_{provider}") or ""
             self.txt_api_key.setText(key)
 
     def _populate_api_model_combo(self, models: list[str], selected_model: str) -> None:
@@ -362,22 +369,52 @@ class SettingsWorkspace(QWidget):
 
     def _detect_api_models(self) -> None:
         """Consulta a API externa para auto-detectar os modelos disponíveis para a chave."""
+        if bool(getattr(settings, "strict_offline_lock", True)) or (
+            hasattr(self, "chk_offline_lock") and self.chk_offline_lock.isChecked()
+        ):
+            QMessageBox.warning(
+                self,
+                "Modo 100% Offline Ativo",
+                "Desative a trava de modo 100% Offline antes de consultar provedores externos.",
+            )
+            return
+
         url = self.txt_api_url.text().strip()
         key = self.txt_api_key.text().strip()
         provider = self.combo_api_provider.currentData() or "gemini"
         if not key and provider != "ollama":
             QMessageBox.warning(self, "Aviso", f"Informe a chave de API para detectar modelos de {provider.upper()}.")
             return
+        resolved_url = url or DEFAULT_ENDPOINTS.get(provider, "https://generativelanguage.googleapis.com")
+        if not ExternalAIConsentModal.request_consent_if_needed(
+            self,
+            target_url=resolved_url,
+            model_name="auto-detect",
+            provider_type=provider,
+        ):
+            return
         try:
-            prov = ExternalAPIProvider(
-                base_url=url or None,
-                model="auto",
-                api_key=key,
-                provider_type=provider,
-                timeout_seconds=15,
+            from src.core.job_controller import run_in_background_responsive
+
+            def _fetch_models():
+                prov_local = ExternalAPIProvider(
+                    base_url=url or None,
+                    model="auto",
+                    api_key=key,
+                    provider_type=provider,
+                    timeout_seconds=15,
+                )
+                best_local = prov_local.auto_detect_model(force=True, probe=True)
+                detected_local = prov_local.detected_models or prov_local.list_available_models()
+                return prov_local, best_local, detected_local
+
+            disable_list = [
+                getattr(self, "btn_detect_models", None),
+                getattr(self, "btn_test_conn", None),
+            ]
+            prov, best, detected = run_in_background_responsive(
+                _fetch_models, parent=self, disable_widgets=disable_list
             )
-            best = prov.auto_detect_model(force=True, probe=True)
-            detected = prov.detected_models or prov.list_available_models()
             if best and detected:
                 self._populate_api_model_combo(detected, best)
                 settings.api_provider_type = provider
@@ -446,7 +483,8 @@ class SettingsWorkspace(QWidget):
                     "A API respondeu, mas não retornou modelos compatíveis para listagem automática.",
                 )
         except Exception as ex:
-            QMessageBox.warning(self, "Falha na Detecção", f"Não foi possível consultar os modelos na API:\n{ex}")
+            safe_err = sanitize_error_message(str(ex), key)
+            QMessageBox.warning(self, "Falha na Detecção", f"Não foi possível consultar os modelos na API:\n{safe_err}")
 
     def _build_local_models_card(self) -> QWidget:
         card, layout = self._create_bento_box("Parâmetros dos Modelos Locais (VLM / OCR)", "sliders")
@@ -722,6 +760,16 @@ class SettingsWorkspace(QWidget):
         )
 
     def _test_api_connection(self) -> None:
+        if bool(getattr(settings, "strict_offline_lock", True)) or (
+            hasattr(self, "chk_offline_lock") and self.chk_offline_lock.isChecked()
+        ):
+            QMessageBox.warning(
+                self,
+                "Modo 100% Offline Ativo",
+                "Desative a trava de modo 100% Offline antes de testar conexões externas.",
+            )
+            return
+
         url = self.txt_api_url.text().strip()
         key = self.txt_api_key.text().strip()
         provider = self.combo_api_provider.currentData() or "gemini"
@@ -735,15 +783,35 @@ class SettingsWorkspace(QWidget):
             QMessageBox.warning(self, "Aviso", f"Informe a chave de API para testar a conexão com {provider.upper()}.")
             return
 
+        if not ExternalAIConsentModal.request_consent_if_needed(
+            self,
+            target_url=url,
+            model_name=model,
+            provider_type=provider,
+        ):
+            return
+
         try:
-            prov = ExternalAPIProvider(
-                base_url=url,
-                model=model,
-                api_key=key,
-                provider_type=provider,
-                timeout_seconds=15,
+            from src.core.job_controller import run_in_background_responsive
+
+            def _run_test():
+                prov_local = ExternalAPIProvider(
+                    base_url=url,
+                    model=model,
+                    api_key=key,
+                    provider_type=provider,
+                    timeout_seconds=15,
+                )
+                ok_local, msg_local = prov_local.test_connection()
+                return prov_local, ok_local, msg_local
+
+            disable_list = [
+                getattr(self, "btn_detect_models", None),
+                getattr(self, "btn_test_conn", None),
+            ]
+            prov, ok, msg = run_in_background_responsive(
+                _run_test, parent=self, disable_widgets=disable_list
             )
-            ok, msg = prov.test_connection()
             if ok:
                 # Salva imediatamente chave e configurações testadas com sucesso
                 set_api_key(key, f"api_key_{provider}")
@@ -773,7 +841,8 @@ class SettingsWorkspace(QWidget):
                     f"Verifique sua chave de API, conexão de internet ou disponibilidade do serviço.",
                 )
         except Exception as ex:
-            QMessageBox.critical(self, "Erro de Conexão", f"Ocorreu um erro ao conectar:\n{ex}")
+            safe_err = sanitize_error_message(str(ex), key)
+            QMessageBox.critical(self, "Erro de Conexão", f"Ocorreu um erro ao conectar:\n{safe_err}")
 
     def _clear_temporary_files(self) -> None:
         count = 0
@@ -803,6 +872,8 @@ class SettingsWorkspace(QWidget):
         provider = self.combo_api_provider.currentData() or "gemini"
         is_locked = self.chk_offline_lock.isChecked()
         settings.strict_offline_lock = is_locked
+        if is_locked:
+            clear_session_consent()
         settings.ai_engine_type = "local" if is_locked else ("api" if self.rb_mode_api.isChecked() else "local")
         settings.api_provider_type = provider
         settings.api_base_url = self.txt_api_url.text().strip()

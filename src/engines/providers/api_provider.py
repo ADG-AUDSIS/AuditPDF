@@ -8,15 +8,22 @@ import re
 import json
 import time
 import base64
+import ipaddress
 import socket
 import logging
 import urllib.request
 import urllib.error
+from urllib.parse import urlparse, quote
 from typing import List, Dict, Any, Optional, Tuple, Set
 
 from src.engines.providers.base import BaseAIProvider
 
 logger = logging.getLogger("AuditPDF.APIProvider")
+
+# Limites de leitura defensivos contra respostas gigantes (OOM em endpoints customizados)
+MAX_RESPONSE_BYTES = 10 * 1024 * 1024   # 10 MB para payloads JSON de resposta
+MAX_ERROR_BODY_BYTES = 256 * 1024       # 256 KB para corpos de erro HTTP
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 DEFAULT_ENDPOINTS = {
     "gemini": "https://generativelanguage.googleapis.com",
@@ -100,16 +107,124 @@ def mask_secret(secret: str) -> str:
 
 
 def mask_url(url: str) -> str:
-    """Mascara parâmetros sensíveis como ?key= na URL para logs."""
-    return re.sub(r'key=([^&]+)', r'key=********', url)
+    """Mascara userinfo e parâmetros sensíveis (?key=, ?token=, etc.) na URL para logs."""
+    masked = re.sub(r"(https?://)([^/@\s]+)@", r"\1***:***@", str(url or ""), flags=re.IGNORECASE)
+    masked = re.sub(
+        r"([?&#](?:key|api_key|apikey|token|access_token|secret|auth|password)=)([^&#\s]+)",
+        r"\1********",
+        masked,
+        flags=re.IGNORECASE,
+    )
+    return masked
+
+
+_RE_BEARER_SECRET = re.compile(r"(Bearer\s+)[A-Za-z0-9._\-+/=]{8,}", re.IGNORECASE)
+_RE_GOOGLE_KEY = re.compile(r"AIza[0-9A-Za-z\-_]{15,}")
+_RE_SK_KEY = re.compile(r"sk-[0-9A-Za-z\-_]{15,}")
 
 
 def sanitize_error_message(msg: str, secret: str = "") -> str:
-    """Sanitiza URLs e ocorrências literais de segredos em mensagens de erro e logs."""
+    """Sanitiza URLs, padrões conhecidos e ocorrências literais/URL-encoded de segredos."""
     sanitized = mask_url(str(msg or ""))
     if secret and len(secret) >= 6:
-        sanitized = sanitized.replace(secret, mask_secret(secret))
+        masked_secret = mask_secret(secret)
+        sanitized = sanitized.replace(secret, masked_secret)
+        encoded_secret = quote(secret, safe="")
+        if encoded_secret and encoded_secret != secret:
+            sanitized = sanitized.replace(encoded_secret, masked_secret)
+    sanitized = _RE_BEARER_SECRET.sub(r"\1********", sanitized)
+    sanitized = _RE_GOOGLE_KEY.sub("AIza********", sanitized)
+    sanitized = _RE_SK_KEY.sub("sk-********", sanitized)
     return sanitized
+
+
+def validate_external_url(url: str) -> str:
+    """
+    Valida o esquema e o host da URL antes de qualquer abertura de socket.
+    - Bloqueia esquemas locais/inseguros (file://, ftp://, data://, etc.).
+    - Bloqueia credenciais embutidas (userinfo) e IPs link-local/IMDS/privados não-loopback.
+    - Exige HTTPS para qualquer host remoto; permite HTTP apenas para loopback local.
+    """
+    raw = (url or "").strip()
+    if not raw:
+        raise ValueError("URL da API externa não pode ser vazia.")
+    parsed = urlparse(raw)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if scheme not in ("https", "http"):
+        raise ValueError(
+            f"Esquema de URL não permitido ('{scheme or 'vazio'}'). Use apenas 'https://' (ou 'http://' em localhost)."
+        )
+    if parsed.username or parsed.password:
+        raise ValueError("URL da API externa não pode conter credenciais (userinfo).")
+    if not parsed.netloc or not host:
+        raise ValueError(f"URL da API externa inválida (host ausente): {mask_url(raw)}")
+
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        ip = None
+
+    if ip is not None:
+        if getattr(ip, "ipv4_mapped", None) is not None:
+            ip = ip.ipv4_mapped
+        if ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
+            raise ValueError(f"Endereço IP não permitido para API externa: '{host}'.")
+        if ip.is_private and not ip.is_loopback:
+            raise ValueError(f"Endereço IP privado não permitido para API externa: '{host}'.")
+        if ip.is_loopback and host not in _LOOPBACK_HOSTS:
+            raise ValueError(f"Endereço loopback não autorizado: '{host}'.")
+
+    if scheme == "http" and host not in _LOOPBACK_HOSTS:
+        raise ValueError(
+            f"Conexão HTTP sem criptografia bloqueada para host remoto '{host}'. Use 'https://'."
+        )
+    return raw.rstrip("/")
+
+
+_ORIG_URLOPEN = urllib.request.urlopen
+
+
+class _ValidatedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Revalida qualquer destino de redirecionamento HTTP (anti-SSRF / offline lock)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _enforce_offline_lock()
+        validate_external_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_SAFE_HTTP_OPENER = urllib.request.build_opener(_ValidatedRedirectHandler())
+
+
+def _enforce_offline_lock() -> None:
+    """Impede qualquer chamada de rede externa quando strict_offline_lock estiver ativo."""
+    from src.config.settings import settings
+
+    if bool(getattr(settings, "strict_offline_lock", True)):
+        raise PermissionError(
+            "Modo 100% Offline ativo (strict_offline_lock=True): chamadas à API externa estão bloqueadas."
+        )
+
+
+def _read_bounded(stream: Any, max_bytes: int, raise_on_overflow: bool = True) -> bytes:
+    """
+    Lê no máximo `max_bytes` de um stream HTTP, protegendo a estação contra OOM.
+    Compatível tanto com HTTPResponse real quanto com mocks simples em testes unitários.
+    """
+    try:
+        data = stream.read(max_bytes + 1)
+    except TypeError:
+        data = stream.read()
+    if not isinstance(data, (bytes, bytearray)):
+        return b""
+    if len(data) > max_bytes:
+        if raise_on_overflow:
+            raise ValueError(
+                f"Resposta da API externa excedeu o limite seguro de {max_bytes // (1024 * 1024) or 1} MB."
+            )
+        return bytes(data[:max_bytes])
+    return bytes(data)
 
 
 class ExternalAPIProvider(BaseAIProvider):
@@ -126,7 +241,7 @@ class ExternalAPIProvider(BaseAIProvider):
     ):
         self.provider_type = (provider_type or "gemini").lower().strip()
         default_base = DEFAULT_ENDPOINTS.get(self.provider_type, "https://generativelanguage.googleapis.com")
-        self.base_url = (base_url or default_base).rstrip("/")
+        self.base_url = validate_external_url(base_url or default_base)
 
         raw_model = (model or "").strip()
         self._auto_detect_requested = (
@@ -297,17 +412,26 @@ class ExternalAPIProvider(BaseAIProvider):
                     return m
         return filtered[0]
 
+    def _open_url(self, req: urllib.request.Request, timeout: float):
+        """Fronteira única de saída HTTP: valida trava offline e esquema/host antes de abrir socket."""
+        _enforce_offline_lock()
+        validate_external_url(req.full_url)
+        if urllib.request.urlopen is not _ORIG_URLOPEN:
+            return urllib.request.urlopen(req, timeout=timeout)
+        return _SAFE_HTTP_OPENER.open(req, timeout=timeout)
+
     def list_available_models(self) -> List[str]:
         """Consulta o provedor externo e retorna os modelos disponíveis para esta chave de API."""
+        _enforce_offline_lock()
         if not self.api_key and self.provider_type not in ("ollama",):
             return []
         endpoint, headers = self._models_endpoint_and_headers()
         req = urllib.request.Request(endpoint, headers=headers, method="GET")
-        with urllib.request.urlopen(req, timeout=min(10, self.timeout_seconds)) as resp:
+        with self._open_url(req, timeout=min(10, self.timeout_seconds)) as resp:
             if not (200 <= resp.status < 300):
                 return []
-            raw_bytes = resp.read()
-            if not isinstance(raw_bytes, (bytes, bytearray)):
+            raw_bytes = _read_bounded(resp, MAX_RESPONSE_BYTES, raise_on_overflow=True)
+            if not raw_bytes:
                 return []
             data = json.loads(raw_bytes.decode("utf-8"))
             models = self._parse_models_response(data)
@@ -386,14 +510,18 @@ class ExternalAPIProvider(BaseAIProvider):
         json_data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(endpoint, data=json_data, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=min(timeout, float(self.timeout_seconds))) as resp:
+            with self._open_url(req, timeout=min(timeout, float(self.timeout_seconds))) as resp:
                 if 200 <= resp.status < 300:
                     return True, "OK"
                 return False, f"MODEL_ERROR: HTTP {resp.status}"
+        except PermissionError:
+            raise
         except urllib.error.HTTPError as e:
             error_body = ""
             try:
-                error_body = e.read().decode("utf-8", errors="replace")
+                error_body = _read_bounded(e, MAX_ERROR_BODY_BYTES, raise_on_overflow=False).decode(
+                    "utf-8", errors="replace"
+                )
             except Exception:
                 pass
             safe_body = sanitize_error_message(error_body, self.api_key)
@@ -423,6 +551,7 @@ class ExternalAPIProvider(BaseAIProvider):
         probe: bool = True,
     ) -> Optional[str]:
         """Consulta a API e seleciona automaticamente o melhor modelo operacional para a chave atual."""
+        _enforce_offline_lock()
         models = self.list_available_models()
         if models:
             self.detected_models = list(models)
@@ -521,8 +650,8 @@ class ExternalAPIProvider(BaseAIProvider):
     def _read_models_from_response(self, resp: Any) -> List[str]:
         """Tenta ler e ranquear modelos de uma resposta HTTP GET /models sem falhar em mocks."""
         try:
-            raw_bytes = resp.read()
-            if not isinstance(raw_bytes, (bytes, bytearray)):
+            raw_bytes = _read_bounded(resp, MAX_RESPONSE_BYTES, raise_on_overflow=True)
+            if not raw_bytes:
                 return []
             data = json.loads(raw_bytes.decode("utf-8"))
             models = self._parse_models_response(data)
@@ -539,6 +668,12 @@ class ExternalAPIProvider(BaseAIProvider):
 
     def test_connection(self) -> Tuple[bool, str]:
         """Testa conectividade, credenciais e auto-detecta os modelos disponíveis na API externa."""
+        try:
+            _enforce_offline_lock()
+            validate_external_url(self.base_url)
+        except (PermissionError, ValueError) as guard_ex:
+            return False, sanitize_error_message(str(guard_ex), self.api_key)
+
         if not self.api_key and self.provider_type not in ("ollama",):
             return False, f"Chave de API não informada para o provedor {self.provider_type}."
 
@@ -548,7 +683,7 @@ class ExternalAPIProvider(BaseAIProvider):
             if self.provider_type == "gemini":
                 endpoint, headers = self._models_endpoint_and_headers()
                 req = urllib.request.Request(endpoint, headers=headers, method="GET")
-                with urllib.request.urlopen(req, timeout=10) as resp:
+                with self._open_url(req, timeout=10) as resp:
                     if 200 <= resp.status < 300:
                         models = self._read_models_from_response(resp)
                         extra = f" ({len(models)} modelos detectados)" if models else ""
@@ -559,6 +694,8 @@ class ExternalAPIProvider(BaseAIProvider):
                 # Tenta auto-detecção via /v1/models antes do ping em /v1/messages
                 try:
                     self.auto_detect_model(force=False, probe=False)
+                except PermissionError:
+                    raise
                 except Exception:
                     pass
 
@@ -569,7 +706,7 @@ class ExternalAPIProvider(BaseAIProvider):
                     "messages": [{"role": "user", "content": "ping"}]
                 }).encode("utf-8")
                 req = urllib.request.Request(endpoint, data=ping_payload, headers=headers, method="POST")
-                with urllib.request.urlopen(req, timeout=10) as resp:
+                with self._open_url(req, timeout=10) as resp:
                     if 200 <= resp.status < 300:
                         return True, f"Conexão com Anthropic Claude ({self.model}) estabelecida com sucesso."
                     return False, f"Resposta inesperada da Anthropic: HTTP {resp.status}"
@@ -578,7 +715,7 @@ class ExternalAPIProvider(BaseAIProvider):
                 # OpenAI / Ollama / Custom
                 endpoint, headers = self._models_endpoint_and_headers()
                 req = urllib.request.Request(endpoint, headers=headers, method="GET")
-                with urllib.request.urlopen(req, timeout=10) as resp:
+                with self._open_url(req, timeout=10) as resp:
                     if 200 <= resp.status < 300:
                         models = self._read_models_from_response(resp)
                         extra = f" ({len(models)} modelos detectados)" if models else ""
@@ -592,7 +729,9 @@ class ExternalAPIProvider(BaseAIProvider):
                 return True, f"Endpoint acessível (HTTP {e.code})."
             error_msg = ""
             try:
-                error_msg = e.read().decode("utf-8")
+                error_msg = _read_bounded(e, MAX_ERROR_BODY_BYTES, raise_on_overflow=False).decode(
+                    "utf-8", errors="replace"
+                )
             except Exception:
                 pass
             safe_err = sanitize_error_message(error_msg or str(e), self.api_key)
@@ -660,6 +799,7 @@ class ExternalAPIProvider(BaseAIProvider):
         lang: str = "por",
     ) -> str:
         """Envia imagem da página para a API externa e retorna o texto transcrito, com failover automático."""
+        _enforce_offline_lock()
         from src.engines.local_ai_engine import get_document_language_spec
         lang_name, _ = get_document_language_spec(lang)
 
@@ -678,7 +818,7 @@ class ExternalAPIProvider(BaseAIProvider):
             try:
                 self.auto_detect_model(force=False, probe=False)
             except Exception as ex:
-                logger.debug(f"Auto-detecção prévia de modelo ignorada: {ex}")
+                logger.debug(f"Auto-detecção prévia de modelo ignorada: {sanitize_error_message(str(ex), self.api_key)}")
 
         try:
             return self._dispatch_transcribe(b64_img, prompt_text, system_instruction)
@@ -695,7 +835,7 @@ class ExternalAPIProvider(BaseAIProvider):
                 try:
                     self.list_available_models()
                 except Exception as det_ex:
-                    logger.debug(f"Falha ao listar modelos alternativos: {det_ex}")
+                    logger.debug(f"Falha ao listar modelos alternativos: {sanitize_error_message(str(det_ex), self.api_key)}")
 
             candidate_queue: List[str] = []
             seen_lower: Set[str] = set()
@@ -833,6 +973,8 @@ class ExternalAPIProvider(BaseAIProvider):
     def _send_request_with_retries(
         self, endpoint: str, headers: Dict[str, str], payload: Dict[str, Any]
     ) -> Dict[str, Any]:
+        _enforce_offline_lock()
+        validate_external_url(endpoint)
         json_data = json.dumps(payload).encode("utf-8")
         safe_endpoint = mask_url(endpoint)
 
@@ -845,15 +987,19 @@ class ExternalAPIProvider(BaseAIProvider):
                 logger.info(
                     f"Enviando requisição à API externa {safe_endpoint} (tentativa {attempt}/{self.max_retries})..."
                 )
-                with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
-                    raw_body = resp.read().decode("utf-8")
+                with self._open_url(req, timeout=self.timeout_seconds) as resp:
+                    raw_body = _read_bounded(resp, MAX_RESPONSE_BYTES, raise_on_overflow=True).decode("utf-8")
                     return json.loads(raw_body)
+            except (PermissionError, ValueError):
+                raise
             except urllib.error.HTTPError as he:
                 last_err = he
                 status = he.code
                 error_body = ""
                 try:
-                    error_body = he.read().decode("utf-8")
+                    error_body = _read_bounded(he, MAX_ERROR_BODY_BYTES, raise_on_overflow=False).decode(
+                        "utf-8", errors="replace"
+                    )
                 except Exception:
                     pass
                 safe_he = sanitize_error_message(str(he), self.api_key)

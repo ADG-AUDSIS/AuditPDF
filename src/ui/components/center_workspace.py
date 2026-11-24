@@ -169,7 +169,10 @@ class DropzoneBox(QFrame):
         if urls:
             f_path = urls[0].toLocalFile()
             if f_path:
-                self.file_selected.emit(f_path)
+                if Path(f_path).is_dir():
+                    self.folder_selected.emit(f_path)
+                else:
+                    self.file_selected.emit(f_path)
 
 
 class DropzoneCard(QFrame):

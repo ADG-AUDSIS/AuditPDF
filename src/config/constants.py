@@ -286,10 +286,18 @@ def resolve_mmproj_path(model_path: Optional[Union[str, Path]] = None) -> Path:
     if parent != MODELS_DIR and MODELS_DIR.is_dir():
         dirs_to_check.append(MODELS_DIR)
 
+    import glob as _glob
+    from src.engines.model_discovery import find_matching_mmproj
+
     for p_dir in dirs_to_check:
         if not p_dir.is_dir():
             continue
-        # 1. Candidatos diretos
+        # 1. Fonte única de verdade com validação GGUF em model_discovery
+        matched_valid = find_matching_mmproj(m_path, search_dir=p_dir)
+        if matched_valid is not None:
+            return matched_valid
+
+        # 2. Fallback por existência de arquivo (para stubs de teste sem header GGUF binário)
         for cand in (
             p_dir / f"{stem}-mmproj-BF16.gguf",
             p_dir / f"{stem}-mmproj-F16.gguf",
@@ -300,15 +308,16 @@ def resolve_mmproj_path(model_path: Optional[Union[str, Path]] = None) -> Path:
             if cand.is_file():
                 return cand
 
-        # 2. Busca dinâmica por padrão com stem completo e por prefixo
+        escaped_stem = _glob.escape(stem)
         try:
-            for pattern in (f"{stem}*mmproj*.gguf", f"mmproj*{stem}*.gguf"):
+            for pattern in (f"{escaped_stem}*mmproj*.gguf", f"mmproj*{escaped_stem}*.gguf"):
                 matched = sorted(p_dir.glob(pattern))
                 if matched and matched[0].is_file():
                     return matched[0]
             base_prefix = stem.split("-")[0]
             if base_prefix and len(base_prefix) >= 2 and base_prefix != stem:
-                for pattern in (f"{base_prefix}*-mmproj*.gguf", f"mmproj*{base_prefix}*.gguf"):
+                escaped_prefix = _glob.escape(base_prefix)
+                for pattern in (f"{escaped_prefix}*-mmproj*.gguf", f"mmproj*{escaped_prefix}*.gguf"):
                     matched_prefix = sorted(p_dir.glob(pattern))
                     if matched_prefix and matched_prefix[0].is_file():
                         return matched_prefix[0]

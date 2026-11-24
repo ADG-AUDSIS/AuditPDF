@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple, Union
 
 import numpy as np
+import pymupdf as fitz
 from PIL import Image
 
 from src.config.constants import (
@@ -41,6 +42,7 @@ from src.config.constants import (
 from src.core.memory_governor import MemoryGovernor
 from src.db.repository import get_active_prompt_rules
 from src.engines.ocr.models import BBox, VlmRegion
+from src.utils.atomic_io import write_text_atomic
 
 logger = logging.getLogger("AuditPDF.LocalAIEngine")
 
@@ -303,6 +305,22 @@ def parse_vlm_regions_json(
     return regions
 
 
+_RE_OPEN_THINK = re.compile(r"<\s*think(?:ing)?\s*>", re.IGNORECASE)
+_RE_CLOSE_THINK = re.compile(r"</\s*think(?:ing)?\s*>", re.IGNORECASE)
+_RE_FULL_THINK_BLOCK = re.compile(r"<\s*think(?:ing)?\s*>[\s\S]*?</\s*think(?:ing)?\s*>", re.IGNORECASE)
+_RE_UNCLOSED_THINK_BLOCK = re.compile(r"<\s*think(?:ing)?\s*>[\s\S]*$", re.IGNORECASE)
+_RE_RESIDUAL_THINK_TAG = re.compile(r"</?\s*think(?:ing)?\s*>", re.IGNORECASE)
+
+
+def _should_enforce_thinking_closure(content: str, thinking_mode: bool, finish_reason: Optional[str]) -> bool:
+    """Exige tag de fechamento apenas quando há sinais de raciocínio ou truncamento por limite."""
+    if not thinking_mode:
+        return False
+    if _RE_OPEN_THINK.search(content) or _RE_CLOSE_THINK.search(content):
+        return True
+    return finish_reason == "length"
+
+
 def strip_thinking_content(text: str, thinking_mode: bool = False) -> str:
     """
     Remove conteúdo de raciocínio intermediário (<think>...</think>) gerado por modelos VLM.
@@ -312,27 +330,27 @@ def strip_thinking_content(text: str, thinking_mode: bool = False) -> str:
         return ""
 
     # Se thinking_mode está ativo mas nem </think> foi emitido, a geração truncou no pensamento pré-preenchido.
-    if thinking_mode and "</think>" not in text:
+    if thinking_mode and not _RE_CLOSE_THINK.search(text):
         logger.warning("Inferência interrompida/truncada antes da conclusão do bloco </think>.")
         return ""
 
     result = text
 
-    # Remove blocos completos <think>...</think>
-    if "<think>" in result and "</think>" in result:
-        result = re.sub(r"<think>[\s\S]*?</think>", "", result)
+    # Remove blocos completos <think>...</think> (case-insensitive)
+    if _RE_OPEN_THINK.search(result) and _RE_CLOSE_THINK.search(result):
+        result = _RE_FULL_THINK_BLOCK.sub("", result)
 
     # Se ainda houver </think> (ex: <think> constava no prompt de inicialização do assistente)
-    if "</think>" in result:
-        result = result.rsplit("</think>", 1)[-1]
+    if _RE_CLOSE_THINK.search(result):
+        result = _RE_CLOSE_THINK.split(result)[-1]
 
     # Se ainda houver <think> aberto sem fechamento (truncamento)
-    if "<think>" in result:
+    if _RE_OPEN_THINK.search(result):
         logger.warning("Resposta truncada antes do fechamento da tag </think>.")
-        result = re.sub(r"<think>[\s\S]*$", "", result)
+        result = _RE_UNCLOSED_THINK_BLOCK.sub("", result)
 
     # Limpeza de quaisquer tags residuais órfãs, tokens especiais e delimitadores NuExtract
-    result = re.sub(r"</?think>", "", result)
+    result = _RE_RESIDUAL_THINK_TAG.sub("", result)
     result = re.sub(r"<\|im_end\|>|<\|endoftext\|>|<\|im_start\|>|<\|vision_start\|>|<\|vision_end\|>|<\|image_pad\|>", "", result)
     result = re.sub(r"【(?:document|template|instructions|examples?|example_input|example_output|previous_output|task)_(?:start|end)】", "", result)
     result = re.sub(r"【task[^】]*】", "", result)
@@ -375,18 +393,9 @@ def strip_markdown_fences(text: str) -> str:
     Remove cercas de bloco de código markdown (```markdown, ```text, ```)
     presentes no início e término do texto transcrito pelo modelo.
     """
-    if not text:
-        return ""
-    cleaned = text.strip()
-    if cleaned.startswith("```"):
-        first_newline = cleaned.find("\n")
-        if first_newline != -1:
-            cleaned = cleaned[first_newline + 1 :]
-        else:
-            cleaned = ""
-    if cleaned.endswith("```"):
-        cleaned = cleaned[:-3]
-    return cleaned.strip()
+    from src.utils.formatters import unwrap_markdown_fences
+
+    return unwrap_markdown_fences(text, strip_inline_code_blocks=False)
 
 
 # Constantes da ABI nativa GGML / GGUF
@@ -1246,6 +1255,7 @@ class VLMSession:
             try:
                 from llama_cpp.llama_chat_format import Qwen25VLChatHandler
                 handler = Qwen25VLChatHandler(clip_model_path=str(self.mmproj_path), verbose=False)
+                handler.use_gpu = bool(use_gpu)
                 logger.info("ChatHandler Qwen25VLChatHandler (fallback) instanciado com sucesso.")
                 return handler
             except Exception as exc_qwen:
@@ -1385,31 +1395,6 @@ class VLMSession:
             self.active_gpu_layers = loaded_layers
             self.active_gpu_backend = backend if loaded_layers != 0 else "cpu"
             self.active_gpu_name = gpu_name if loaded_layers != 0 else ""
-
-            # Compatibilidade transparente para chamadas diretas a model.create_chat_completion com thinking_mode
-            orig_chat_completion = self.model.create_chat_completion
-            def _compat_create_chat_completion(*args, **call_kwargs):
-                thinking = call_kwargs.pop("thinking_mode", None)
-                if thinking is not None:
-                    call_kwargs.setdefault("enable_thinking", bool(thinking))
-                    if thinking and call_kwargs.get("temperature", 0.0) == 0.0:
-                        call_kwargs["temperature"] = 0.6
-                enable_th = call_kwargs.get("enable_thinking")
-                if enable_th is not None and self.chat_handler is not None:
-                    handler_kwargs = dict(call_kwargs)
-                    if args and "messages" not in handler_kwargs:
-                        handler_kwargs["messages"] = args[0]
-                    try:
-                        return self.chat_handler(
-                            llama=self.model,
-                            **handler_kwargs,
-                        )
-                    except TypeError:
-                        pass
-                call_kwargs.pop("enable_thinking", None)
-                return orig_chat_completion(*args, **call_kwargs)
-
-            self.model.create_chat_completion = _compat_create_chat_completion
         except VLMUnavailableError:
             self.close()
             raise
@@ -1438,11 +1423,29 @@ class VLMSession:
         self.close()
 
     def close(self) -> None:
-        """Libera tensores de memória C e cancela a reserva no MemoryGovernor."""
-        if self.model is not None:
-            logger.info("Encerrando sessão VLM e liberando memória...")
-            self.model = None
+        """Libera deterministicamente tensores C/VRAM (Llama + mtmd_free) e cancela reserva no MemoryGovernor."""
+        model_ref = self.model
+        handler_ref = self.chat_handler
+        self.model = None
         self.chat_handler = None
+
+        if model_ref is not None:
+            logger.info("Encerrando sessão VLM e liberando memória...")
+            close_fn = getattr(model_ref, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception as exc_close:
+                    logger.debug(f"Falha ao fechar instância Llama em VLMSession.close(): {exc_close}")
+
+        if handler_ref is not None:
+            handler_close = getattr(handler_ref, "close", None)
+            if callable(handler_close):
+                try:
+                    handler_close()
+                except Exception as exc_h:
+                    logger.debug(f"Falha ao fechar chat_handler em VLMSession.close(): {exc_h}")
+
         MemoryGovernor.release_model()
         self._reserved_mb = 0.0
         gc.collect()
@@ -1461,6 +1464,16 @@ class VLMSession:
         """
         if self.model is None:
             raise VLMUnavailableError("Sessão VLM não está inicializada.")
+
+        for msg in messages or []:
+            content_parts = msg.get("content") if isinstance(msg, dict) else None
+            if isinstance(content_parts, list):
+                for part in content_parts:
+                    if isinstance(part, dict) and part.get("type") == "image_url":
+                        img_obj = part.get("image_url")
+                        img_url = img_obj.get("url", "") if isinstance(img_obj, dict) else str(img_obj or "")
+                        if not str(img_url).startswith("data:image/"):
+                            raise ValueError("image_url em sessão VLM local deve usar exclusivamente esquema data:image/ (operação 100% offline).")
 
         if thinking_mode:
             if temperature == 0.0:
@@ -1481,15 +1494,25 @@ class VLMSession:
                     **kwargs,
                 )
             except TypeError:
+                filtered_kwargs = {
+                    k: v for k, v in kwargs.items()
+                    if k not in ("enable_thinking", "thinking_mode")
+                }
                 try:
                     return self.chat_handler(
                         llama=self.model,
                         messages=messages,
                         max_tokens=max_tokens,
                         temperature=temperature,
+                        **filtered_kwargs,
                     )
-                except Exception:
-                    pass
+                except TypeError:
+                    return self.chat_handler(
+                        llama=self.model,
+                        messages=messages,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                    )
 
         try:
             return self.model.create_chat_completion(
@@ -1499,11 +1522,23 @@ class VLMSession:
                 **kwargs,
             )
         except TypeError:
-            return self.model.create_chat_completion(
-                messages=messages,
-                max_tokens=max_tokens,
-                temperature=temperature,
-            )
+            filtered_kwargs = {
+                k: v for k, v in kwargs.items()
+                if k not in ("enable_thinking", "thinking_mode")
+            }
+            try:
+                return self.model.create_chat_completion(
+                    messages=messages,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    **filtered_kwargs,
+                )
+            except TypeError:
+                return self.model.create_chat_completion(
+                    messages=messages,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                )
 
     def locate_regions(self, image_rgb: Any) -> List[VlmRegion]:
         """
@@ -1643,10 +1678,12 @@ class VLMSession:
             temperature=temp,
             thinking_mode=thinking_mode,
         )
-        content = response["choices"][0]["message"].get("content", "")
-        cleaned = strip_thinking_content(content, thinking_mode=thinking_mode)
+        choice0 = response["choices"][0]
+        content = choice0["message"].get("content", "")
+        enforce_think = _should_enforce_thinking_closure(content, thinking_mode, choice0.get("finish_reason"))
+        cleaned = strip_thinking_content(content, thinking_mode=enforce_think)
         # Se thinking_mode truncou dentro de <think> retornando vazio, tenta uma vez sem thinking
-        if thinking_mode and not cleaned:
+        if enforce_think and not cleaned:
             logger.info("Transcrição em thinking_mode truncou antes de </think>; repetindo com thinking_mode=False.")
             retry_max_tokens = max(base_tokens, min(1024, max(tokens_hint * 2, base_tokens)))
             retry_resp = self.create_chat_completion(
@@ -1762,14 +1799,8 @@ class LocalAIEngine:
             or not Path(mmproj_path).is_file()
         ):
             target_hint = "pasta `models/`" if str(m_path) in ("", ".") else f"`{m_path}` e `{mmproj_path}`"
-            return (
-                f"### Transcrição Assistida por IA (Diretrizes CGM-Rio)\n\n"
-                f"> [!NOTE]\n"
-                f"> O motor de IA Local está pronto. Para habilitar a inferência completa em estações de trabalho, "
-                f"insira os arquivos quantizados do modelo (.gguf + mmproj) na {target_hint}.\n\n"
-                f"**Diretrizes Institucionais Aplicadas no Pipeline:**\n"
-                + "\n".join([f"- **{r.get('code', 'REG')}**: {r.get('title', '')}" for r in active_rules])
-                + f"\n\n**Instrução do Auditor:** {user_content}"
+            raise VLMUnavailableError(
+                f"Pesos do modelo VLM (.gguf + mmproj) não localizados em {target_hint}."
             )
 
         try:
@@ -1797,20 +1828,14 @@ class LocalAIEngine:
                     temperature=temp,
                     thinking_mode=thinking_mode,
                 )
-                output_text = response["choices"][0]["message"].get("content", "")
-                cleaned = strip_thinking_content(output_text, thinking_mode=thinking_mode)
+                choice0 = response["choices"][0]
+                output_text = choice0["message"].get("content", "")
+                enforce_think = _should_enforce_thinking_closure(
+                    output_text, thinking_mode, choice0.get("finish_reason")
+                )
+                cleaned = strip_thinking_content(output_text, thinking_mode=enforce_think)
                 sanitized = strip_forbidden_doc_tags(strip_markdown_fences(cleaned))
                 return sanitized.strip()
-        except VLMUnavailableError as exc_vlm:
-            logger.warning(f"Inferência VLM cancelada por indisponibilidade de recursos: {exc_vlm}")
-            return (
-                f"### Transcrição Assistida por IA (Diretrizes CGM-Rio)\n\n"
-                f"> [!WARNING]\n"
-                f"> Inferência VLM indisponível: {exc_vlm}\n\n"
-                f"**Diretrizes Institucionais Aplicadas no Pipeline:**\n"
-                + "\n".join([f"- **{r.get('code', 'REG')}**: {r.get('title', '')}" for r in active_rules])
-                + f"\n\n**Instrução do Auditor:** {user_content}"
-            )
         finally:
             cls.unload_model()
 
@@ -1890,9 +1915,12 @@ class LocalAIEngine:
                                 f"Transcrevendo página {page_num}/{total_pages} com VLM local...",
                             )
 
-                    # Renderização da página em 150 DPI para transcrição semântica
+                    # Renderização segura da página em até 150 DPI (protegido contra páginas gigantes)
+                    from src.engines.ocr.preprocess import clamp_safe_dpi
+
                     page = doc.load_page(page_num - 1)
-                    pix = page.get_pixmap(dpi=150)
+                    safe_dpi = clamp_safe_dpi(page.rect, 150)
+                    pix = page.get_pixmap(dpi=safe_dpi, colorspace=fitz.csRGB, alpha=False)
                     page_png_bytes = pix.tobytes("png")
 
                     data_uri, _, _ = encode_image_to_data_uri(page_png_bytes, max_megapixels=1.0)
@@ -1915,29 +1943,28 @@ class LocalAIEngine:
                         temperature=temp,
                         thinking_mode=thinking_mode,
                     )
-                    page_raw = response["choices"][0]["message"].get("content", "")
-                    cleaned = strip_thinking_content(page_raw, thinking_mode=thinking_mode)
+                    choice0 = response["choices"][0]
+                    page_raw = choice0["message"].get("content", "")
+                    enforce_think = _should_enforce_thinking_closure(
+                        page_raw, thinking_mode, choice0.get("finish_reason")
+                    )
+                    cleaned = strip_thinking_content(page_raw, thinking_mode=enforce_think)
                     page_text = strip_forbidden_doc_tags(strip_markdown_fences(cleaned)).strip()
                     transcribed_sections.append(f"## Página {page_num}\n\n{page_text}")
                     if (idx + 1) % BATCH_SIZE == 0:
                         MemoryGovernor.enforce_clean_cycle()
-        except VLMUnavailableError as exc_vlm:
-            logger.warning(
-                f"Transcrição do documento cancelada por indisponibilidade de recursos VLM: {exc_vlm}"
-            )
-            transcribed_sections.append(
-                f"> [!WARNING]\n> Inferência VLM indisponível: {exc_vlm}"
-            )
         finally:
             doc.close()
             MemoryGovernor.enforce_clean_cycle()
+
+        if worker is not None and getattr(worker, "is_cancelled", False):
+            return ""
 
         final_markdown = "\n\n---\n\n".join(transcribed_sections)
 
         if output_md_path:
             out_p = Path(output_md_path)
-            out_p.parent.mkdir(parents=True, exist_ok=True)
-            out_p.write_text(final_markdown, encoding="utf-8")
+            write_text_atomic(out_p, final_markdown)
             logger.info(f"Transcrição de documento consolidada salva em: {output_md_path}")
 
         return final_markdown

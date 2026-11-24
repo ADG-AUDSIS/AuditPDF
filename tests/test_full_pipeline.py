@@ -4,7 +4,7 @@ Novo escopo estrito: OCR Híbrido, Tabelas para Excel e Rastreamento AuditNER.
 AuditPDF - CGM-Rio.
 """
 import os
-import fitz
+import pymupdf as fitz
 import openpyxl
 import pytest
 from pathlib import Path

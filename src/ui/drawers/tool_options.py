@@ -19,8 +19,14 @@ from src.config.constants import (
     resolve_model_path,
 )
 from src.config.settings import settings
-from src.config.secrets import get_api_key, set_api_key
-from src.engines.providers.api_provider import ExternalAPIProvider, normalize_model_name
+from src.config.secrets import get_api_key
+from src.engines.providers.api_provider import (
+    DEFAULT_ENDPOINTS,
+    ExternalAPIProvider,
+    normalize_model_name,
+    sanitize_error_message,
+)
+from src.ui.components.external_ai_consent import ExternalAIConsentModal
 from src.ui.components.icon_provider import IconProvider
 from src.db.repository import get_all_prompt_rules, toggle_prompt_rule
 from src.engines.local_ai_engine import VLMSession, format_gpu_backend_label
@@ -120,9 +126,10 @@ def parse_page_selection(
                     return []
                 if a > b:
                     a, b = b, a
-                for p in range(a, b + 1):
-                    if 1 <= p <= total_pages:
-                        selected_set.add(p)
+                lo = max(1, a)
+                hi = min(total_pages, b)
+                if lo <= hi:
+                    selected_set.update(range(lo, hi + 1))
             else:
                 if not part.isdigit():
                     return []
@@ -215,23 +222,49 @@ class BaseToolOptionsWidget(QWidget):
         txt_key: QLineEdit,
     ) -> None:
         """Consulta a API externa e atualiza o combo de modelos com os disponíveis na chave."""
+        if bool(getattr(settings, "strict_offline_lock", True)):
+            QMessageBox.warning(
+                self,
+                "Modo 100% Offline Ativo",
+                "Desative a trava de modo 100% Offline nas Configurações antes de consultar provedores externos.",
+            )
+            return
+
         prov_type = combo_provider.currentData() or "gemini"
-        api_key = txt_key.text().strip() or get_api_key(f"api_key_{prov_type}") or get_api_key() or ""
+        api_key = txt_key.text().strip() or get_api_key(f"api_key_{prov_type}") or ""
         if not api_key and prov_type != "ollama":
             QMessageBox.warning(self, "Aviso", f"Informe a chave de API para detectar modelos de {prov_type.upper()}.")
             return
+        saved_prov = getattr(settings, "api_provider_type", "gemini")
+        base_url = settings.api_base_url if prov_type == saved_prov else None
+        resolved_url = base_url or DEFAULT_ENDPOINTS.get(prov_type, "https://generativelanguage.googleapis.com")
+        if not ExternalAIConsentModal.request_consent_if_needed(
+            self,
+            target_url=resolved_url,
+            model_name="auto-detect",
+            provider_type=prov_type,
+        ):
+            return
         try:
-            saved_prov = getattr(settings, "api_provider_type", "gemini")
-            base_url = settings.api_base_url if prov_type == saved_prov else None
-            prov = ExternalAPIProvider(
-                base_url=base_url,
-                model="auto",
-                api_key=api_key,
-                provider_type=prov_type,
-                timeout_seconds=15,
+            from src.core.job_controller import run_in_background_responsive
+
+            def _fetch_combo_models():
+                prov_local = ExternalAPIProvider(
+                    base_url=base_url,
+                    model="auto",
+                    api_key=api_key,
+                    provider_type=prov_type,
+                    timeout_seconds=15,
+                )
+                best_local = prov_local.auto_detect_model(force=True, probe=True)
+                detected_local = prov_local.detected_models or ([best_local] if best_local else [])
+                return prov_local, best_local, detected_local
+
+            prov, best, detected = run_in_background_responsive(
+                _fetch_combo_models,
+                parent=self,
+                disable_widgets=[combo_model, combo_provider],
             )
-            best = prov.auto_detect_model(force=True, probe=True)
-            detected = prov.detected_models or ([best] if best else [])
             if best and detected:
                 self._populate_model_combo(combo_model, best, detected)
                 settings.api_provider_type = prov_type
@@ -271,7 +304,8 @@ class BaseToolOptionsWidget(QWidget):
             else:
                 QMessageBox.warning(self, "Aviso", "Nenhum modelo compatível foi retornado pela API.")
         except Exception as ex:
-            QMessageBox.warning(self, "Falha na Detecção", f"Não foi possível detectar modelos na API:\n{ex}")
+            safe_err = sanitize_error_message(str(ex), api_key)
+            QMessageBox.warning(self, "Falha na Detecção", f"Não foi possível detectar modelos na API:\n{safe_err}")
 
     def _sync_api_controls(
         self,
@@ -305,7 +339,7 @@ class BaseToolOptionsWidget(QWidget):
             self._populate_model_combo(combo_model, saved_model, getattr(settings, "api_detected_models", []))
         elif saved_model:
             txt_model.setText(saved_model)
-        txt_key.setText(get_api_key(f"api_key_{saved_prov}") or get_api_key() or "")
+        txt_key.setText(get_api_key(f"api_key_{saved_prov}") or "")
         toggle_cb()
 
     def _init_vlm_model_and_status(
@@ -654,7 +688,7 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         self.txt_ocr_api_key.setEchoMode(QLineEdit.EchoMode.Password)
         self.txt_ocr_api_key.setPlaceholderText("Cole sua chave aqui (salva de forma criptografada)")
         self.txt_ocr_api_key.setClearButtonEnabled(True)
-        self.txt_ocr_api_key.setText(get_api_key(f"api_key_{saved_prov}") or get_api_key() or "")
+        self.txt_ocr_api_key.setText(get_api_key(f"api_key_{saved_prov}") or "")
         ocr_key_row.addWidget(self.txt_ocr_api_key)
         api_layout.addLayout(ocr_key_row)
 
@@ -789,7 +823,7 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         if prov in defaults:
             self._populate_model_combo(self.combo_ocr_model, defaults[prov], [])
         if hasattr(self, "txt_ocr_api_key"):
-            saved_key = get_api_key(f"api_key_{prov}") or get_api_key() or ""
+            saved_key = get_api_key(f"api_key_{prov}") or ""
             self.txt_ocr_api_key.setText(saved_key)
 
     def _on_seg_mode_selected(self, key: str) -> None:
@@ -831,9 +865,6 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         else:
             api_model = normalize_model_name(prov, raw_ocr_model)
         api_key = self.txt_ocr_api_key.text().strip() if (is_api and hasattr(self, "txt_ocr_api_key")) else ""
-
-        if is_api and api_key and prov != "local":
-            set_api_key(api_key, f"api_key_{prov}")
 
         return {
             "page_scope": self.combo_page_scope.currentData() or "all",
@@ -1147,7 +1178,7 @@ class AIOptionsWidget(BaseToolOptionsWidget):
         self.txt_tool_api_key.setEchoMode(QLineEdit.EchoMode.Password)
         self.txt_tool_api_key.setPlaceholderText("Cole sua chave aqui (salva de forma criptografada)")
         self.txt_tool_api_key.setClearButtonEnabled(True)
-        self.txt_tool_api_key.setText(get_api_key(f"api_key_{saved_prov}") or get_api_key() or "")
+        self.txt_tool_api_key.setText(get_api_key(f"api_key_{saved_prov}") or "")
         api_key_row.addWidget(self.txt_tool_api_key)
         api_layout.addLayout(api_key_row)
 
@@ -1244,7 +1275,7 @@ class AIOptionsWidget(BaseToolOptionsWidget):
         if prov in defaults:
             self._populate_model_combo(self.combo_tool_model, defaults[prov], [])
         if hasattr(self, "txt_tool_api_key"):
-            saved_key = get_api_key(f"api_key_{prov}") or get_api_key() or ""
+            saved_key = get_api_key(f"api_key_{prov}") or ""
             self.txt_tool_api_key.setText(saved_key)
 
     def get_options(self) -> Dict[str, Any]:
@@ -1262,9 +1293,6 @@ class AIOptionsWidget(BaseToolOptionsWidget):
         else:
             api_model = normalize_model_name(prov, raw_tool_model)
         api_key = self.txt_tool_api_key.text().strip() if (is_api and hasattr(self, "txt_tool_api_key")) else ""
-
-        if is_api and api_key and prov != "local":
-            set_api_key(api_key, f"api_key_{prov}")
 
         return {
             "scope": scope_val,

@@ -7,6 +7,7 @@ import os
 import re
 import time
 import logging
+import traceback
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Callable
 
@@ -149,12 +150,18 @@ class BatchProcessor:
                 if (not is_locked) and opts.get("ai_engine") == "api" and opts.get("mode") != "fast":
                     from src.engines.ocr.external_vlm_adapter import ExternalAPIOCRAdapter
                     from src.config.secrets import get_api_key
-                    p_type = opts.get("api_provider")
+                    p_type = opts.get("api_provider") or getattr(settings, "api_provider_type", "gemini")
                     m_name = opts.get("api_model")
-                    k_val = opts.get("api_key") or (get_api_key(f"api_key_{p_type}") if p_type else None) or get_api_key() or ""
+                    b_url = (
+                        opts.get("base_url")
+                        or opts.get("api_base_url")
+                        or (settings.api_base_url if p_type == getattr(settings, "api_provider_type", "gemini") else None)
+                    )
+                    k_val = opts.get("api_key") or (get_api_key(f"api_key_{p_type}") if p_type else None) or ""
                     vlm_adapter = ExternalAPIOCRAdapter(
                         provider_type=p_type,
                         model_name=m_name,
+                        base_url=b_url,
                         api_key=k_val,
                     )
                 OCREngine.generate_searchable_pdf(
@@ -169,18 +176,15 @@ class BatchProcessor:
             elif tool_id == "local-ai":
                 from src.config.settings import settings
                 is_locked = bool(getattr(settings, "strict_offline_lock", True))
-                is_api = (not is_locked) and (
-                    opts.get("ai_engine") == "api"
-                    or (opts.get("ai_engine") is None and getattr(settings, "ai_engine_type", "local") == "api")
-                )
+                is_api = (not is_locked) and (opts.get("ai_engine") == "api")
                 if is_api:
                     from src.config.secrets import get_api_key
                     from src.engines.providers.api_provider import ExternalAPIProvider
-                    import fitz
+                    import pymupdf as fitz
 
                     p_type = opts.get("api_provider") or settings.api_provider_type or "gemini"
                     m_name = opts.get("api_model") or settings.api_model_name or "gemini-2.5-flash"
-                    key = opts.get("api_key") or get_api_key(f"api_key_{p_type}") or get_api_key() or ""
+                    key = opts.get("api_key") or get_api_key(f"api_key_{p_type}") or ""
                     base_url = (
                         opts.get("base_url")
                         or opts.get("api_base_url")
@@ -192,12 +196,16 @@ class BatchProcessor:
                         api_key=key,
                         provider_type=p_type,
                     )
+                    from src.engines.ocr.preprocess import clamp_safe_dpi
+
                     sections = []
                     with PDFStructuralEngine.open_document_as_pdf(str(file_path)) as doc:
                         for page_idx in range(len(doc)):
                             if is_cancelled_fn and is_cancelled_fn():
                                 return {"file_path": str(file_path), "status": "CANCELLED", "details": "Cancelado", "duration_ms": 0}
-                            pix = doc[page_idx].get_pixmap(dpi=150)
+                            pg = doc[page_idx]
+                            safe_dpi = clamp_safe_dpi(pg.rect, 150)
+                            pix = pg.get_pixmap(dpi=safe_dpi, colorspace=fitz.csRGB, alpha=False)
                             txt = prov.transcribe_page(pix.tobytes("png"))
                             sections.append(f"## Folha {page_idx + 1}\n\n{txt}\n")
                     Path(output_file).write_text("\n---\n\n".join(sections), encoding="utf-8")
@@ -211,35 +219,24 @@ class BatchProcessor:
             elif tool_id == "tables":
                 table_method = opts.get("method") or opts.get("table_method", "lattice")
                 auto_sum = opts.get("add_total_sum") if "add_total_sum" in opts else opts.get("excel_auto_sum", True)
-                if hasattr(TableExtractor, "extract_tables_from_pdf") and hasattr(ExcelExporter, "export_tables_to_excel"):
-                    tables_result = TableExtractor.extract_tables_from_pdf(
-                        pdf_path=str(file_path),
-                        method=table_method,
-                    )
-                    ExcelExporter.export_tables_to_excel(
-                        tables_result=tables_result,
-                        output_path=str(output_file),
-                        auto_sum=auto_sum,
-                    )
-                else:
-                    all_grids = []
-                    with PDFStructuralEngine.open_document_as_pdf(str(file_path)) as doc:
-                        for page_idx in range(len(doc)):
-                            if is_cancelled_fn and is_cancelled_fn():
-                                return {"file_path": str(file_path), "status": "CANCELLED", "details": "Cancelado", "duration_ms": 0}
-                            all_grids.extend(
-                                TableExtractor.extract_tables(
-                                    doc[page_idx],
-                                    page_number=page_idx + 1,
-                                    method=table_method,
-                                )
+                all_grids = []
+                with PDFStructuralEngine.open_document_as_pdf(str(file_path)) as doc:
+                    for page_idx in range(len(doc)):
+                        if is_cancelled_fn and is_cancelled_fn():
+                            return {"file_path": str(file_path), "status": "CANCELLED", "details": "Cancelado", "duration_ms": 0}
+                        all_grids.extend(
+                            TableExtractor.extract_tables(
+                                doc[page_idx],
+                                page_number=page_idx + 1,
+                                method=table_method,
                             )
-                    if all_grids:
-                        ExcelExporter.export_grids_to_excel(
-                            all_grids,
-                            str(output_file),
-                            add_total_sum_row=auto_sum,
                         )
+                if all_grids:
+                    ExcelExporter.export_grids_to_excel(
+                        all_grids,
+                        str(output_file),
+                        add_total_sum_row=auto_sum,
+                    )
             elif tool_id == "auditner":
                 raw_types = opts.get("ner_types")
                 if raw_types is None:
@@ -262,10 +259,17 @@ class BatchProcessor:
                 "duration_ms": duration_ms,
             }
         except Exception as e:
-            logger.exception(f"Falha ao processar arquivo no lote: {file_path.name}")
+            try:
+                from src.engines.providers.api_provider import sanitize_error_message
+            except Exception:
+                sanitize_error_message = lambda msg, secret="": str(msg or "")
+            raw_secret = str(opts.get("api_key") or "")
+            safe_tb = sanitize_error_message(traceback.format_exc(), raw_secret)
+            safe_err = sanitize_error_message(str(e), raw_secret)
+            logger.error("Falha ao processar arquivo no lote (%s): %s\n%s", file_path.name, safe_err, safe_tb)
             return {
                 "file_path": str(file_path),
                 "status": "ERROR",
-                "details": str(e),
+                "details": safe_err,
                 "duration_ms": int((time.time() - start_t) * 1000),
             }
