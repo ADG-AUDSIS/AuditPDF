@@ -53,6 +53,7 @@ pip-wheel-metadata/
 # Empacotamento / PyInstaller (build portátil standalone)
 _internal/
 *.spec
+!packaging/*.spec
 *.manifest
 
 # Testes, cobertura, linters e relatórios
@@ -101,6 +102,9 @@ exports/
 .cursor/
 .windsurf/
 .gemini/
+.agents/skills/
+skills-lock.json
+scripts/benchmark_results.json
 *.swp
 *.swo
 *~

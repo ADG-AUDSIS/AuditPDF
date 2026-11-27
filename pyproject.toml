@@ -22,7 +22,6 @@ dependencies = [
     "pydantic>=2.7.0",
     "pydantic-settings>=2.2.0",
     "psutil>=5.9.0",
-    "python-docx>=1.1.0",
     "pillow>=10.0.0",
     "keyring>=24.0.0"
 ]
@@ -44,7 +43,7 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
-norecursedirs = ["Fiel_Conversor", "OCR-IA", "Stirling-PDF-3.1.0", "Pack CGM", "_internal", ".git", ".venv"]
+norecursedirs = ["Pack CGM", "_internal", ".git", ".venv", ".venv-build", "build", "dist"]
 markers = [
     "slow: testes que carregam o modelo VLM real (pesados)"
 ]

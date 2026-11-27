@@ -14,15 +14,19 @@ set "SYS_PY="
 :: Etapa 1 - Localizar Python 3.12+
 :: -----------------------------------------------------------------------------
 echo [1/6] Verificando instalacao do Python...
-python --version >nul 2>&1
+python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)" >nul 2>&1
 if not errorlevel 1 set "SYS_PY=python"
 if defined SYS_PY goto PYTHON_OK
 
-py -3 --version >nul 2>&1
+py -3.12 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)" >nul 2>&1
+if not errorlevel 1 set "SYS_PY=py -3.12"
+if defined SYS_PY goto PYTHON_OK
+
+py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)" >nul 2>&1
 if not errorlevel 1 set "SYS_PY=py -3"
 if defined SYS_PY goto PYTHON_OK
 
-echo [ERRO] Python nao foi encontrado no sistema.
+echo [ERRO] Python 3.12+ nao foi encontrado no sistema.
 echo Instale o Python 3.12+ pelo comando: winget install Python.Python.3.12
 echo e marque a opcao Add Python to PATH.
 echo.
@@ -93,18 +97,25 @@ if /i "%ARG1%"=="--gpu" set "LLAMA_MODE=vulkan"
 if /i "%ARG1%"=="--vulkan" set "LLAMA_MODE=vulkan"
 if /i "%ARG1%"=="--cuda" set "LLAMA_MODE=cuda"
 
+set "IS_MAINT_FLAG=0"
+if /i "%ARG1%"=="--reinstall" set "IS_MAINT_FLAG=1"
+if /i "%ARG1%"=="--cpu" set "IS_MAINT_FLAG=1"
+if /i "%ARG1%"=="--gpu" set "IS_MAINT_FLAG=1"
+if /i "%ARG1%"=="--vulkan" set "IS_MAINT_FLAG=1"
+if /i "%ARG1%"=="--cuda" set "IS_MAINT_FLAG=1"
+
 :: Descobre dinamicamente qualquer wheel local llama_cpp_python em resources\wheels\
 :: (executado antes dos desvios --reinstall/--gpu/--vulkan/--cuda para uso offline)
 set "LOCAL_LLAMA_WHL="
 for %%F in ("resources\wheels\llama_cpp_python-*.whl") do set "LOCAL_LLAMA_WHL=%%~fF"
 
 if /i "%ARG1%"=="--reinstall" goto DO_INSTALL
+if not exist ".venv\.installed" goto DO_INSTALL
 if /i "%ARG1%"=="--cpu" goto INSTALL_LLAMA_ONLY
 if /i "%ARG1%"=="--gpu" goto INSTALL_LLAMA_ONLY
 if /i "%ARG1%"=="--vulkan" goto INSTALL_LLAMA_ONLY
 if /i "%ARG1%"=="--cuda" goto INSTALL_LLAMA_ONLY
-if not exist ".venv\.installed" goto DO_INSTALL
-"%VENV_PY%" -c "import PySide6, fitz, cv2, pytesseract, openpyxl, pydantic, psutil, docx, llama_cpp" >nul 2>&1
+"%VENV_PY%" -c "import PySide6, fitz, cv2, pytesseract, openpyxl, pydantic, psutil, keyring, PIL" >nul 2>&1
 if errorlevel 1 goto DO_INSTALL
 
 :: Se o ambiente foi instalado antes com wheel CPU-only (sem escolha explicita --cpu) e ha Vulkan, migra 1x
@@ -149,7 +160,7 @@ goto CHECK_LLAMA
 
 :INSTALL_LLAMA_VULKAN_LOCAL
 echo [INFO] Instalando wheel local universal CPU + GPU Vulkan: %LOCAL_LLAMA_WHL%
-"%VENV_PY%" -m pip install --force-reinstall --upgrade-strategy only-if-needed "%LOCAL_LLAMA_WHL%"
+"%VENV_PY%" -m pip install --no-deps --no-index --force-reinstall "%LOCAL_LLAMA_WHL%"
 goto CHECK_LLAMA
 
 :INSTALL_LLAMA_CUDA
@@ -157,7 +168,7 @@ if exist ".venv\.llama_mode_cpu" del /q ".venv\.llama_mode_cpu" >nul 2>&1
 :: Detecta automaticamente o indice CUDA compativel com a compute capability da GPU NVIDIA
 set "CUDA_INDEX=%AUDITPDF_CUDA_INDEX%"
 if defined CUDA_INDEX goto CUDA_INDEX_READY
-for /f "usebackq delims=" %%C in (`"%VENV_PY%" -c "from src.utils.system_info import detect_gpu_hardware; cap=detect_gpu_hardware(True).get('compute_cap',''); v=float(cap) if cap else 0.0; print('cu130' if v>=7.5 else 'cu124')" 2^>nul`) do set "CUDA_INDEX=%%C"
+for /f "usebackq delims=" %%C in (`"%VENV_PY%" -c "import re; from src.utils.system_info import detect_gpu_hardware; cap=str(detect_gpu_hardware(True).get('compute_cap','') or '').strip(); m=re.match(r'^(\d+(?:\.\d+)?)', cap); v=float(m.group(1)) if m else 0.0; print('cu130' if v>=7.5 else 'cu124')" 2^>nul`) do set "CUDA_INDEX=%%C"
 :CUDA_INDEX_READY
 if not defined CUDA_INDEX set "CUDA_INDEX=cu124"
 echo [INFO] Instalando backend NVIDIA CUDA opcional (%CUDA_INDEX%)...
@@ -206,7 +217,11 @@ if /i "%ARG1%"=="--test" goto RUN_TESTS
 if /i "%ARG1%"=="--check" goto RUN_CHECK
 
 echo Abrindo AuditPDF...
-"%VENV_PY%" main.py
+if "%IS_MAINT_FLAG%"=="1" (
+    "%VENV_PY%" main.py
+) else (
+    "%VENV_PY%" main.py %*
+)
 if errorlevel 1 goto APP_ERR
 exit /b 0
 
