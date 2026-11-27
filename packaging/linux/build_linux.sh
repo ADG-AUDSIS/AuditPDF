@@ -75,16 +75,15 @@ for lang_file in por.traineddata eng.traineddata osd.traineddata; do
 done
 
 # Coleta apenas bibliotecas compartilhadas específicas necessárias ao Tesseract/Leptonica,
-# preservando libc/libm/libstdc++/libgcc/libpthread/drivers gráficos do sistema hospedeiro.
+# gravando cada biblioteca pelo seu SONAME exato ($1 do ldd) e preservando libs base do host.
 EXCLUDE_SO_REGEX='^(ld-linux|linux-vdso|libc\.so|libm\.so|libdl\.so|librt\.so|libpthread\.so|libresolv\.so|libgcc_s\.so|libstdc\+\+\.so|libz\.so|libuuid\.so|libexpat\.so|libGL|libEGL|libvulkan|libdrm|libX11|libxcb|libwayland|libfontconfig|libfreetype)'
-while IFS= read -r so_path; do
-    [[ -z "${so_path}" || ! -f "${so_path}" ]] && continue
-    so_name="$(basename "${so_path}")"
-    if [[ "${so_name}" =~ ${EXCLUDE_SO_REGEX} ]]; then
+while IFS='|' read -r soname so_path; do
+    [[ -z "${soname}" || -z "${so_path}" || ! -f "${so_path}" ]] && continue
+    if [[ "${soname}" =~ ${EXCLUDE_SO_REGEX} ]]; then
         continue
     fi
-    cp -L "${so_path}" "${TESS_STAGE}/lib/${so_name}"
-done < <(ldd "${TESS_BIN}" | awk '/=> \// {print $3}')
+    cp -L "${so_path}" "${TESS_STAGE}/lib/${soname}"
+done < <(ldd "${TESS_BIN}" | awk '/=> \// {print $1 "|" $3}')
 
 if command -v patchelf >/dev/null 2>&1; then
     patchelf --set-rpath '$ORIGIN/lib' "${TESS_STAGE}/tesseract"
