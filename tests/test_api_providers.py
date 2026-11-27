@@ -3,6 +3,7 @@ Testes automatizados para Provedores de IA Externa Multi-Modelo.
 Cobre: Google Gemini, OpenAI (GPT), Anthropic (Claude), Ollama e integrações com formulários e configurações.
 """
 import json
+import os
 import pytest
 import numpy as np
 from unittest.mock import patch, MagicMock
@@ -305,11 +306,17 @@ def test_api_key_persistence_and_retrieval(isolated_secrets):
     assert get_api_key("api_key_gemini") == "segredo_gemini"
     assert get_api_key("api_key_openai") == "segredo_openai"
 
-    # Limpa cache em memória e keyring para forçar leitura do cofre DPAPI real
+    # Limpa cache em memória para forçar leitura persistente via keyring (multiplataforma)
     secrets._IN_MEMORY_SECRETS.clear()
-    isolated_secrets.clear()
     assert get_api_key("api_key_gemini") == "segredo_gemini"
     assert get_api_key("api_key_openai") == "segredo_openai"
+
+    # No Windows, testa também a recuperação via cofre DPAPI real quando o keyring estiver vazio
+    if os.name == "nt":
+        secrets._IN_MEMORY_SECRETS.clear()
+        isolated_secrets.clear()
+        assert get_api_key("api_key_gemini") == "segredo_gemini"
+        assert get_api_key("api_key_openai") == "segredo_openai"
 
     # Deletar chave específica de um provedor não apaga chave de outro provedor nem a padrão
     delete_api_key("api_key_openai")

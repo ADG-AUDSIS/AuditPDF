@@ -136,11 +136,25 @@ class TestVlmImageEncoding:
 class TestVLMSessionAndMemory:
     """Valida guardrails de memória RAM e reserva dinâmica do modelo no MemoryGovernor."""
 
-    def test_vlm_session_insufficient_ram_raises_vlm_unavailable(self, monkeypatch):
+    def test_vlm_session_insufficient_ram_raises_vlm_unavailable(self, tmp_path, monkeypatch):
         """Quando a RAM livre do sistema é inferior ao requisito (5120 MB), levanta VLMUnavailableError."""
+        import sys
+        import types
+
+        fake_model = tmp_path / "model.gguf"
+        fake_mmproj = tmp_path / "model-mmproj.gguf"
+        for f in (fake_model, fake_mmproj):
+            f.write_bytes(b"GGUF\x03\x00\x00\x00" + b"\x00" * 32)
+
+        monkeypatch.setitem(sys.modules, "llama_cpp", types.SimpleNamespace())
         monkeypatch.setattr(MemoryGovernor, "get_available_system_ram_mb", lambda: 2048.0)
 
-        session = VLMSession(min_free_ram_mb=5120, require_available_ram=True)
+        session = VLMSession(
+            model_path=fake_model,
+            mmproj_path=fake_mmproj,
+            min_free_ram_mb=5120,
+            require_available_ram=True,
+        )
         with pytest.raises(VLMUnavailableError) as exc_info:
             session.__enter__()
 
