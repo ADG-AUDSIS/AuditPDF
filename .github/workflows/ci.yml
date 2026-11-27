@@ -49,5 +49,5 @@ jobs:
 
       - name: Executar suíte rápida de testes
         env:
-          QT_QPA_PLATFORM: ${{ runner.os == 'Linux' && 'offscreen' || '' }}
+          QT_QPA_PLATFORM: offscreen
         run: python -m pytest -m "not slow" -q

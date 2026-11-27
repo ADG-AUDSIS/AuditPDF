@@ -56,6 +56,8 @@ jobs:
 
       - name: Executar testes rápidos (Windows)
         shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: .venv\Scripts\python.exe -m pytest -m "not slow" -q
 
       - name: Gerar instalador Windows Online (.exe)

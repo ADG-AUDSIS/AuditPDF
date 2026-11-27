@@ -1,3 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 AUDSIS-ADG-SUBAC-Controladoria Geral do Município | Prefeitura da Cidade do Rio de Janeiro
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 """
 Testes automatizados de UI e UX da Fase 5C do AuditPDF.
 Valida o novo catálogo enxuto de 4 ferramentas, integridade visual de BrandMark e NavRail,
@@ -56,6 +72,7 @@ def test_catalogue_has_exactly_3_tools(qapp):
     """
     win = MainWindow()
     try:
+        win.resize(1366, 840)
         win.show()
         qapp.processEvents()
 
@@ -94,6 +111,7 @@ def test_brand_mark_geometry_and_nav_rail_no_clipping(qapp):
     """
     win = MainWindow()
     try:
+        win.resize(1366, 840)
         win.show()
         qapp.processEvents()
 
@@ -137,6 +155,7 @@ def test_drawers_no_unscoped_stylesheet_and_combobox_visible(qapp):
     """
     win = MainWindow()
     try:
+        win.resize(1366, 840)
         win.show()
         qapp.processEvents()
 
@@ -262,6 +281,7 @@ def test_empty_stage_no_logo_overlap_and_no_inst_label(qapp):
 
     win = MainWindow()
     try:
+        win.resize(1366, 840)
         win.show()
         qapp.processEvents()
 
@@ -398,6 +418,7 @@ def test_library_sidebar_remove_file(tmp_path, qapp):
 
     win = MainWindow()
     try:
+        win.resize(1366, 840)
         win.show()
         qapp.processEvents()
 
@@ -477,6 +498,7 @@ def test_searchable_pdf_viewer_selection_copy_and_ctrl_f(tmp_path, qapp):
 
     win = MainWindow()
     try:
+        win.resize(1366, 840)
         win.show()
         qapp.processEvents()
         win.load_pdf_file(str(pdf_path))
@@ -644,6 +666,7 @@ def test_ocr_and_ai_page_selection_and_partial_export(tmp_path, qapp, monkeypatc
     # 4. Integração com MainWindow._run_ocr_task e MainWindow._run_ai_task
     win = MainWindow()
     try:
+        win.resize(1366, 840)
         win.show()
         qapp.processEvents()
         win.load_pdf_file(str(pdf_3p))
@@ -787,6 +810,7 @@ def test_nuextract3_ui_controls_settings_migration_and_e2e_wiring(tmp_path, qapp
 
     win = MainWindow()
     try:
+        win.resize(1366, 840)
         win.show()
         qapp.processEvents()
         win.load_pdf_file(str(pdf_test))
@@ -890,6 +914,7 @@ def test_stage_viewport_top_bar_and_dropzone_layout(qapp):
 
     win = MainWindow()
     try:
+        win.resize(1366, 840)
         win.show()
         qapp.processEvents()
 
@@ -1297,6 +1322,7 @@ def test_bento_main_window_integration(tmp_path, qapp):
 
     win = MainWindow()
     try:
+        win.resize(1366, 840)
         win.show()
         qapp.processEvents()
 
@@ -1376,6 +1402,7 @@ def test_ui_ux_refinements(qapp):
 
     win = MainWindow()
     try:
+        win.resize(1366, 840)
         win.show()
         qapp.processEvents()
 
@@ -1439,6 +1466,7 @@ def test_image_open_ocr_workflow_and_auditlog_time_unit(tmp_path, qapp, monkeypa
 
     win = MainWindow()
     try:
+        win.resize(1366, 840)
         win.show()
         qapp.processEvents()
 
