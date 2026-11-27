@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal, QSize
 
+from src.config.constants import RAM_HARD_LIMIT_MB
 from src.config.settings import settings
 from src.ui.components.icon_provider import IconProvider
 
@@ -45,8 +46,9 @@ class ProgressModal(QDialog):
         title_lbl.setProperty("class", "ModalTitle")
         layout.addWidget(title_lbl)
 
-        # 2. Descrição do Lote Atual
+        # 2. Descrição do Lote Atual (PlainText evita interpretação HTML de nomes de arquivos)
         self.lbl_batch_status = QLabel(f"Iniciando processamento de {self.total_pages} folhas...")
+        self.lbl_batch_status.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_batch_status.setWordWrap(True)
         self.lbl_batch_status.setProperty("class", "ModalSub")
         layout.addWidget(self.lbl_batch_status)
@@ -74,7 +76,7 @@ class ProgressModal(QDialog):
         self.lbl_speed_eta.setProperty("class", "ModalMetrics")
         metrics_layout.addWidget(self.lbl_speed_eta)
 
-        self.lbl_ram = QLabel("• Memória RAM em uso: Calculando... (Teto de 2.000 MB)")
+        self.lbl_ram = QLabel(f"• Memória RAM em uso: Calculando... (Teto de {RAM_HARD_LIMIT_MB:,} MB)".replace(",", "."))
         self.lbl_ram.setProperty("class", "ModalRamOk")
         self.lbl_ram.setProperty("ramState", "ok")
         metrics_layout.addWidget(self.lbl_ram)
@@ -86,12 +88,7 @@ class ProgressModal(QDialog):
         btn_layout = QHBoxLayout()
         btn_layout.setSpacing(10)
 
-        is_dark = getattr(settings, "theme", "light") == "dark"
-        fg_color = "#f1f5f9" if is_dark else "#293241"
-        danger_color = "#f87171" if is_dark else "#b91c1c"
-
         self.btn_pause = QPushButton(" Pausar")
-        self.btn_pause.setIcon(IconProvider.get_icon("pause", color=fg_color, size=14))
         self.btn_pause.setIconSize(QSize(14, 14))
         self.btn_pause.setMinimumHeight(34)
         self.btn_pause.setCursor(Qt.PointingHandCursor)
@@ -101,7 +98,6 @@ class ProgressModal(QDialog):
         self.btn_cancel = QPushButton(" Parar")
         self.btn_cancel.setObjectName("btn-telemetry-cancel")
         self.btn_cancel.setProperty("class", "ModalBtnDanger")
-        self.btn_cancel.setIcon(IconProvider.get_icon("square", color=danger_color, size=13))
         self.btn_cancel.setIconSize(QSize(13, 13))
         self.btn_cancel.setMinimumHeight(34)
         self.btn_cancel.setCursor(Qt.PointingHandCursor)
@@ -109,22 +105,35 @@ class ProgressModal(QDialog):
         btn_layout.addWidget(self.btn_cancel, 1)
 
         layout.addLayout(btn_layout)
+        self.update_theme_icons(getattr(settings, "theme", "light"))
+
+    def update_theme_icons(self, theme_name: str = "light") -> None:
+        """Atualiza ícones dos botões de controle conforme o tema ativo."""
+        is_dark = str(theme_name or "").strip().lower() == "dark"
+        fg_color = "#f1f5f9" if is_dark else "#293241"
+        danger_color = "#f87171" if is_dark else "#b91c1c"
+        pause_icon = "play" if self.is_paused else "pause"
+        if hasattr(self, "btn_pause"):
+            self.btn_pause.setIcon(IconProvider.get_icon(pause_icon, color=fg_color, size=14))
+        if hasattr(self, "btn_cancel"):
+            self.btn_cancel.setIcon(IconProvider.get_icon("square", color=danger_color, size=13))
 
     def update_progress(self, current: int, total: int, message: str) -> None:
-        safe_total = max(1, total)
+        safe_total = max(1, int(total))
+        safe_current = max(0, min(int(current), safe_total))
         self.progress_bar.setMaximum(safe_total)
-        self.progress_bar.setValue(min(current, safe_total))
-        percent = int((current / safe_total) * 100) if total > 0 else 0
+        self.progress_bar.setValue(safe_current)
+        percent = int((safe_current / safe_total) * 100) if total > 0 else 0
         self.lbl_batch_status.setText(f"{message} ({percent}%)")
 
     def update_metrics(self, pages_per_min: float, ram_mb: float, eta_str: str) -> None:
         self.lbl_speed_eta.setText(f"• Velocidade: {pages_per_min} pgs/min | Tempo Restante: {eta_str}")
-        warn = ram_mb > 1600
+        warn = ram_mb > int(RAM_HARD_LIMIT_MB * 0.8)
         if warn:
-            self.lbl_ram.setText(f"• Memória RAM em uso: {ram_mb} MB (Aviso: Próximo ao limite)")
+            self.lbl_ram.setText(f"• Memória RAM em uso: {ram_mb} MB (Aviso: Próximo ao teto de {RAM_HARD_LIMIT_MB} MB)")
             self.lbl_ram.setProperty("class", "ModalRamWarn")
         else:
-            self.lbl_ram.setText(f"• Memória RAM em uso: {ram_mb} MB (Operando dentro do teto RNF03)")
+            self.lbl_ram.setText(f"• Memória RAM em uso: {ram_mb} MB (Teto de {RAM_HARD_LIMIT_MB} MB)")
             self.lbl_ram.setProperty("class", "ModalRamOk")
 
         self.lbl_ram.setProperty("ramState", "warn" if warn else "ok")

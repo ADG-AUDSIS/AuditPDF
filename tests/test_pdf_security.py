@@ -4,7 +4,6 @@ Cobre detecção de senhas, permissões, documentos corrompidos e renderização
 """
 import pytest
 import pymupdf as fitz
-from pathlib import Path
 from PySide6.QtGui import QImage
 
 from src.engines.pdf_structural import PDFStructuralEngine, PdfAccessStatus

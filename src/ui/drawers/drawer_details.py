@@ -46,30 +46,16 @@ class DrawerDetails(QWidget):
         self.btn_back.setCursor(Qt.PointingHandCursor)
         self.btn_back.clicked.connect(self.back_clicked.emit)
         top_bar.addWidget(self.btn_back, 0, Qt.AlignmentFlag.AlignLeft)
-
         top_bar.addStretch(1)
-
-        # Badge mantido para compatibilidade de testes mas oculto conforme Image 1
-        self.badge_cat = QLabel("Recomendado", self)
-        self.badge_cat.setProperty("class", "BadgeOrange")
-        self.badge_cat.setVisible(False)
-        top_bar.addWidget(self.badge_cat)
 
         layout.addLayout(top_bar)
 
-        # 2. Cabeçalho da Ferramenta (Título Hepta Slab e Subtítulo limpos, conforme Image 1)
+        # 2. Cabeçalho da Ferramenta (Título Hepta Slab e Subtítulo limpos)
         self.header_frame = QFrame(self)
         self.header_frame.setObjectName("DrawerHeaderFrame")
         h_layout = QVBoxLayout(self.header_frame)
         h_layout.setContentsMargins(0, 4, 0, 4)
         h_layout.setSpacing(2)
-
-        # Ícone temático mantido para compatibilidade mas oculto conforme Image 1
-        self.tool_icon_lbl = QLabel(self.header_frame)
-        self.tool_icon_lbl.setProperty("class", "ToolCardIconBox")
-        self.tool_icon_lbl.setFixedSize(34, 34)
-        self.tool_icon_lbl.setAlignment(Qt.AlignCenter)
-        self.tool_icon_lbl.setVisible(False)
 
         self.lbl_title = QLabel("NOME DA FERRAMENTA", self.header_frame)
         self.lbl_title.setObjectName("DrawerToolTitle")
@@ -153,48 +139,25 @@ class DrawerDetails(QWidget):
         self.btn_execute.setMinimumHeight(36)
         self.btn_execute.clicked.connect(self._on_execute_clicked)
 
-        # Botão reset mantido para compatibilidade mas oculto conforme Image 1
-        self.btn_reset = QPushButton("Restaurar configurações padrão", footer_frame)
-        self.btn_reset.setObjectName("BtnDrawerReset")
-        self.btn_reset.setVisible(False)
-        self.btn_reset.clicked.connect(self._on_reset_clicked)
-
         f_layout.addStretch(1)
         f_layout.addWidget(self.btn_cancel)
         f_layout.addWidget(self.btn_execute)
 
         layout.addWidget(footer_frame)
 
-    def load_tool(self, tool_id: str) -> None:
+    def load_tool(self, tool_id: str) -> bool:
         """Carrega dados e opções da ferramenta selecionada."""
-        self.current_tool_id = tool_id
         tool_data = TOOLS_CATALOG.get(tool_id)
         if not tool_data:
-            return
+            return False
+        self.current_tool_id = tool_id
+        self.fallback_output_edit.clear()
 
         self.lbl_title.setText(tool_data["name"].upper())
         self.lbl_desc.setText(tool_data["desc"])
-        self.badge_cat.setText(tool_data["category"])
         self._default_btn_label = " Executar Tarefa"
         self.btn_execute.setText(self._default_btn_label)
         self.btn_execute.setEnabled(True)
-
-        icon_color_map = {
-            "ocr": "#fc814a",
-            "local-ai": "#3d5a80",
-            "tables": "#15803d",
-            "auditner": "#d97706",
-        }
-        icon_color = icon_color_map.get(tool_id, "#3d5a80")
-        icon_name = tool_data.get("icon", "sliders")
-        self.tool_icon_lbl.setPixmap(IconProvider.get_pixmap(icon_name, color=icon_color, size=20))
-
-        if tool_data["category"] == "Recomendado" or tool_id == "ocr":
-            self.badge_cat.setProperty("class", "BadgeOrange")
-        else:
-            self.badge_cat.setProperty("class", "BadgeVersion")
-        self.badge_cat.style().unpolish(self.badge_cat)
-        self.badge_cat.style().polish(self.badge_cat)
 
         # Remove opções anteriores do container sem destruir o fallback_output_frame
         while self.options_layout.count():
@@ -221,12 +184,16 @@ class DrawerDetails(QWidget):
 
         self.options_layout.addStretch(1)
         self.update_theme_icons(getattr(settings, "theme", "light"))
+        return True
 
     def update_theme_icons(self, theme_name: str = "light") -> None:
-        """Atualiza cores dos ícones de pasta da gaveta conforme o tema ativo."""
-        folder_color = "#f1f5f9" if theme_name == "dark" else "#293241"
+        """Atualiza cores dos ícones de pasta e ação da gaveta conforme o tema ativo."""
+        is_dark = str(theme_name or "").strip().lower() == "dark"
+        folder_color = "#f1f5f9" if is_dark else "#293241"
         if hasattr(self, "btn_fallback_browse"):
             self.btn_fallback_browse.setIcon(IconProvider.get_icon("folder-open", color=folder_color, size=16))
+        if hasattr(self, "btn_execute"):
+            self.btn_execute.setIcon(IconProvider.get_icon("play", color="#ffffff", size=13))
         if self.options_widget is not None and hasattr(self.options_widget, "btn_browse_output"):
             self.options_widget.btn_browse_output.setIcon(
                 IconProvider.get_icon("folder-open", color=folder_color, size=16)
@@ -236,7 +203,6 @@ class DrawerDetails(QWidget):
         """Desabilita temporariamente os botões durante operações para prevenir múltiplos cliques."""
         self.btn_execute.setEnabled(not is_running)
         self.btn_cancel.setEnabled(not is_running)
-        self.btn_reset.setEnabled(not is_running)
         if is_running:
             self.btn_execute.setText(" Processando...")
         else:
@@ -246,11 +212,6 @@ class DrawerDetails(QWidget):
         chosen = QFileDialog.getExistingDirectory(self, "Escolher pasta de destino")
         if chosen:
             self.fallback_output_edit.setText(chosen)
-
-    def _on_reset_clicked(self) -> None:
-        if self.options_widget is not None:
-            self.options_widget.reset_options()
-        self.fallback_output_edit.clear()
 
     def _on_execute_clicked(self) -> None:
         if not self.current_tool_id or not self.btn_execute.isEnabled():

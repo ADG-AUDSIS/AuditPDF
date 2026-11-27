@@ -9,24 +9,24 @@ import time
 import threading
 import uuid
 import logging
+import zlib
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 logger = logging.getLogger("AuditPDF.AtomicIO")
 
-_LOCKS_GUARD = threading.Lock()
-_PATH_LOCKS: Dict[str, threading.Lock] = {}
+_PATH_LOCK_STRIPES = tuple(threading.Lock() for _ in range(128))
 
 
 def _get_path_lock(target: Path) -> threading.Lock:
-    """Retorna lock por caminho de destino para serializar os.replace concorrentes no Windows."""
-    key = str(target.resolve()) if target.parent.exists() else str(target)
-    with _LOCKS_GUARD:
-        lock = _PATH_LOCKS.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _PATH_LOCKS[key] = lock
-        return lock
+    """Retorna lock por caminho normalizado (striping fixo) para serializar os.replace concorrentes."""
+    try:
+        resolved = str(target.resolve())
+    except Exception:
+        resolved = os.path.abspath(str(target))
+    key = os.path.normcase(resolved)
+    stripe_idx = zlib.crc32(key.encode("utf-8", errors="replace")) % len(_PATH_LOCK_STRIPES)
+    return _PATH_LOCK_STRIPES[stripe_idx]
 
 
 def write_bytes_atomic(file_path: Path, data: bytes) -> None:

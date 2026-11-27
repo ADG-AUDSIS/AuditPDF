@@ -3,10 +3,8 @@ Testes unitários para guardas anti-alucinação e validação de OCR (guards.py
 AuditPDF - CGM-Rio.
 """
 import numpy as np
-import pytest
 
 from src.engines.ocr.guards import (
-    compute_text_similarity,
     evaluate_vlm_block_transcription,
     truncate_repetition_loops,
     validate_orphan_region_ink,
@@ -163,6 +161,37 @@ class TestOcrGuardsBlockEvaluation:
         assert result.reason == "accepted_orphan"
         assert result.final_text == vlm_text
 
+    def test_accept_handwritten_and_trust_vlm_bypass_tesseract_veto(self):
+        """Blocos manuscritos (mesmo com conf >= 70) e trust_vlm=True aceitam texto completo do VLM sem veto do Tesseract."""
+        noisy_hand_block = self._build_block(
+            [("nove", 76.0), ("a", 78.0), ("SIAM", 74.0), ("por", 75.0), ("difícil", 77.0)],
+            label="manuscrito",
+            is_orphan=False,
+        )
+        full_vlm_hand = (
+            "Maior risco envolve o SIAM por dificuldades de manutenção e atualização "
+            "impedindo cadastro de novas restrições e contendo erros, falta a tratamentos;"
+        )
+        res_hand = evaluate_vlm_block_transcription(noisy_hand_block, full_vlm_hand)
+        assert res_hand.accepted is True
+        assert res_hand.reason == "accepted_orphan"
+        assert res_hand.final_text == full_vlm_hand
+
+        printed_block = self._build_block([("paio", 78.0), ("dados", 79.0)], label="impresso")
+        res_trust = evaluate_vlm_block_transcription(
+            printed_block,
+            "Compendário de divórcios e IPTU, com riscos em 50%(aproximadamente) do total de contribuintes",
+            trust_vlm=True,
+        )
+        assert res_trust.accepted is True
+        assert res_trust.reason == "accepted_trust_vlm"
+
+        # Recusa conversacional e [ilegível] continuam bloqueados mesmo com trust_vlm=True
+        assert evaluate_vlm_block_transcription(printed_block, "[ilegível]", trust_vlm=True).accepted is False
+        assert evaluate_vlm_block_transcription(
+            printed_block, "Desculpe, não consigo ler esta imagem.", trust_vlm=True
+        ).accepted is False
+
 
 class TestOcrGuardsInkValidation:
     """Valida verificação de tinta física via Otsu em recortes órfãos."""
@@ -198,3 +227,42 @@ class TestOcrGuardsInkValidation:
         is_valid, _, reason = validate_orphan_region_ink(empty_crop)
         assert is_valid is False
         assert reason == "empty_image_crop"
+
+    def test_guards_edge_cases_repeats_ngrams_refusals_and_noisy_blank(self):
+        """Cobre max_repeats <= 0 (piso 1), n-gramas > 5, recusas do VLM e ruído leve de scanner em folha branca."""
+        from src.engines.ocr.guards import truncate_repetition_loops
+
+        # 1. max_repeats <= 0 aplica piso seguro igual a 1 sem loop infinito ou falha
+        out0, trunc0 = truncate_repetition_loops("ok ok ok", max_repeats=0)
+        assert trunc0 is True
+        assert out0 == "ok"
+
+        # 2. Loop de 6-grama (> 5 palavras) deve ser truncado
+        phrase6 = "Auditoria da Controladoria Geral do Rio"
+        loop_text = " ".join([phrase6] * 5)
+        truncated, was_trunc = truncate_repetition_loops(loop_text, max_repeats=3)
+        assert was_trunc is True
+        assert truncated.count("Auditoria da Controladoria Geral do Rio") <= 3
+
+        # 3. Frases de recusa em bloco com Tesseract confiante são rejeitadas
+        block = OcrBlock(
+            block_id=7,
+            lines=[
+                OcrLine(
+                    words=[OcrWord(text="Despacho", bbox=BBox(10, 10, 120, 30), confidence=92.0)],
+                    bbox=BBox(10, 10, 120, 30),
+                )
+            ],
+            bbox=BBox(10, 10, 120, 30),
+            label="impresso",
+            is_orphan=False,
+        )
+        refusal_res = evaluate_vlm_block_transcription(block, "Desculpe, não posso ajudar com isso.")
+        assert refusal_res.accepted is False
+
+        # 4. Fundo claro com leve ruído de digitalização (std ~ 3) deve ser rejeitado como sem tinta
+        rng = np.random.default_rng(42)
+        noisy_white = np.clip(250 + rng.normal(0, 3, size=(80, 200, 3)), 0, 255).astype(np.uint8)
+        is_valid, _, reason = validate_orphan_region_ink(noisy_white, min_ink_ratio=0.01)
+        assert is_valid is False
+        assert reason == "insufficient_ink"

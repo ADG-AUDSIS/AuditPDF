@@ -2,7 +2,6 @@
 Testes de estresse e conformidade com limites de memória RAM (< 2,0 GB).
 Garante conformidade com SAD v1.0 / RNF03 / RF06.
 """
-import pytest
 from src.core.chunk_streamer import ChunkStreamer
 from src.core.memory_governor import MemoryGovernor
 from src.config.constants import RAM_HARD_LIMIT_MB
@@ -54,7 +53,14 @@ class TestMemoryLimits:
 
         MemoryGovernor.reserve_model_mb(3800.0)
         budget = MemoryGovernor.get_adaptive_budget_mb()
-        assert budget >= float(RAM_HARD_LIMIT_MB) + 3800.0
-        assert budget >= 16384.0 * 0.80 - 1.0
+        assert budget == round(float(RAM_HARD_LIMIT_MB) + 3800.0, 1)
+        assert budget <= 16384.0 * 0.80
+
+        # Em host de 8 GB com reserva alta (6 GB), aplica teto estrito de 80% da RAM física
+        monkeypatch.setattr(MemoryGovernor, "get_system_total_ram_mb", lambda: 8192.0)
+        MemoryGovernor.reserve_model_mb(6000.0)
+        budget_8gb = MemoryGovernor.get_adaptive_budget_mb()
+        assert budget_8gb == round(8192.0 * 0.80, 1)
+
         MemoryGovernor.release_model()
         assert MemoryGovernor.get_reserved_model_mb() == 0.0

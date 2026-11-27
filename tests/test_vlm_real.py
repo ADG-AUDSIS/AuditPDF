@@ -15,10 +15,6 @@ from src.engines.local_ai_engine import VLMSession
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(
-    not VLMSession.check_availability()["available"],
-    reason="Modelo VLM local ou RAM livre indisponível",
-)
 class TestVlmRealInference:
     """Valida a inferência real do modelo multimodal local sobre recorte documental."""
 
@@ -28,6 +24,9 @@ class TestVlmRealInference:
         instancia uma sessão real VLMSession, transcreve o recorte
         e verifica que 'CGM' ou '2026' está contido na saída.
         """
+        avail = VLMSession.check_availability()
+        if not avail.get("available", False):
+            pytest.skip(avail.get("reason") or "Modelo VLM local ou RAM livre indisponível")
         img = Image.new("RGB", (500, 120), color="white")
         draw = ImageDraw.Draw(img)
 

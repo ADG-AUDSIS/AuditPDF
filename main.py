@@ -3,7 +3,6 @@ Ponto de Entrada Principal (Entry Point) do AuditPDF.
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
 import sys
-import os
 import logging
 import traceback
 from logging.handlers import RotatingFileHandler
@@ -11,33 +10,50 @@ from pathlib import Path
 
 from typing import Optional
 from PySide6.QtWidgets import QApplication, QMessageBox
-from PySide6.QtCore import Qt, QThread
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtCore import QThread
 
-from src.config.constants import APP_NAME, APP_VERSION, FONTS_DIR, ICONS_DIR, LOGS_DIR, PACK_CGM_DIR, STYLES_DIR
+from src.config.constants import (
+    APP_NAME,
+    APP_VERSION,
+    LOGS_DIR,
+    configure_tesseract_runtime,
+    ensure_app_dirs,
+    is_image_file,
+)
 from src.core.single_instance import SingleInstanceGuard
 from src.db.schema import initialize_database
 from src.db.seed import seed_database
 from src.ui.main_window import MainWindow
 from src.ui.components.icon_provider import IconProvider
-from src.ui.theme import load_application_fonts, get_theme_stylesheet, DESIGN_TOKENS
+from src.ui.theme import load_application_fonts, get_theme_stylesheet
 
 # Configuração de Logs Locais com rotação (RNF01 / RNF06 - sem telemetria externa)
 LOG_FILE = LOGS_DIR / "auditpdf.log"
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] (%(name)s) %(message)s",
-    handlers=[
-        RotatingFileHandler(str(LOG_FILE), maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8"),
-        logging.StreamHandler(sys.stdout)
-    ]
-)
 logger = logging.getLogger("AuditPDF.Main")
+_SUPPORTED_OPEN_SUFFIXES = (".pdf", ".md", ".markdown")
 
-def load_cgm_fonts() -> None:
-    """Registra as famílias tipográficas institucionais oficiais da CGM-Rio no QFontDatabase."""
-    load_application_fonts()
 
+def _is_supported_open_file(path: Path) -> bool:
+    """Retorna True se o caminho apontar para arquivo suportado (PDF, imagem ou Markdown)."""
+    return path.is_file() and (
+        path.suffix.lower() in _SUPPORTED_OPEN_SUFFIXES or is_image_file(path)
+    )
+
+
+def configure_logging() -> None:
+    """Configura logging local rotativo apenas na instância principal e protege ausência de console."""
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    handlers: list[logging.Handler] = [
+        RotatingFileHandler(str(LOG_FILE), maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8")
+    ]
+    if sys.stdout is not None:
+        handlers.append(logging.StreamHandler(sys.stdout))
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] (%(name)s) %(message)s",
+        handlers=handlers,
+        force=True,
+    )
 
 def load_stylesheet() -> str:
     """Carrega o QSS e resolve seus tokens de design para valores Qt."""
@@ -75,6 +91,15 @@ def excepthook(exc_type, exc_value, exc_traceback):
 
 def main():
     sys.excepthook = excepthook
+    ensure_app_dirs()
+    configure_tesseract_runtime()
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(f"CGM-Rio.AuditPDF.{APP_VERSION}")
+        except Exception:
+            pass
 
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
@@ -90,14 +115,14 @@ def main():
             window.raise_()
             if message and message != "ACTIVATE":
                 p = Path(message)
-                if p.is_file() and p.suffix.lower() == ".pdf":
+                if _is_supported_open_file(p):
                     window.load_pdf_file(str(p.resolve()))
 
     guard = SingleInstanceGuard()
     if not guard.try_acquire(handle_instance_message):
-        logger.info("Outra instância já está em execução. Trazendo para o foco.")
         sys.exit(0)
 
+    configure_logging()
     app.aboutToQuit.connect(guard.release)
 
     logger.info(f"Iniciando {APP_NAME} v{APP_VERSION}...")
@@ -112,7 +137,7 @@ def main():
         sys.exit(1)
 
     # 1. Carrega fontes corporativas da CGM (Barlow Semi Condensed e Hepta Slab)
-    load_cgm_fonts()
+    load_application_fonts()
 
     # 2. Define o ícone oficial da aplicação (Losango vetorial AuditPDF)
     app_icon = IconProvider.get_diamond_logo_icon(size=64)
@@ -127,11 +152,11 @@ def main():
     window.setWindowIcon(app_icon)
     window.show()
 
-    # Carrega arquivo PDF se passado como argumento na primeira execução
+    # Carrega documento suportado (PDF, imagem ou Markdown) se passado como argumento
     for arg in sys.argv[1:]:
         if not arg.startswith("-"):
             arg_p = Path(arg)
-            if arg_p.is_file() and arg_p.suffix.lower() == ".pdf":
+            if _is_supported_open_file(arg_p):
                 window.load_pdf_file(str(arg_p.resolve()))
                 break
 

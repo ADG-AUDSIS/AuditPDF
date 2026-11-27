@@ -2,11 +2,10 @@
 Testes unitários automatizados para o CheckpointManager e Retomada Atômica.
 Verifica persistência atômica com fsync, recuperação de estado de job e limpeza.
 """
-import pytest
 from pathlib import Path
 
 from src.core.checkpoint_manager import CheckpointManager
-from src.utils.atomic_io import write_json_atomic, write_text_atomic
+from src.utils.atomic_io import write_json_atomic
 
 
 def test_atomic_io_write(tmp_path):
@@ -26,7 +25,7 @@ def test_checkpoint_job_lifecycle(tmp_path):
     input_doc = tmp_path / "processo.pdf"
     input_doc.write_bytes(b"%PDF-1.4 mock")
 
-    partial_pdf = tmp_path / "partial.pdf"
+    partial_pdf = CheckpointManager.get_job_dir(doc_hash) / "partial.pdf"
     partial_pdf.write_bytes(b"%PDF-1.4 partial content with valid bytes")
 
     # 1. Grava estado do job
@@ -145,3 +144,75 @@ def test_hybrid_pipeline_resume_no_duplicate_pages_and_preserves_markdown(tmp_pa
     assert "Texto transcrito folha 2" in md_text
     assert "# Folha 3" in md_text
     assert "Texto transcrito folha 3" in md_text
+
+
+def test_checkpoint_resume_injects_real_searchable_text_layer(tmp_path, monkeypatch):
+    """
+    Valida retomada do pipeline real (process_single_page -> inject_text_layer) gerando
+    camada de texto pesquisável extraível via PyMuPDF após interrupção na página 1.
+    """
+    import pymupdf as fitz
+    from PIL import Image, ImageDraw
+    from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrWord
+    from src.engines.ocr.pipeline import HybridOcrPipeline
+    from src.utils.hasher import compute_file_sha256
+
+    in_pdf = tmp_path / "scan_2p.pdf"
+    out_pdf = tmp_path / "scan_2p_ocr.pdf"
+    doc = fitz.open()
+    for idx in (1, 2):
+        page = doc.new_page(width=595, height=842)
+        im = Image.new("RGB", (600, 800), "white")
+        ImageDraw.Draw(im).text((40, 60), f"Auditoria CGM Folha {idx}", fill="black")
+        img_file = tmp_path / f"p{idx}.png"
+        im.save(str(img_file))
+        page.insert_image(page.rect, filename=str(img_file))
+    doc.save(str(in_pdf))
+    doc.close()
+
+    doc_hash = compute_file_sha256(str(in_pdf))
+    CheckpointManager.clear_job(doc_hash)
+
+    call_idx = {"n": 0}
+
+    def fake_tesseract_layout(rgb, lang="por"):
+        call_idx["n"] += 1
+        token = "RegistroUm" if call_idx["n"] == 1 else "RegistroDois"
+        w = OcrWord(text=token, bbox=BBox(40, 40, 220, 80), confidence=92.0)
+        line = OcrLine(words=[w], bbox=w.bbox)
+        return [OcrBlock(block_id=1, lines=[line], bbox=w.bbox)]
+
+    monkeypatch.setattr("src.engines.ocr.pipeline.extract_tesseract_layout", fake_tesseract_layout)
+
+    class CancelAfterFirstWorker:
+        def __init__(self):
+            self.is_cancelled = False
+
+        def check_pause(self):
+            pass
+
+        def emit_progress(self, current, total, message):
+            if current >= 1:
+                self.is_cancelled = True
+
+        def emit_finished(self, ok, msg):
+            pass
+
+    res1 = HybridOcrPipeline(mode="fast", auto_deskew=False, pdfa=False).run(
+        str(in_pdf), str(out_pdf), worker=CancelAfterFirstWorker(), checkpoint_frequency=1
+    )
+    assert res1 == ""
+
+    resume_state = CheckpointManager.find_resumable_job(str(in_pdf), doc_hash)
+    assert resume_state is not None
+    assert resume_state["completed_pages"] == [1]
+
+    res2 = HybridOcrPipeline(mode="fast", auto_deskew=False, pdfa=False).run(
+        str(in_pdf), str(out_pdf), resume_state=resume_state, checkpoint_frequency=1
+    )
+    assert Path(res2).is_file()
+
+    with fitz.open(str(out_pdf)) as final_doc:
+        assert len(final_doc) == 2
+        assert "RegistroUm" in final_doc[0].get_text()
+        assert "RegistroDois" in final_doc[1].get_text()

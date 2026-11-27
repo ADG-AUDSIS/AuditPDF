@@ -3,6 +3,7 @@ Grid interativo e responsivo de miniaturas de páginas (SAD v1.0 / 5.3.2).
 AuditPDF - CGM-Rio.
 Utiliza ícones vetoriais SVG e reflui colunas dinamicamente conforme a largura da janela.
 """
+import logging
 from collections import OrderedDict
 from typing import Callable, Dict, Optional, Set, Union
 from PySide6.QtWidgets import (
@@ -15,19 +16,18 @@ from PySide6.QtGui import QPixmap, QImage, QMouseEvent
 from src.config.settings import settings
 from src.ui.components.icon_provider import IconProvider
 
+logger = logging.getLogger("AuditPDF.PageGrid")
+
 
 class PageThumbnailCard(QFrame):
     """Card individual de uma folha no grid com visualização em alta fidelidade e ícones SVG."""
     rotate_clicked = Signal(int)  # Mantido por compatibilidade de interface
     delete_clicked = Signal(int)  # Mantido por compatibilidade de interface
     view_clicked = Signal(int)
-    select_toggled = Signal(int, bool)
 
     def __init__(self, page_number: int, pixmap: Optional[Union[QPixmap, QImage]] = None, parent=None):
         super().__init__(parent)
         self.page_number = page_number
-        self.is_selected = False
-        self.is_deleted = False
         self._cached_pixmap: Optional[QPixmap] = None
 
         self.setProperty("class", "ThumbnailCard")
@@ -73,6 +73,12 @@ class PageThumbnailCard(QFrame):
         actions_layout.addWidget(self.btn_view)
 
         layout.addLayout(actions_layout)
+
+    def update_theme_icons(self, theme_name: str = "light") -> None:
+        """Atualiza o ícone de ampliação da miniatura conforme o tema ativo."""
+        is_dark = str(theme_name or "").strip().lower() == "dark"
+        view_icon_color = "#f1f5f9" if is_dark else "#293241"
+        self.btn_view.setIcon(IconProvider.get_icon("maximize-2", color=view_icon_color, size=13))
 
     def set_pixmap(self, pixmap: Union[QPixmap, QImage]) -> None:
         """Define o pixmap ou imagem da miniatura."""
@@ -146,6 +152,7 @@ class PageGridWorkspace(QScrollArea):
     def clear(self) -> None:
         """Limpa o grid e libera os widgets e texturas em cache com segurança."""
         self._scroll_debounce_timer.stop()
+        self._populate_token = getattr(self, "_populate_token", 0) + 1
         for card in self.cards.values():
             card.evict_pixmap()
             self.grid_layout.removeWidget(card)
@@ -153,6 +160,11 @@ class PageGridWorkspace(QScrollArea):
         self.cards.clear()
         self._texture_cache.clear()
         self._resident_pages.clear()
+
+    def update_theme_icons(self, theme_name: str = "light") -> None:
+        """Propaga a atualização de ícones para todos os cards de miniatura."""
+        for card in self.cards.values():
+            card.update_theme_icons(theme_name)
 
     def _compute_optimal_columns(self) -> int:
         """Calcula dinamicamente a quantidade de colunas com base na largura útil do viewport."""
@@ -248,38 +260,61 @@ class PageGridWorkspace(QScrollArea):
                         self._cache_texture(page_num, loaded)
                         card.set_pixmap(loaded)
                         self._resident_pages.add(page_num)
-                except Exception:
-                    pass
+                except Exception as exc_thumb:
+                    logger.debug(f"Falha ao carregar miniatura da folha {page_num}: {exc_thumb}")
 
     def populate_pages(
         self,
         total_pages: int,
         thumbnails: Optional[Dict[int, Union[QPixmap, QImage]]] = None,
     ) -> None:
-        """Popula o grid com os cards de páginas de forma responsiva."""
+        """Popula o grid com os cards de páginas (incremental via QTimer para docs muito longos)."""
         self.clear()
+        token = getattr(self, "_populate_token", 0)
         self._current_cols = self._compute_optimal_columns()
         virtualize = total_pages > self._MAX_RESIDENT_TEXTURES
 
-        for i in range(1, total_pages + 1):
-            row = (i - 1) // self._current_cols
-            col = (i - 1) % self._current_cols
+        def _create_batch(start_idx: int, end_idx: int) -> None:
+            if getattr(self, "_populate_token", 0) != token:
+                return
+            for i in range(start_idx, end_idx + 1):
+                row = (i - 1) // self._current_cols
+                col = (i - 1) % self._current_cols
 
-            pix = thumbnails.get(i) if thumbnails else None
-            if pix is not None and virtualize:
-                self._cache_texture(i, pix)
-            card = PageThumbnailCard(page_number=i, pixmap=pix)
-            card.view_clicked.connect(self.page_view_requested.emit)
-            card.rotate_clicked.connect(self.page_rotate_requested.emit)
-            card.delete_clicked.connect(self.page_delete_requested.emit)
+                pix = thumbnails.get(i) if thumbnails else None
+                if pix is not None and virtualize:
+                    self._cache_texture(i, pix)
+                card = PageThumbnailCard(page_number=i, pixmap=pix)
+                card.view_clicked.connect(self.page_view_requested.emit)
+                card.rotate_clicked.connect(self.page_rotate_requested.emit)
+                card.delete_clicked.connect(self.page_delete_requested.emit)
 
-            self.grid_layout.addWidget(card, row, col)
-            self.cards[i] = card
-            if card._cached_pixmap is not None:
-                self._resident_pages.add(i)
+                self.grid_layout.addWidget(card, row, col)
+                self.cards[i] = card
+                if card._cached_pixmap is not None:
+                    self._resident_pages.add(i)
 
+        if total_pages <= 250:
+            _create_batch(1, total_pages)
+            if virtualize:
+                self._update_visible_textures()
+            return
+
+        initial_end = min(total_pages, self._MAX_RESIDENT_TEXTURES)
+        _create_batch(1, initial_end)
         if virtualize:
             self._update_visible_textures()
+
+        def _schedule_next(next_start: int) -> None:
+            if getattr(self, "_populate_token", 0) != token or next_start > total_pages:
+                return
+            batch_end = min(total_pages, next_start + self._MAX_RESIDENT_TEXTURES - 1)
+            _create_batch(next_start, batch_end)
+            if batch_end < total_pages:
+                QTimer.singleShot(0, lambda ns=batch_end + 1: _schedule_next(ns))
+
+        if initial_end < total_pages:
+            QTimer.singleShot(0, lambda: _schedule_next(initial_end + 1))
 
     def update_thumbnail(self, page_number: int, pixmap: Union[QPixmap, QImage]) -> None:
         """Atualiza a imagem de miniatura de uma folha específica (aceita QPixmap ou QImage)."""

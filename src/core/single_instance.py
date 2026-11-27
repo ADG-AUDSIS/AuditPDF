@@ -3,12 +3,15 @@ Mecanismo de Instância Única e IPC Local para o AuditPDF.
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 Garante que apenas uma instância do AuditPDF execute simultaneamente (RNF01 / RNF04).
 """
+import getpass
+import hashlib
 import sys
+import time
 import logging
 from pathlib import Path
 from typing import Optional, Callable
 
-from PySide6.QtCore import QLockFile, QCoreApplication
+from PySide6.QtCore import QLockFile, QCoreApplication, QTimer
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 
@@ -16,7 +19,18 @@ from src.config.constants import DATA_DIR
 
 logger = logging.getLogger("AuditPDF.SingleInstance")
 
-DEFAULT_SERVER_NAME = "AuditPDF_IPC_Server"
+def _build_default_server_name() -> str:
+    try:
+        user_id = getpass.getuser()
+    except Exception:
+        user_id = "user"
+    scope = f"{user_id}|{DATA_DIR.resolve()}"
+    digest = hashlib.sha256(scope.encode("utf-8", errors="ignore")).hexdigest()[:12]
+    return f"AuditPDF_IPC_{digest}"
+
+DEFAULT_SERVER_NAME = _build_default_server_name()
+MAX_IPC_PAYLOAD_BYTES = 16 * 1024
+IPC_READ_TIMEOUT_MS = 2000
 
 
 class SingleInstanceGuard:
@@ -70,9 +84,18 @@ class SingleInstanceGuard:
             acquired = self.lock.tryLock(100)
 
         if not acquired:
-            # Outra instância está executando: conecta via IPC para notificá-la
-            self._notify_running_instance()
-            return False
+            lock_err = self.lock.error()
+            if lock_err == QLockFile.LockError.LockFailedError:
+                # Outra instância está executando: conecta via IPC para notificá-la
+                self._notify_running_instance()
+                return False
+            logger.error(
+                "Erro ao adquirir arquivo de lock '%s' (código=%s); operando sem trava exclusiva.",
+                self.lock_file_path,
+                lock_err,
+            )
+            self._start_ipc_server()
+            return True
 
         # Lock adquirido com sucesso: configura servidor IPC local
         self._is_locked = True
@@ -102,9 +125,18 @@ class SingleInstanceGuard:
 
     def _notify_running_instance(self) -> None:
         """Envia mensagem ou caminho de arquivo via QLocalSocket para a instância em execução."""
+        connected = False
         socket = QLocalSocket()
-        socket.connectToServer(self.server_name)
-        if socket.waitForConnected(1000):
+        for attempt in range(5):
+            socket.connectToServer(self.server_name)
+            if socket.waitForConnected(200):
+                connected = True
+                break
+            socket.abort()
+            if attempt < 4:
+                time.sleep(0.05)
+
+        if connected:
             payload = self._extract_payload_from_argv() + "\n"
             socket.write(payload.encode("utf-8"))
             socket.flush()
@@ -120,8 +152,12 @@ class SingleInstanceGuard:
             )
 
     def _start_ipc_server(self) -> None:
-        """Inicia o QLocalServer para escutar novas conexões."""
+        """Inicia o QLocalServer para escutar novas conexões restritas ao usuário atual."""
         self.server = QLocalServer()
+        try:
+            self.server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+        except Exception:
+            pass
         # Remove resquício de servidor órfão de execuções anteriores
         QLocalServer.removeServer(self.server_name)
         if self.server.listen(self.server_name):
@@ -133,22 +169,30 @@ class SingleInstanceGuard:
             )
 
     def _on_new_connection(self) -> None:
-        """Lida com conexões de novas instâncias que enviaram parâmetros."""
+        """Lida com todas as conexões pendentes de novas instâncias."""
         if self.server is None:
             return
-        client_socket = self.server.nextPendingConnection()
-        if not client_socket:
-            return
+        while self.server.hasPendingConnections():
+            client_socket = self.server.nextPendingConnection()
+            if client_socket:
+                self._handle_pending_connection(client_socket)
 
+    def _handle_pending_connection(self, client_socket: QLocalSocket) -> None:
+        """Lê payload completo delimitado por newline/disconnect com limite de tamanho e timeout."""
+        if self.server is None:
+            return
         client_socket.setParent(self.server)
         buffer = bytearray()
         is_done = False
+        idle_timer = QTimer(client_socket)
+        idle_timer.setSingleShot(True)
 
         def _cleanup():
             nonlocal is_done
             if is_done:
                 return
             is_done = True
+            idle_timer.stop()
             msg = buffer.decode("utf-8", errors="replace").strip()
             if msg:
                 logger.info(f"Mensagem recebida de outra instância via IPC: {msg}")
@@ -174,19 +218,23 @@ class SingleInstanceGuard:
                 if client_socket.bytesAvailable() > 0:
                     chunk = bytes(client_socket.readAll())
                     if chunk:
-                        buffer.extend(chunk)
+                        remaining = MAX_IPC_PAYLOAD_BYTES - len(buffer)
+                        if remaining > 0:
+                            buffer.extend(chunk[:remaining])
             except Exception:
                 pass
 
         def _on_ready_read():
             _read_data()
-            if buffer:
+            if b"\n" in buffer or len(buffer) >= MAX_IPC_PAYLOAD_BYTES:
                 _cleanup()
 
         def _on_disconnected():
             _read_data()
             _cleanup()
 
+        idle_timer.timeout.connect(_cleanup)
+        idle_timer.start(IPC_READ_TIMEOUT_MS)
         client_socket.readyRead.connect(_on_ready_read)
         client_socket.disconnected.connect(_on_disconnected)
 
@@ -198,11 +246,16 @@ class SingleInstanceGuard:
         for arg in sys.argv[1:]:
             if not arg.startswith("-"):
                 cand = Path(arg)
-                if cand.is_file() or arg.lower().endswith(".pdf"):
-                    return str(cand.resolve()) if cand.is_file() else arg
-                if cand.exists():
-                    return str(cand.resolve())
+                if cand.is_file():
+                    raw = str(cand.resolve())
+                    return raw.replace("\r", "").replace("\n", "")
+                if arg.lower().endswith(".pdf"):
+                    return arg.replace("\r", "").replace("\n", "")
         return "ACTIVATE"
 
     def __del__(self):
-        self.release()
+        try:
+            if QCoreApplication.instance() is not None:
+                self.release()
+        except Exception:
+            pass

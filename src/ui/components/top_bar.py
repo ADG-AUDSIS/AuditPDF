@@ -6,7 +6,6 @@ Implementa navegação rápida, busca global, telemetria de hardware (100% offli
 from typing import Optional
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -178,7 +177,7 @@ class AppTopBar(QFrame):
 
     def update_theme_colors(self, theme_name: str = "light") -> None:
         """Atualiza cores do título e ícones da barra superior conforme o tema ativo."""
-        is_dark = (theme_name == "dark")
+        is_dark = str(theme_name or "").strip().lower() == "dark"
         audit_color = "#f1f5f9" if is_dark else "#293241"
         search_icon_color = "#94a3b8" if is_dark else "#5b6678"
         self.title_label.setText(
@@ -187,24 +186,41 @@ class AppTopBar(QFrame):
         )
         if hasattr(self, "search_icon_label"):
             self.search_icon_label.setPixmap(IconProvider.get_pixmap("search", color=search_icon_color, size=14))
+        if hasattr(self, "btn_open"):
+            btn_icon_color = "#293241" if is_dark else "#293241"
+            plus_icon = IconProvider.get_icon("plus", color=btn_icon_color, size=15)
+            if not plus_icon.isNull():
+                self.btn_open.setIcon(plus_icon)
 
     def _focus_search(self) -> None:
         """Foca no campo de busca e seleciona todo o texto existente."""
         self.search_input.setFocus()
         self.search_input.selectAll()
 
-    def update_ram(self, ram_mb: int) -> None:
+    def update_ram(self, ram_mb: int, ram_limit_mb: Optional[int] = None) -> None:
         """
-        Atualiza os indicadores visuais de consumo de memória da aplicação.
-        Ajusta a barra de progresso e ativa alertas caso exceda os limiares.
+        Atualiza os indicadores visuais de consumo de memória do pipeline.
+        Ajusta a barra de progresso e ativa alertas conforme o limite configurado.
         """
+        from src.config.constants import RAM_HARD_LIMIT_MB
+
+        limit_mb = max(512, int(ram_limit_mb if ram_limit_mb is not None else RAM_HARD_LIMIT_MB))
         ram_int = max(0, int(ram_mb))
         self.ram_label.setText(f"RAM: {ram_int} MB")
-        self.ram_bar.setValue(min(ram_int, 2048))
+        self.ram_bar.setMaximum(limit_mb)
+        self.ram_bar.setValue(min(ram_int, limit_mb))
 
-        if ram_int >= 1800:
+        if hasattr(self, "ram_limit_label"):
+            if limit_mb % 1024 == 0:
+                self.ram_limit_label.setText(f"/ {limit_mb // 1024} GB")
+            else:
+                self.ram_limit_label.setText(f"/ {limit_mb / 1024.0:.1f} GB")
+
+        warn_thresh = int(limit_mb * 0.68)
+        danger_thresh = int(limit_mb * 0.88)
+        if ram_int >= danger_thresh:
             self.ram_bar.setProperty("ramState", "danger")
-        elif ram_int >= 1400:
+        elif ram_int >= warn_thresh:
             self.ram_bar.setProperty("ramState", "warn")
         else:
             self.ram_bar.setProperty("ramState", "normal")
@@ -216,13 +232,15 @@ class AppTopBar(QFrame):
         """Atualiza a pílula de telemetria entre 100% Offline e IA Externa Ativa."""
         if is_offline:
             self.offline_label.setText("100% Offline")
-            self.pulse_dot.setStyleSheet("background-color: #7dcd85; border-radius: 4px;")
+            self.pulse_dot.setProperty("networkMode", "offline")
             self.telemetry_pill.setToolTip("Modo seguro: execução 100% offline no hardware local.")
         else:
             txt = f"IA Externa ({provider_name})" if provider_name else "IA Externa Ativa"
             self.offline_label.setText(txt)
-            self.pulse_dot.setStyleSheet("background-color: #fc814a; border-radius: 4px;")
+            self.pulse_dot.setProperty("networkMode", "external")
             self.telemetry_pill.setToolTip("Atenção: inferência em nuvem ativada. Dados do documento saem desta estação.")
+        self.pulse_dot.style().unpolish(self.pulse_dot)
+        self.pulse_dot.style().polish(self.pulse_dot)
 
     def set_offline_mode(self, is_offline: bool, provider_name: str = "") -> None:
         """Alias compatível com MainWindow para atualizar a pílula de modo offline/online."""

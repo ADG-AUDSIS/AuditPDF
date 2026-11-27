@@ -3,12 +3,11 @@ Testes automatizados para Provedores de IA Externa Multi-Modelo.
 Cobre: Google Gemini, OpenAI (GPT), Anthropic (Claude), Ollama e integrações com formulários e configurações.
 """
 import json
-import base64
 import pytest
 import numpy as np
 from unittest.mock import patch, MagicMock
 
-from src.engines.providers.api_provider import ExternalAPIProvider, DEFAULT_ENDPOINTS, DEFAULT_MODELS
+from src.engines.providers.api_provider import ExternalAPIProvider
 from src.config.settings import settings
 from src.ui.drawers.tool_options import AIOptionsWidget, OCROptionsWidget
 from src.engines.ocr.external_vlm_adapter import ExternalAPIOCRAdapter
@@ -270,7 +269,7 @@ def test_external_ocr_adapter_transcribe_crop(unlocked_offline_mode):
     # Valida método locate_regions (VlmProtocol)
     assert adapter.locate_regions() == []
 
-    # 1. Imagem RGB 50x50x3 válida com assinatura estendida do pipeline
+    # 1. Imagem RGB 50x50x3 válida com assinatura de VlmProtocol (sem **kwargs permissivo)
     crop_rgb = np.full((50, 50, 3), 255, dtype=np.uint8)
     res = adapter.transcribe_crop(
         crop_rgb,
@@ -278,10 +277,12 @@ def test_external_ocr_adapter_transcribe_crop(unlocked_offline_mode):
         label="impresso",
         rules_prompt="Regras CGM",
         thinking_mode=True,
-        extra_kwargs=123,
+        lang="por",
     )
     assert res == "Texto transcrito pela API"
     adapter.provider.transcribe_page.assert_called_once()
+    with pytest.raises(TypeError):
+        adapter.transcribe_crop(crop_rgb, extra_kwargs=123)
 
     # 2. Imagem nula ou vazia -> retorna string vazia
     assert adapter.transcribe_crop(None, tesseract_hint="hint") == ""
@@ -314,9 +315,9 @@ def test_api_key_persistence_and_retrieval(isolated_secrets):
     delete_api_key("api_key_openai")
     assert get_api_key("api_key_gemini") == "segredo_gemini"
 
-    # Chave não cadastrada retorna chave padrão ou None
+    # Chave não cadastrada retorna None (isolamento estrito por chave)
     unk_val = get_api_key("api_key_desconhecido")
-    assert unk_val in ("segredo_openai", "segredo_gemini", None)
+    assert unk_val is None
 
 
 def test_test_connection_endpoint_normalization(unlocked_offline_mode):
@@ -324,6 +325,9 @@ def test_test_connection_endpoint_normalization(unlocked_offline_mode):
     mock_urlopen = MagicMock()
     mock_resp = MagicMock()
     mock_resp.status = 200
+    mock_resp.read.return_value = json.dumps({
+        "models": [{"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]}]
+    }).encode("utf-8")
     mock_resp.__enter__.return_value = mock_resp
     mock_urlopen.return_value = mock_resp
 
@@ -391,13 +395,13 @@ def test_sync_from_settings_and_batch_modal_api_option(qapp, tmp_path, isolated_
         # Valida BatchModal com pasta vazia
         modal = BatchModal(str(tmp_path))
         idx_ocr = modal.combo_tool.findData("ocr")
-        idx_tables = modal.combo_tool.findData("tables")
+        idx_ner = modal.combo_tool.findData("auditner")
         idx_ai = modal.combo_tool.findData("local-ai")
 
         modal.combo_tool.setCurrentIndex(idx_ocr)
         assert not modal.ai_engine_box.isHidden()
 
-        modal.combo_tool.setCurrentIndex(idx_tables)
+        modal.combo_tool.setCurrentIndex(idx_ner)
         assert modal.ai_engine_box.isHidden()
 
         modal.combo_tool.setCurrentIndex(idx_ai)
@@ -906,9 +910,10 @@ def test_gemini_auto_detect_and_fallback_on_deprecated_model(unlocked_offline_mo
         assert ok is True
         assert "gemini-2.0-flash" in prov.detected_models
         assert "text-embedding-004" not in prov.detected_models
-        # Como gemini-2.5-flash não está na lista da chave, seleciona o melhor disponível (gemini-3-flash-preview ou gemini-2.0-flash)
-        assert prov.model != "gemini-2.5-flash"
-        assert prov.model in prov.detected_models
+        # Não sobrescreve prov.model durante test_connection; expõe recommended_model detectado
+        assert prov.model == "gemini-2.5-flash"
+        assert prov.recommended_model is not None
+        assert prov.recommended_model in prov.detected_models
 
     # 2. transcribe_page com model='auto' consulta /models antes e transcreve com modelo detectado
     call_urls = []
@@ -983,6 +988,10 @@ def test_settings_workspace_detect_models_button(qapp, isolated_secrets, unlocke
                 ExternalAPIProvider,
                 "list_available_models",
                 return_value=["gemini-2.0-flash", "gemini-2.5-pro"],
+            ), patch.object(
+                ExternalAPIProvider,
+                "probe_model",
+                return_value=(True, "OK"),
             ), patch.object(QMessageBox, "information"):
                 ws._detect_api_models()
 
@@ -1240,7 +1249,6 @@ def test_secrets_isolated_per_provider_and_consent_tracks_targets(
     assert get_api_key("api_key_openai") is None
 
     monkeypatch.setattr(external_ai_consent, "_SESSION_CONSENTED_TARGETS", set())
-    monkeypatch.setattr(external_ai_consent, "_SESSION_CONSENT_GRANTED", False)
 
     prompted_urls = []
 
@@ -1258,7 +1266,12 @@ def test_secrets_isolated_per_provider_and_consent_tracks_targets(
         target_url="https://generativelanguage.googleapis.com",
         model_name="gemini-2.5-flash",
     ) is True
-    # Mesmo destino: reutiliza consentimento da sessão
+    # Mesmo destino e modelo: reutiliza consentimento da sessão
+    assert external_ai_consent.ExternalAIConsentModal.request_consent_if_needed(
+        target_url="https://generativelanguage.googleapis.com/v1beta",
+        model_name="gemini-2.5-flash",
+    ) is True
+    # Mesmo host com modelo diferente: exige novo consentimento
     assert external_ai_consent.ExternalAIConsentModal.request_consent_if_needed(
         target_url="https://generativelanguage.googleapis.com/v1beta",
         model_name="gemini-2.5-pro",
@@ -1269,6 +1282,7 @@ def test_secrets_isolated_per_provider_and_consent_tracks_targets(
         model_name="gpt-4o-mini",
     ) is True
 
-    assert len(prompted_urls) == 2
+    assert len(prompted_urls) == 3
     assert prompted_urls[0][0].startswith("https://generativelanguage.googleapis.com")
-    assert prompted_urls[1][0].startswith("https://api.openai.com")
+    assert prompted_urls[1][0].startswith("https://generativelanguage.googleapis.com")
+    assert prompted_urls[2][0].startswith("https://api.openai.com")

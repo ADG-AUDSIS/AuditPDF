@@ -7,9 +7,8 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
-from typing import List, Tuple
+from typing import List
 
-import cv2
 import pymupdf as fitz
 import numpy as np
 import pytest
@@ -17,12 +16,11 @@ from PIL import Image, ImageDraw, ImageFont
 
 # Importação defensiva para evitar circular import
 import src.engines.ocr.models
-from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrMode, OcrWord, PlacedWord
+from src.engines.ocr.models import BBox, PlacedWord
 from src.engines.ocr.preprocess import PreparedPage
 from src.engines.ocr.text_layer import (
     GLYPHLESS_FONT_PATH,
     apply_pdfa2b_metadata,
-    build_placed_words,
     map_preprocessed_bbox_to_pdf_rect,
     strip_existing_invisible_ocr_text,
     write_invisible_text_layer,
@@ -127,8 +125,7 @@ class TestSpatialSearchIoU:
         Injeta uma palavra em coordenadas conhecidas via write_invisible_text_layer
         e valida que page.search_for encontra a palavra com IoU >= 0.5 em relação ao retângulo esperado.
         """
-        # Força fallback 'helv' para validação precisa de busca geométrica sem dependência de CMAP TrueType
-        monkeypatch.setattr("src.engines.ocr.text_layer.GLYPHLESS_FONT_PATH", Path("nonexistent_font.ttf"))
+        assert GLYPHLESS_FONT_PATH.is_file()
 
         doc = fitz.open()
         page = doc.new_page(width=600.0, height=800.0)
@@ -156,8 +153,6 @@ class TestSpatialSearchIoU:
         Executa o HybridOcrPipeline completo em modo Rápido sobre PDF sintético
         e confirma que os termos chave são pesquisáveis com alta precisão espacial.
         """
-        monkeypatch.setattr("src.engines.ocr.text_layer.GLYPHLESS_FONT_PATH", Path("nonexistent_font.ttf"))
-
         in_pdf = tmp_path / "scanned_input.pdf"
         out_pdf = tmp_path / "scanned_searchable.pdf"
         create_synthetic_raster_pdf(in_pdf)
@@ -284,8 +279,6 @@ class TestStripExistingInvisibleOcrText:
         chama strip_existing_invisible_ocr_text e valida que o texto invisível é eliminado
         enquanto a imagem é mantida intacta.
         """
-        monkeypatch.setattr("src.engines.ocr.text_layer.GLYPHLESS_FONT_PATH", Path("nonexistent_font.ttf"))
-
         doc = fitz.open()
         page = doc.new_page(width=600.0, height=800.0)
 

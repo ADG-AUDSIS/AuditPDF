@@ -6,35 +6,48 @@ blocos, linhas e palavras com coordenadas BBox exatas e ordenação natural de l
 AuditPDF - CGM-Rio.
 """
 import os
-import shutil
 import logging
-from typing import List, Dict, Tuple
+from typing import List, Dict, Optional, Tuple
 import cv2
 import numpy as np
 import pytesseract
 from PIL import Image
 
-from src.config.constants import resolve_tesseract_cmd
+from src.config.constants import configure_tesseract_runtime
 from src.engines.ocr.models import BBox, OcrWord, OcrLine, OcrBlock
 
 logger = logging.getLogger("AuditPDF.OCRTesseractLayout")
 
-# Configuração automática do executável do Tesseract
-_tess_cmd = resolve_tesseract_cmd()
-if _tess_cmd:
-    pytesseract.pytesseract.tesseract_cmd = _tess_cmd
+def _ensure_tesseract_cmd() -> None:
+    """Sincroniza executável do Tesseract e TESSDATA_PREFIX sob demanda."""
+    configure_tesseract_runtime()
 
 
+_ensure_tesseract_cmd()
 
-def sort_blocks_reading_order(blocks: List[OcrBlock], y_tolerance: float = 20.0) -> List[OcrBlock]:
+
+def sort_blocks_reading_order(
+    blocks: List[OcrBlock], y_tolerance: Optional[float] = None
+) -> List[OcrBlock]:
     """
     Ordena os blocos de texto seguindo a ordem natural de leitura humana ocidental:
     1. Agrupa os blocos em faixas horizontais de cima para baixo (top-down) usando
-       uma tolerância vertical (y_tolerance).
+       tolerância vertical adaptativa (altura mediana das linhas/blocos) e sobreposição vertical.
     2. Dentro de cada faixa horizontal, ordena os blocos da esquerda para a direita (left-to-right por x0).
     """
     if len(blocks) <= 1:
         return list(blocks)
+
+    if y_tolerance is None:
+        heights = sorted(
+            h for h in (
+                [ln.bbox.height for b in blocks for ln in getattr(b, "lines", []) if ln.bbox.height > 0]
+                or [b.bbox.height for b in blocks if b.bbox.height > 0]
+            )
+        )
+        eff_tol = max(4.0, heights[len(heights) // 2] * 0.75) if heights else 20.0
+    else:
+        eff_tol = max(1.0, float(y_tolerance))
 
     # Ordenação preliminar pelas coordenadas superiores (y0, x0)
     sorted_by_y = sorted(blocks, key=lambda b: (b.bbox.y0, b.bbox.x0))
@@ -48,8 +61,13 @@ def sort_blocks_reading_order(blocks: List[OcrBlock], y_tolerance: float = 20.0)
             current_band = [block]
             current_band_y = block.bbox.y0
         else:
-            # Se o topo do bloco estiver dentro da faixa de tolerância vertical
-            if abs(block.bbox.y0 - current_band_y) <= y_tolerance:
+            anchor = current_band[0]
+            min_h = min(block.bbox.height, anchor.bbox.height)
+            v_overlap = max(0.0, min(block.bbox.y1, anchor.bbox.y1) - max(block.bbox.y0, anchor.bbox.y0))
+            same_band = abs(block.bbox.y0 - current_band_y) <= eff_tol or (
+                min_h > 0.0 and v_overlap >= 0.5 * min_h
+            )
+            if same_band:
                 current_band.append(block)
             else:
                 bands.append(current_band)
@@ -88,7 +106,10 @@ def _parse_tesseract_data_dict(
         if level != 5:
             continue
 
-        raw_text = str(data["text"][i]).strip()
+        raw_val = data["text"][i]
+        if raw_val is None:
+            continue
+        raw_text = str(raw_val).strip()
         if not raw_text:
             continue
         if require_alnum and not any(ch.isalnum() for ch in raw_text):
@@ -190,7 +211,9 @@ def _rescue_missed_text_blocks(
         clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
         enhanced = clahe.apply(gray)
 
-        _, binary_ink = cv2.threshold(enhanced, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        otsu_val, _ = cv2.threshold(enhanced, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        eff_thresh = min(float(otsu_val), 185.0) if otsu_val > 0 else 185.0
+        binary_ink = (enhanced < eff_thresh).astype(np.uint8) * 255
 
         # Mascara regiões já mapeadas pela passada primária
         mapped_mask = np.zeros((h, w), dtype=np.uint8)
@@ -234,6 +257,7 @@ def _rescue_missed_text_blocks(
         if not candidates:
             return []
 
+        _ensure_tesseract_cmd()
         candidates.sort(key=lambda c: (c[1], c[0]))
         rescued_blocks: List[OcrBlock] = []
         next_block_id = max((b.block_id for b in existing_blocks), default=0) + 100
@@ -262,8 +286,23 @@ def _rescue_missed_text_blocks(
                 start_block_id=next_block_id,
             )
             for sb in sub_blocks:
-                # Evita duplicar se sobrepõe fortemente um bloco existente
-                if not any(sb.bbox.iou(eb.bbox) >= 0.35 for eb in existing_blocks):
+                # Evita duplicar se sobrepõe fortemente um bloco existente ou já resgatado (IoU ou contenção)
+                sb_area = max(1e-6, sb.bbox.area)
+                is_dup = False
+                for eb in (*existing_blocks, *rescued_blocks):
+                    if sb.bbox.iou(eb.bbox) >= 0.35:
+                        is_dup = True
+                        break
+                    ix0 = max(sb.bbox.x0, eb.bbox.x0)
+                    iy0 = max(sb.bbox.y0, eb.bbox.y0)
+                    ix1 = min(sb.bbox.x1, eb.bbox.x1)
+                    iy1 = min(sb.bbox.y1, eb.bbox.y1)
+                    if ix1 > ix0 and iy1 > iy0:
+                        inter = (ix1 - ix0) * (iy1 - iy0)
+                        if (inter / min(sb_area, max(1e-6, eb.bbox.area))) >= 0.60:
+                            is_dup = True
+                            break
+                if not is_dup:
                     rescued_blocks.append(sb)
                     next_block_id = max(next_block_id, sb.block_id) + 1
 
@@ -276,7 +315,8 @@ def _rescue_missed_text_blocks(
 def extract_tesseract_layout(
     rgb_img: np.ndarray,
     lang: str = "por",
-    psm: int = 3
+    psm: int = 3,
+    enable_rescue: bool = True,
 ) -> List[OcrBlock]:
     """
     Executa a extração estruturada de layout no Tesseract 5 utilizando image_to_data.
@@ -292,6 +332,7 @@ def extract_tesseract_layout(
         return []
 
     try:
+        _ensure_tesseract_cmd()
         pil_img = Image.fromarray(rgb_img)
         # Executa o Tesseract com OEM 1 (LSTM neural) e PSM especificado
         data = pytesseract.image_to_data(
@@ -307,9 +348,10 @@ def extract_tesseract_layout(
         return []
 
     raw_blocks = _parse_tesseract_data_dict(data)
-    rescued = _rescue_missed_text_blocks(rgb_img, raw_blocks, lang=lang)
-    if rescued:
-        raw_blocks.extend(rescued)
+    if enable_rescue:
+        rescued = _rescue_missed_text_blocks(rgb_img, raw_blocks, lang=lang)
+        if rescued:
+            raw_blocks.extend(rescued)
 
     # Ordenação dos blocos na ordem natural de leitura
     ordered_blocks = sort_blocks_reading_order(raw_blocks)

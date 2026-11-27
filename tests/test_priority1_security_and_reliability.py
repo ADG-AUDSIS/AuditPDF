@@ -10,7 +10,6 @@ Testes de regressão dedicados para as correções da Prioridade 1 (Segurança, 
 8. Detecção do wheel local em iniciar_auditpdf.bat antes dos desvios goto.
 """
 import io
-import json
 import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -29,7 +28,6 @@ from src.db.connection import get_db_cursor
 from src.db.repository import create_session, save_ner_entities, save_pages_metadata
 from src.db.schema import initialize_database
 from src.engines.audit_ner import AuditNER, NEREntity
-from src.engines.excel_exporter import ExcelExporter
 from src.engines.local_ai_engine import strip_markdown_fences
 from src.engines.ocr.aligner import tokenize_vlm_text
 from src.engines.ocr.guards import evaluate_vlm_block_transcription
@@ -40,9 +38,8 @@ from src.engines.providers.api_provider import (
     ExternalAPIProvider,
     validate_external_url,
 )
-from src.engines.table_extractor import TableCell, TableGrid
 from src.ui.drawers.tool_options import AIOptionsWidget, OCROptionsWidget, parse_page_selection
-from src.utils.formatters import mask_pii_value, sanitize_excel_text
+from src.utils.formatters import sanitize_excel_text
 from src.utils.hasher import compute_file_sha256
 
 
@@ -175,7 +172,7 @@ def test_auditner_glued_prefix_tokens_and_hybrid_page_ocr(tmp_path, monkeypatch)
 
 
 def test_excel_formula_injection_and_lgpd_masking(tmp_path):
-    """Valida sanitização CWE-1236 em ExcelExporter/AuditNER preservando float e =SUM(), além de máscara LGPD."""
+    """Valida sanitização CWE-1236 em sanitize_excel_text e AuditNER, além de máscara LGPD."""
     assert sanitize_excel_text("=CMD|' /C calc'!A0").startswith("'")
     assert sanitize_excel_text("+1+1").startswith("'")
     assert sanitize_excel_text("-2+3").startswith("'")
@@ -183,35 +180,6 @@ def test_excel_formula_injection_and_lgpd_masking(tmp_path):
     assert sanitize_excel_text("\t=1+1").startswith("'")
     assert sanitize_excel_text("  =HYPERLINK(\"http://x\")").startswith("'")
     assert sanitize_excel_text("Secretaria Municipal") == "Secretaria Municipal"
-
-    grid = TableGrid(
-        page_number=1,
-        table_index=0,
-        bbox=(0, 0, 100, 100),
-        row_count=3,
-        col_count=2,
-        cells=[
-            TableCell(row_idx=0, col_idx=0, raw_text="=1+1Header"),
-            TableCell(row_idx=0, col_idx=1, raw_text="Valor"),
-            TableCell(row_idx=1, col_idx=0, raw_text="+cmd|' /C calc'!A0"),
-            TableCell(row_idx=1, col_idx=1, raw_text="R$ 1.500,50", numeric_value=1500.50),
-            TableCell(row_idx=2, col_idx=0, raw_text="@SUM(B2:B2)"),
-            TableCell(row_idx=2, col_idx=1, raw_text="R$ 500,00", numeric_value=500.00),
-        ],
-    )
-    xlsx_tables = tmp_path / "tables_safe.xlsx"
-    ExcelExporter.export_grids_to_excel([grid], str(xlsx_tables), add_total_sum_row=True)
-
-    wb = openpyxl.load_workbook(str(xlsx_tables))
-    ws = wb.active
-    assert ws.cell(1, 1).value == "'=1+1Header"
-    assert ws.cell(2, 1).value == "'+cmd|' /C calc'!A0"
-    assert ws.cell(3, 1).value == "'@SUM(B2:B2)"
-    # Valores numéricos permanecem float puro e linha TOTAL mantém fórmula =SUM()
-    assert isinstance(ws.cell(2, 2).value, float)
-    assert ws.cell(2, 2).value == pytest.approx(1500.50)
-    assert ws.cell(4, 2).value == "=SUM(B2:B3)"
-    wb.close()
 
     # AuditNER Excel: PII mascarado por padrão e fórmulas sanitizadas
     ents = [

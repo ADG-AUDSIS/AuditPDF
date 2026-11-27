@@ -20,7 +20,7 @@ import pymupdf as fitz
 import pytest
 from PySide6.QtCore import QEvent, QMimeData, Qt, QUrl
 from PySide6.QtGui import QCloseEvent, QDropEvent, QKeyEvent, QKeySequence, QShortcut
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QMessageBox
 
 from src.config.settings import settings
 from src.core.job_controller import JobController, JobWorker, run_in_background_responsive
@@ -128,8 +128,8 @@ def test_batch_modal_cancel_reenables_button_and_blocks_close(qapp, tmp_path):
         modal.close()
 
 
-def test_main_window_single_ctrl_k_and_ctrl_e_registered(qapp):
-    """Garante apenas 1 QShortcut('Ctrl+K') (sem ambiguidade) e presença de Ctrl+E."""
+def test_main_window_single_ctrl_k_registered(qapp):
+    """Garante apenas 1 QShortcut('Ctrl+K') (sem ambiguidade) e ausência do atalho removido Ctrl+E."""
     from src.ui.main_window import MainWindow
 
     initialize_database()
@@ -139,8 +139,10 @@ def test_main_window_single_ctrl_k_and_ctrl_e_registered(qapp):
         ctrl_k_list = [s for s in shortcuts if s.key() == QKeySequence("Ctrl+K")]
         ctrl_e_list = [s for s in shortcuts if s.key() == QKeySequence("Ctrl+E")]
         assert len(ctrl_k_list) == 1
-        assert len(ctrl_e_list) == 1
+        assert len(ctrl_e_list) == 0
     finally:
+        from src.core.job_controller import JobController
+        JobController.shutdown(wait_ms=1000)
         win.close()
 
 
@@ -245,6 +247,8 @@ def test_ram_timer_lightweight_and_unc_paths_skip_sync_stat(qapp, monkeypatch):
         finally:
             settings.recent_files = orig_recent
     finally:
+        from src.core.job_controller import JobController
+        JobController.shutdown(wait_ms=1000)
         win.close()
 
 
@@ -281,7 +285,10 @@ def test_image_helpers_handle_grayscale_grayalpha_and_cmyk(qapp):
 
 
 def test_local_provider_transcribe_page_forwards_prompt_and_explicit_false_thinking(monkeypatch):
-    """LocalAIProvider.transcribe_page repassa prompt e respeita thinking_mode=False explícito."""
+    """LocalAIProvider.transcribe_page repassa prompt/regras e respeita thinking_mode=False explícito."""
+    import io
+    from PIL import Image
+
     captured = {}
 
     class DummySession:
@@ -294,16 +301,21 @@ def test_local_provider_transcribe_page_forwards_prompt_and_explicit_false_think
         def __exit__(self, *args):
             return False
 
-        def transcribe_crop(self, crop_rgb, rules_prompt="", thinking_mode=False, lang="por"):
-            captured["rules_prompt"] = rules_prompt
+        def create_chat_completion(self, messages, max_tokens=2048, temperature=0.0, thinking_mode=False):
+            captured["messages"] = messages
+            captured["max_tokens"] = max_tokens
+            captured["temperature"] = temperature
             captured["thinking_mode"] = thinking_mode
-            captured["lang"] = lang
-            return "ok"
+            return {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}
+
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), color="white").save(buf, format="PNG")
+    png_bytes = buf.getvalue()
 
     monkeypatch.setattr("src.engines.local_ai_engine.VLMSession", DummySession)
     prov = LocalAIProvider(thinking_mode=True)
     out = prov.transcribe_page(
-        b"png",
+        png_bytes,
         prompt="Extraia a tabela completa",
         rules_prompt="Regra institucional",
         thinking_mode=False,
@@ -311,8 +323,11 @@ def test_local_provider_transcribe_page_forwards_prompt_and_explicit_false_think
     )
     assert out == "ok"
     assert captured["thinking_mode"] is False
-    assert "Extraia a tabela completa" in captured["rules_prompt"]
-    assert "Regra institucional" in captured["rules_prompt"]
+    assert captured["temperature"] == 0.0
+    sys_msg = captured["messages"][0]["content"]
+    usr_txt = captured["messages"][1]["content"][0]["text"]
+    assert "Regra institucional" in sys_msg
+    assert "Extraia a tabela completa" in usr_txt
 
 
 def test_dropzone_box_routes_dropped_folder_vs_file(qapp, tmp_path):

@@ -61,7 +61,11 @@ class ExternalAPIOCRAdapter:
         pass
 
     def locate_regions(self, image_rgb: Any = None) -> List[Any]:
-        """Retorna regiões customizadas (VlmProtocol). Detecção por fallback analítico."""
+        """
+        Retorna regiões customizadas (VlmProtocol).
+        O adaptador de nuvem não realiza detecção visual remota de layout e delega integralmente
+        a localização de manuscritos/anotações ao detector morfológico local (`detect_unmapped_ink_regions`).
+        """
         return []
 
     def transcribe_crop(
@@ -72,28 +76,45 @@ class ExternalAPIOCRAdapter:
         rules_prompt: str = "",
         thinking_mode: bool = False,
         lang: str = "por",
-        **kwargs,
     ) -> str:
         """Converte o recorte de imagem e envia para a API externa transcrever com máxima acurácia."""
         if crop_rgb is None or crop_rgb.size == 0 or self._fatal_error is not None:
             return ""
 
         try:
-            from src.engines.local_ai_engine import get_document_language_spec
+            from src.engines.vlm.parsers import get_document_language_spec
             lang_name, _ = get_document_language_spec(lang)
 
-            # Converte RGB numpy array para PNG bytes
+            # Redimensiona recortes excessivamente grandes (> 1.2 MPx) antes do envio externo
+            h_c, w_c = crop_rgb.shape[:2]
+            max_crop_px = 1_200_000
+            if (h_c * w_c) > max_crop_px and h_c > 0 and w_c > 0:
+                scale = (max_crop_px / float(h_c * w_c)) ** 0.5
+                new_w = max(1, int(round(w_c * scale)))
+                new_h = max(1, int(round(h_c * scale)))
+                crop_rgb = cv2.resize(crop_rgb, (new_w, new_h), interpolation=cv2.INTER_AREA)
+
+            # Converte RGB numpy array para bytes PNG
             crop_bgr = cv2.cvtColor(crop_rgb, cv2.COLOR_RGB2BGR)
             success, encoded_img = cv2.imencode(".png", crop_bgr)
             if not success:
                 return ""
 
             img_bytes = encoded_img.tobytes()
-            prompt = (
-                f"Transcribe with maximum accuracy the visible text in this image in {lang_name} (do NOT translate).\n"
-                f"Preliminary OCR draft: '{tesseract_hint}'\n"
-                "Return strictly the raw transcribed text, without comments."
-            )
+            clean_label = (label or "impresso").strip().lower()
+            clean_hint = (tesseract_hint or "").strip()
+            if clean_label in ("manuscrito", "assinatura") or not clean_hint:
+                prompt = (
+                    f"Transcribe with maximum accuracy the handwritten or stamped {clean_label} text visible in this image "
+                    f"in {lang_name} (do NOT translate or guess unreadable fragments).\n"
+                    "Return strictly the raw transcribed text, without comments."
+                )
+            else:
+                prompt = (
+                    f"Transcribe with maximum accuracy the visible text in this {clean_label} image in {lang_name} (do NOT translate).\n"
+                    f"Preliminary OCR draft: '{clean_hint}'\n"
+                    "Return strictly the raw transcribed text, without comments."
+                )
             transcription = self.provider.transcribe_page(
                 image_bytes=img_bytes,
                 prompt=prompt,

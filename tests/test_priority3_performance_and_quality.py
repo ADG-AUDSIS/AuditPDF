@@ -8,23 +8,20 @@ Testes de regressão dedicados para as otimizações e limpezas da Prioridade 3:
 6. Resolução de mmproj com glob.escape() para arquivos contendo colchetes '[' / ']'.
 7. Cache de fonte em text_layer._resolve_cached_ocr_font e MemoryGovernor handle/cooldown.
 """
-from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import cv2
 import numpy as np
 import pymupdf as fitz
-import pytest
 from PIL import Image
-from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtGui import QImage, QMouseEvent, QPixmap
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage, QPixmap
 
 from src.config.constants import resolve_mmproj_path
 from src.core.memory_governor import MemoryGovernor
 from src.engines.model_discovery import find_matching_mmproj
 from src.engines.ocr.text_layer import _FONT_RESOLUTION_CACHE, _resolve_cached_ocr_font
 from src.engines.pdf_structural import PDFStructuralEngine
-from src.engines.table_extractor import TableExtractor
 from src.ui.components.a4_viewer import A4DocumentViewer, _A4OverlayCanvas
 from src.ui.components.page_grid import PageGridWorkspace
 from src.ui.theme import DARK_DESIGN_TOKENS, DESIGN_TOKENS, get_theme_stylesheet
@@ -37,16 +34,19 @@ def test_pdf_structural_image_to_pdf_cache_avoids_reconversion(tmp_path):
 
     with PDFStructuralEngine._IMAGE_PDF_CACHE_LOCK:
         PDFStructuralEngine._IMAGE_PDF_CACHE.clear()
-
-    b1 = PDFStructuralEngine._image_to_pdf_bytes(img_path)
-    with patch.object(
-        PDFStructuralEngine,
-        "_build_pdf_bytes_with_pillow",
-        side_effect=AssertionError("Não deve reconverter imagem já em cache"),
-    ):
-        b2 = PDFStructuralEngine._image_to_pdf_bytes(img_path)
-    assert b1 == b2
-    assert len(b1) > 0
+    try:
+        b1 = PDFStructuralEngine._image_to_pdf_bytes(img_path)
+        with patch.object(
+            PDFStructuralEngine,
+            "_build_pdf_bytes_with_pillow",
+            side_effect=AssertionError("Não deve reconverter imagem já em cache"),
+        ):
+            b2 = PDFStructuralEngine._image_to_pdf_bytes(img_path)
+        assert b1 == b2
+        assert len(b1) > 0
+    finally:
+        with PDFStructuralEngine._IMAGE_PDF_CACHE_LOCK:
+            PDFStructuralEngine._IMAGE_PDF_CACHE.clear()
 
 
 def test_a4_viewer_uses_paint_event_without_pixmap_copy_and_y_bucket_index(qapp):
@@ -105,60 +105,6 @@ def test_page_grid_tracks_resident_pages_efficiently(qapp):
         grid.close()
 
 
-def test_table_extractor_single_pass_roi_ocr_avoids_per_cell_subprocesses(tmp_path):
-    """Tabela rasterizada executa image_to_data 1x na ROI da tabela sem disparar image_to_string por célula."""
-    # Desenha grade 3x2 limpa em imagem branca (sem camada de texto nativa no PDF)
-    img = np.full((300, 400), 255, dtype=np.uint8)
-    for y in (20, 100, 180, 260):
-        cv2.line(img, (20, y), (380, y), 0, 2)
-    for x in (20, 200, 380):
-        cv2.line(img, (x, 20), (x, 260), 0, 2)
-
-    img_bytes = cv2.imencode(".png", img)[1].tobytes()
-    pdf_path = tmp_path / "scanned_table.pdf"
-    doc = fitz.open()
-    page = doc.new_page(width=400, height=300)
-    page.insert_image(page.rect, stream=img_bytes)
-    doc.save(str(pdf_path))
-    doc.close()
-
-    # Fake image_to_data retornando palavras posicionadas dentro das 6 células da ROI (pad=12)
-    # A ROI da tabela começa em ~(20, 20) na imagem renderizada; calculamos posições relativas
-    def fake_image_to_data(pil_img, **kwargs):
-        w, h = pil_img.size
-        # 3 linhas x 2 colunas dentro da área útil (descontando pad=12)
-        inner_w = w - 24
-        inner_h = h - 24
-        entries = [
-            ("Item", 12 + int(inner_w * 0.15), 12 + int(inner_h * 0.12), 1),
-            ("Valor", 12 + int(inner_w * 0.65), 12 + int(inner_h * 0.12), 1),
-            ("Servico", 12 + int(inner_w * 0.15), 12 + int(inner_h * 0.48), 2),
-            ("1.500,00", 12 + int(inner_w * 0.65), 12 + int(inner_h * 0.48), 2),
-            ("Material", 12 + int(inner_w * 0.15), 12 + int(inner_h * 0.82), 3),
-            ("500,00", 12 + int(inner_w * 0.65), 12 + int(inner_h * 0.82), 3),
-        ]
-        return {
-            "text": [e[0] for e in entries],
-            "left": [e[1] for e in entries],
-            "top": [e[2] for e in entries],
-            "width": [40] * len(entries),
-            "height": [14] * len(entries),
-            "block_num": [1] * len(entries),
-            "line_num": [e[3] for e in entries],
-        }
-
-    with patch("src.engines.table_extractor.pytesseract.image_to_data", side_effect=fake_image_to_data) as mock_data, \
-         patch("src.engines.table_extractor.pytesseract.image_to_string", side_effect=AssertionError("Não deve chamar image_to_string por célula!")):
-        with fitz.open(str(pdf_path)) as d:
-            grids = TableExtractor.extract_tables(d[0], page_number=1, method="lattice")
-
-    assert len(grids) == 1
-    assert mock_data.call_count == 1
-    nums = [c.numeric_value for c in grids[0].cells if c.numeric_value is not None]
-    assert 1500.0 in nums
-    assert 500.0 in nums
-
-
 def test_theme_tokens_parity_and_clean_qss():
     """DESIGN_TOKENS e DARK_DESIGN_TOKENS têm chaves simétricas e theme.qss não contém CSS inválido para Qt."""
     assert set(DESIGN_TOKENS.keys()) == set(DARK_DESIGN_TOKENS.keys())
@@ -169,6 +115,7 @@ def test_theme_tokens_parity_and_clean_qss():
     for ss in (qss_light, qss_dark):
         assert "opacity:" not in ss
         assert "text-transform:" not in ss
+        assert "url(@chevron-down-icon@)" not in ss
         assert "@bg-app@" not in ss
         assert "@border-subtle@" not in ss
 
@@ -185,12 +132,29 @@ def test_mmproj_discovery_supports_brackets_in_filename(tmp_path):
     assert resolve_mmproj_path(model) == mmproj
 
 
-def test_text_layer_font_cache_and_memory_governor_handle():
-    """_resolve_cached_ocr_font reutiliza resultado em cache e MemoryGovernor reutiliza psutil.Process."""
-    _FONT_RESOLUTION_CACHE.clear()
-    res1 = _resolve_cached_ocr_font(None)
-    res2 = _resolve_cached_ocr_font(None)
-    assert res1 is res2
+def test_text_layer_font_cache_and_memory_governor_handle(tmp_path):
+    """_resolve_cached_ocr_font usa fonte real, invalida por mtime e MemoryGovernor reutiliza psutil.Process."""
+    import os
+    import shutil
+    from src.config.constants import GLYPHLESS_FONT_PATH
 
-    assert MemoryGovernor._process is not None
-    assert MemoryGovernor.get_current_rss_mb() > 0.0
+    _FONT_RESOLUTION_CACHE.clear()
+    try:
+        res1 = _resolve_cached_ocr_font(GLYPHLESS_FONT_PATH)
+        res2 = _resolve_cached_ocr_font(GLYPHLESS_FONT_PATH)
+        assert res1 is res2
+        if GLYPHLESS_FONT_PATH.is_file():
+            font_copy = tmp_path / "GlyphLessFontCopy.ttf"
+            shutil.copy2(GLYPHLESS_FONT_PATH, font_copy)
+            c1 = _resolve_cached_ocr_font(font_copy)
+            assert c1[0] == "AuditOCRFont"
+            st = font_copy.stat()
+            os.utime(font_copy, (st.st_atime + 2.0, st.st_mtime + 2.0))
+            assert len(_FONT_RESOLUTION_CACHE) >= 1
+            c2 = _resolve_cached_ocr_font(font_copy)
+            assert c2[0] == "AuditOCRFont"
+
+        assert MemoryGovernor._process is not None
+        assert MemoryGovernor.get_current_rss_mb() > 0.0
+    finally:
+        _FONT_RESOLUTION_CACHE.clear()

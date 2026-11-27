@@ -117,19 +117,7 @@ def parse_brazilian_currency_to_float(raw_text: str) -> Optional[float]:
     except ValueError:
         return None
 
-def format_float_to_brazilian_currency(value: float, include_symbol: bool = True) -> str:
-    """Formata um float no padrão financeiro oficial brasileiro: R$ 1.234,56."""
-    if value is None:
-        return ""
-    is_negative = value < 0
-    abs_val = abs(value)
-    
-    formatted = f"{abs_val:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-    prefix = "- " if is_negative else ""
-    symbol = "R$ " if include_symbol else ""
-    return f"{prefix}{symbol}{formatted}"
-
-def mask_cpf(cpf: str) -> str:
+def mask_cpf(cpf: Optional[str]) -> str:
     """Aplica máscara LGPD em CPF: 123.***.***-45 (falha fechado se incompleto)."""
     if not cpf:
         return "***"
@@ -140,19 +128,23 @@ def mask_cpf(cpf: str) -> str:
         return f"***-{nums[-2:]}"
     return "***"
 
-def format_cpf(cpf: str) -> str:
+def format_cpf(cpf: Optional[str]) -> str:
     """Formata CPF padrão: 123.456.789-01."""
-    nums = re.sub(r"\D", "", cpf)
+    if not cpf:
+        return ""
+    nums = re.sub(r"\D", "", str(cpf))
     if len(nums) == 11:
         return f"{nums[:3]}.{nums[3:6]}.{nums[6:9]}-{nums[9:]}"
-    return cpf
+    return str(cpf)
 
-def format_cnpj(cnpj: str) -> str:
+def format_cnpj(cnpj: Optional[str]) -> str:
     """Formata CNPJ padrão: 12.345.678/0001-90."""
-    nums = re.sub(r"\D", "", cnpj)
+    if not cnpj:
+        return ""
+    nums = re.sub(r"\D", "", str(cnpj))
     if len(nums) == 14:
         return f"{nums[:2]}.{nums[2:5]}.{nums[5:8]}/{nums[8:12]}-{nums[12:]}"
-    return cnpj
+    return str(cnpj)
 
 
 def format_duration(duration_ms: Optional[Union[int, float]]) -> str:
@@ -160,9 +152,15 @@ def format_duration(duration_ms: Optional[Union[int, float]]) -> str:
     Formata uma duração em milissegundos para segundos (s) ou minutos (min),
     nunca exibindo 'ms'.
     """
-    if duration_ms is None or duration_ms <= 0:
+    if duration_ms is None:
         return "0.00 s"
-    seconds = float(duration_ms) / 1000.0
+    try:
+        ms_val = float(duration_ms)
+    except (TypeError, ValueError):
+        return "0.00 s"
+    if not math.isfinite(ms_val) or ms_val <= 0:
+        return "0.00 s"
+    seconds = ms_val / 1000.0
     if seconds < 10.0:
         return f"{seconds:.2f} s"
     if seconds < 59.95:
@@ -177,7 +175,7 @@ def format_duration(duration_ms: Optional[Union[int, float]]) -> str:
     return f"{hours} h {rem_minutes:02d} min {rem_seconds:02d} s"
 
 
-_EXCEL_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_EXCEL_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
 _EXCEL_FORMULA_TRIGGERS = ("=", "+", "-", "@")
 
 
@@ -185,14 +183,14 @@ def sanitize_excel_text(value: Any) -> str:
     """
     Neutraliza Formula Injection (CWE-1236) em células textuais de planilhas Excel.
     Preserva o texto visível prefixando um apóstrofo (') quando o conteúdo inicia com
-    caracteres interpretáveis como fórmula (=, +, -, @, TAB, CR).
+    caracteres interpretáveis como fórmula (=, +, -, @, TAB, CR, LF), inclusive após espaços Unicode.
     """
     if value is None:
         return ""
     text = str(value)
     if not text:
         return ""
-    if text[0] in _EXCEL_FORMULA_PREFIXES or text.lstrip(" \t\r\n")[:1] in _EXCEL_FORMULA_TRIGGERS:
+    if text[0] in _EXCEL_FORMULA_PREFIXES or text.lstrip()[:1] in _EXCEL_FORMULA_TRIGGERS:
         return "'" + text
     return text
 
@@ -235,14 +233,15 @@ def mask_pii_value(entity_type: str, value: str) -> str:
     return value
 
 
-_RE_STANDALONE_FENCE_LINE = re.compile(r"(?m)^[ \t]*```[a-zA-Z0-9_+-]*[ \t]*$")
+_RE_OUTER_OPEN_FENCE = re.compile(r"^```[a-zA-Z0-9_+-]*(?:[ \t]*\r?\n|[ \t]+|$)")
+_RE_OUTER_CLOSE_FENCE = re.compile(r"(?:\r?\n)?[ \t]*```[ \t]*$")
 _RE_INLINE_CODE_SNIPPET = re.compile(r"```[^\n`]*```")
 
 
 def unwrap_markdown_fences(text: str, strip_inline_code_blocks: bool = False) -> str:
     """
-    Remove delimitadores de cercas Markdown (```markdown, ```text, ```) preservando
-    integralmente o conteúdo transcrito pelo VLM.
+    Remove delimitadores externos de cercas Markdown (```markdown, ```text, ```) preservando
+    integralmente o conteúdo transcrito pelo VLM e cercas internas legítimas.
 
     Quando `strip_inline_code_blocks=True` e há texto fora de cercas na mesma linha
     (ex.: 'Despacho ```codigo``` Rio'), remove apenas o bloco inline embutido.
@@ -262,32 +261,25 @@ def unwrap_markdown_fences(text: str, strip_inline_code_blocks: bool = False) ->
         and len(cleaned) >= 6
         and cleaned.count("```") == 2
     ):
-        return cleaned[3:-3].strip()
+        inner = cleaned[3:-3]
+        inner = re.sub(r"^[a-zA-Z0-9_+-]+[ \t]+", "", inner)
+        return inner.strip()
 
-    # 2. Remove linhas delimitadoras isoladas de abertura/fechamento (```lang / ```)
+    # 2. Remove apenas cercas externas envolventes sem destruir blocos internos balanceados
     if "```" in cleaned:
-        cleaned = _RE_STANDALONE_FENCE_LINE.sub("", cleaned)
+        had_outer_open = bool(cleaned.startswith("```"))
+        if had_outer_open:
+            cleaned = _RE_OUTER_OPEN_FENCE.sub("", cleaned, count=1)
 
-        # Caso a primeira linha comece com ```lang seguido de espaço e texto (sem quebra logo após)
-        if cleaned.startswith("```"):
-            first_nl = cleaned.find("\n")
-            if first_nl != -1:
-                header = cleaned[3:first_nl].strip()
-                if not header or re.fullmatch(r"[a-zA-Z0-9_+-]+", header):
-                    cleaned = cleaned[first_nl + 1 :]
-            else:
-                cleaned = cleaned[3:]
-
-        # Remove cerca de fechamento residual apenas se restou isolada ao final
-        stripped_end = cleaned.rstrip()
-        if stripped_end.endswith("```") and stripped_end[:-3].endswith("\n"):
-            cleaned = stripped_end[:-3]
+        if _RE_OUTER_CLOSE_FENCE.search(cleaned):
+            # Remove fechamento final se havia abertura externa ou se restou cerca desbalanceada
+            if had_outer_open or (cleaned.count("```") % 2 == 1):
+                cleaned = _RE_OUTER_CLOSE_FENCE.sub("", cleaned, count=1)
 
         # 3. Opcionalmente descarta blocos inline embutidos no meio de prosa
         if strip_inline_code_blocks and "```" in cleaned:
             cleaned = _RE_INLINE_CODE_SNIPPET.sub(" ", cleaned)
-
-        if "```" in cleaned:
-            cleaned = cleaned.replace("```", "")
+            if cleaned.count("```") % 2 == 1:
+                cleaned = cleaned.replace("```", "")
 
     return cleaned.strip()

@@ -2,9 +2,6 @@
 Testes unitários automatizados para o Auto-Discovery de Modelos VLM Locais.
 Verifica varredura de pasta, reconhecimento de GGUF e pareamento com projetores mmproj.
 """
-import pytest
-from pathlib import Path
-
 from src.engines.model_discovery import (
     is_valid_gguf,
     find_matching_mmproj,
@@ -94,7 +91,7 @@ def test_discover_vlm_models_caches_unchanged_dir_and_avoids_log_spam(tmp_path, 
         second = discover_vlm_models(models_dir)
         third = discover_vlm_models(models_dir)
 
-    assert first == [("Alpha-OCR", "models/Alpha-OCR.gguf")]
+    assert first == [("Alpha-OCR", str((models_dir / "Alpha-OCR.gguf").resolve()))]
     assert second == first
     assert third == first
 
@@ -132,10 +129,30 @@ def test_discover_qwen3_vl_original_filenames(tmp_path):
     assert discovered == [
         (
             "Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M",
-            "models/Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf",
+            str(m1.resolve()),
         ),
         (
             "Qwen3-VL-4B-Instruct-Q5_K_M",
-            "models/Qwen3-VL-4B-Instruct-Q5_K_M.gguf",
+            str(m2.resolve()),
         ),
     ]
+
+
+def test_corrupted_gguf_header_rejected_and_multifamily_mmproj_disambiguation(tmp_path):
+    """Rejeita GGUF truncado/corrompido e não pareia mmproj de família diferente."""
+    corrupted = tmp_path / "corrompido.gguf"
+    corrupted.write_bytes(b"GGU")  # menor que 4 bytes
+    assert is_valid_gguf(corrupted) is False
+
+    bad_ver = tmp_path / "versao_invalida.gguf"
+    bad_ver.write_bytes(b"GGUF\x63\x00\x00\x00" + b"\x00" * 16)  # versão 99 inválida
+    assert is_valid_gguf(bad_ver) is False
+
+    model_a = tmp_path / "Qwen3-VL-4B-Q5_K_M.gguf"
+    model_b = tmp_path / "Ministral-3B-Q5_K_M.gguf"
+    mmproj_b = tmp_path / "Ministral-3B-Q5_K_M-mmproj-F16.gguf"
+    for f in (model_a, model_b, mmproj_b):
+        f.write_bytes(b"GGUF\x03\x00\x00\x00" + b"\x00" * 16)
+
+    assert find_matching_mmproj(model_a, tmp_path) is None
+    assert find_matching_mmproj(model_b, tmp_path) == mmproj_b

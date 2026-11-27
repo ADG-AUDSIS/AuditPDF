@@ -5,7 +5,7 @@ Design System Institucional e Arquitetura Bento (100% Offline).
 """
 import logging
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Optional
 
 import psutil
 from PySide6.QtCore import Qt, Signal, QSize
@@ -29,11 +29,11 @@ logger = logging.getLogger("AuditPDF.LeftSidebar")
 class LeftSidebar(QFrame):
     """
     Sidebar esquerda de navegação e monitoramento de motores locais.
-    Contém seções de navegação exclusiva (Início, Biblioteca, Fila, Configurações, Diretrizes)
+    Contém seções de navegação exclusiva (Início, Biblioteca, Configurações, Ajuda)
     e um cartão informativo de integridade dos motores locais (Tesseract, VLM e RAM).
     """
 
-    view_changed = Signal(str)  # "home", "library", "queue", "settings", "guidelines"
+    view_changed = Signal(str)  # "home", "library", "settings", "guidelines"
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -84,39 +84,10 @@ class LeftSidebar(QFrame):
         self.lbl_lib_badge.setProperty("class", "NavBadge")
         self.lbl_lib_badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.lbl_lib_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        lib_badge_layout = QHBoxLayout(self.btn_library)
-        lib_badge_layout.setContentsMargins(0, 0, 8, 0)
-        lib_badge_layout.addStretch(1)
-        lib_badge_layout.addWidget(self.lbl_lib_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.btn_library.installEventFilter(self)
 
         self.button_group.addButton(self.btn_library)
         main_layout.addWidget(self.btn_library)
-        main_layout.addSpacing(3)
-
-        # Botão Fila de Execução (oculto conforme Opção A - fluxo modal)
-        self.btn_queue = QPushButton("  Fila de Execução", self)
-        self.btn_queue.setObjectName("BtnNavQueue")
-        self.btn_queue.setProperty("class", "NavItem")
-        self.btn_queue.setCheckable(True)
-        self.btn_queue.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_queue.setIconSize(QSize(17, 17))
-
-        self.lbl_queue_badge = QLabel("0", self.btn_queue)
-        self.lbl_queue_badge.setObjectName("NavQueueBadge")
-        self.lbl_queue_badge.setProperty("class", "NavBadge")
-        self.lbl_queue_badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.lbl_queue_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        queue_badge_layout = QHBoxLayout(self.btn_queue)
-        queue_badge_layout.setContentsMargins(0, 0, 8, 0)
-        queue_badge_layout.addStretch(1)
-        queue_badge_layout.addWidget(self.lbl_queue_badge, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        self.button_group.addButton(self.btn_queue)
-        self.btn_queue.setVisible(False)
-        self.btn_queue.hide()
-        main_layout.addWidget(self.btn_queue)
 
         # Espaçamento entre Seção 1 e Seção 2
         main_layout.addSpacing(18)
@@ -156,7 +127,6 @@ class LeftSidebar(QFrame):
         self._view_meta = {
             "home": {"btn": self.btn_home, "icon": "home"},
             "library": {"btn": self.btn_library, "icon": "book-open"},
-            "queue": {"btn": self.btn_queue, "icon": "clock"},
             "settings": {"btn": self.btn_settings, "icon": "sliders"},
             "guidelines": {"btn": self.btn_guidelines, "icon": "help-circle"},
         }
@@ -183,52 +153,46 @@ class LeftSidebar(QFrame):
         self.lbl_engine_title.setObjectName("EngineHealthTitle")
         engine_layout.addWidget(self.lbl_engine_title)
 
-        # Linha 1: Tesseract 5 OCR
-        row_tess = QHBoxLayout()
-        row_tess.setContentsMargins(0, 0, 0, 0)
-        lbl_tess_desc = QLabel("Tesseract 5 OCR:", self.engine_card)
-        lbl_tess_desc.setProperty("class", "EngineHealthLabel")
-        self.lbl_tess_status = QLabel("● Ativo", self.engine_card)
-        self.lbl_tess_status.setObjectName("EngineTessStatus")
-        self.lbl_tess_status.setProperty("class", "EngineStatusOk")
-        self.lbl_tess_status.setProperty("status", "ok")
-        row_tess.addWidget(lbl_tess_desc)
-        row_tess.addStretch(1)
-        row_tess.addWidget(self.lbl_tess_status)
-        engine_layout.addLayout(row_tess)
-
-        # Linha 2: VLM Local (IA)
-        row_vlm = QHBoxLayout()
-        row_vlm.setContentsMargins(0, 0, 0, 0)
-        lbl_vlm_desc = QLabel("VLM Local (IA):", self.engine_card)
-        lbl_vlm_desc.setProperty("class", "EngineHealthLabel")
-        self.lbl_vlm_status = QLabel("● Ativo", self.engine_card)
-        self.lbl_vlm_status.setObjectName("EngineVlmStatus")
-        self.lbl_vlm_status.setProperty("class", "EngineStatusOk")
-        self.lbl_vlm_status.setProperty("status", "ok")
-        row_vlm.addWidget(lbl_vlm_desc)
-        row_vlm.addStretch(1)
-        row_vlm.addWidget(self.lbl_vlm_status)
-        engine_layout.addLayout(row_vlm)
-
-        # Linha 3: Memória Livre
-        row_mem = QHBoxLayout()
-        row_mem.setContentsMargins(0, 0, 0, 0)
-        lbl_mem_desc = QLabel("Memória Livre:", self.engine_card)
-        lbl_mem_desc.setProperty("class", "EngineHealthLabel")
-        self.lbl_mem_status = QLabel("0.0 GB RAM", self.engine_card)
-        self.lbl_mem_status.setObjectName("EngineMemStatus")
-        self.lbl_mem_status.setProperty("class", "EngineMemoryValue")
-        row_mem.addWidget(lbl_mem_desc)
-        row_mem.addStretch(1)
-        row_mem.addWidget(self.lbl_mem_status)
-        engine_layout.addLayout(row_mem)
+        self.lbl_tess_status = self._add_engine_status_row(
+            engine_layout, "Tesseract 5 OCR:", "EngineTessStatus", "● Ativo", "EngineStatusOk", "ok"
+        )
+        self.lbl_vlm_status = self._add_engine_status_row(
+            engine_layout, "VLM Local (IA):", "EngineVlmStatus", "● Ativo", "EngineStatusOk", "ok"
+        )
+        self.lbl_mem_status = self._add_engine_status_row(
+            engine_layout, "Memória Livre:", "EngineMemStatus", "0.0 GB RAM", "EngineMemoryValue"
+        )
 
         main_layout.addWidget(self.engine_card)
 
         # Atualizações iniciais de estado, ícones e motores
         self._update_selection_states("home")
         self.refresh_engine_status()
+
+    def _add_engine_status_row(
+        self,
+        parent_layout: QVBoxLayout,
+        label_text: str,
+        object_name: str,
+        initial_text: str,
+        css_class: str,
+        status_prop: Optional[str] = None,
+    ) -> QLabel:
+        """Cria uma linha padronizada de status no EngineHealthCard."""
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        lbl_desc = QLabel(label_text, self.engine_card)
+        lbl_desc.setProperty("class", "EngineHealthLabel")
+        lbl_val = QLabel(initial_text, self.engine_card)
+        lbl_val.setObjectName(object_name)
+        lbl_val.setProperty("class", css_class)
+        if status_prop is not None:
+            lbl_val.setProperty("status", status_prop)
+        row.addWidget(lbl_desc)
+        row.addStretch(1)
+        row.addWidget(lbl_val)
+        parent_layout.addLayout(row)
+        return lbl_val
 
     # -----------------------------------------------------------------
     # Métodos Públicos
@@ -250,15 +214,25 @@ class LeftSidebar(QFrame):
         self._update_selection_states(view_name)
         self.view_changed.emit(view_name)
 
+    def _position_badge(self, btn: QPushButton, badge: QLabel) -> None:
+        """Posiciona badge numericamente à direita sem instalar QLayout sobre o QPushButton."""
+        badge.adjustSize()
+        bw = max(20, badge.sizeHint().width() + 8)
+        bh = max(18, badge.sizeHint().height())
+        badge.setGeometry(max(0, btn.width() - bw - 8), max(0, (btn.height() - bh) // 2), bw, bh)
+
+    def eventFilter(self, watched, event) -> bool:
+        from PySide6.QtCore import QEvent
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            if watched is self.btn_library:
+                self._position_badge(self.btn_library, self.lbl_lib_badge)
+        return super().eventFilter(watched, event)
+
     def set_library_count(self, count: int) -> None:
         """Atualiza a contagem numérica exibida no badge da Biblioteca de Processos."""
         safe_count = max(0, int(count))
         self.lbl_lib_badge.setText(str(safe_count))
-
-    def set_queue_count(self, count: int) -> None:
-        """Atualiza a contagem numérica exibida no badge da Fila de Execução."""
-        safe_count = max(0, int(count))
-        self.lbl_queue_badge.setText(str(safe_count))
+        self._position_badge(self.btn_library, self.lbl_lib_badge)
 
     def refresh_engine_status(self) -> None:
         """
@@ -280,11 +254,36 @@ class LeftSidebar(QFrame):
             self.lbl_tess_status.setProperty("class", tess_class)
             self.lbl_tess_status.setProperty("status", tess_status)
 
-        # 2. VLM Local (IA) — get_available_vlm_models usa cache por mtime/tamanho sem spam em disco
-        vlm_exists = bool(get_available_vlm_models())
-        vlm_text = "● Ativo" if vlm_exists else "● Indisponível"
-        vlm_status = "ok" if vlm_exists else "warn"
-        vlm_class = "EngineStatusOk" if vlm_exists else "EngineStatusWarn"
+        # 2. Memória Livre via psutil
+        try:
+            free_bytes = psutil.virtual_memory().available
+            free_gb = free_bytes / (1024 ** 3)
+            free_mb = free_bytes / (1024 ** 2)
+        except Exception as e:
+            logger.warning(f"Erro ao ler memória do sistema com psutil: {e}")
+            free_gb = 0.0
+            free_mb = 0.0
+
+        # 3. VLM Local (IA) — valida modelo GGUF + projetor multimodal mmproj + disponibilidade mínima
+        vlm_models = get_available_vlm_models()
+        has_mmproj_model = any("(Sem Visão" not in lbl for lbl, _path in vlm_models)
+        from src.config.constants import VLM_MIN_FREE_RAM_MB
+        if has_mmproj_model and free_mb >= float(VLM_MIN_FREE_RAM_MB):
+            vlm_text = "● Ativo"
+            vlm_status = "ok"
+            vlm_class = "EngineStatusOk"
+        elif has_mmproj_model:
+            vlm_text = "● RAM Baixa"
+            vlm_status = "warn"
+            vlm_class = "EngineStatusWarn"
+        elif vlm_models:
+            vlm_text = "● Sem Visão"
+            vlm_status = "warn"
+            vlm_class = "EngineStatusWarn"
+        else:
+            vlm_text = "● Indisponível"
+            vlm_status = "warn"
+            vlm_class = "EngineStatusWarn"
         vlm_changed = (
             self.lbl_vlm_status.text() != vlm_text
             or self.lbl_vlm_status.property("status") != vlm_status
@@ -293,14 +292,6 @@ class LeftSidebar(QFrame):
             self.lbl_vlm_status.setText(vlm_text)
             self.lbl_vlm_status.setProperty("class", vlm_class)
             self.lbl_vlm_status.setProperty("status", vlm_status)
-
-        # 3. Memória Livre via psutil
-        try:
-            free_bytes = psutil.virtual_memory().available
-            free_gb = free_bytes / (1024 ** 3)
-        except Exception as e:
-            logger.warning(f"Erro ao ler memória do sistema com psutil: {e}")
-            free_gb = 0.0
 
         mem_text = f"{free_gb:.1f} GB RAM"
         if self.lbl_mem_status.text() != mem_text:
@@ -318,15 +309,24 @@ class LeftSidebar(QFrame):
     # -----------------------------------------------------------------
     # Métodos Internos
     # -----------------------------------------------------------------
-    def _update_selection_states(self, active_view: str) -> None:
+    def update_theme_icons(self, theme_name: str = "light") -> None:
+        """Atualiza os ícones da sidebar de acordo com o tema ativo."""
+        self._update_selection_states(self._current_view, theme_name=theme_name)
+
+    def _update_selection_states(self, active_view: str, theme_name: Optional[str] = None) -> None:
         """Atualiza os ícones vetoriais e estilos de badges para refletir a visão ativa."""
+        if theme_name is None:
+            from src.config.settings import settings
+            theme_name = getattr(settings, "theme", "light")
+        is_dark = str(theme_name or "").strip().lower() == "dark"
+        inactive_color = "#94a3b8" if is_dark else "#5b6678"
         for name, meta in self._view_meta.items():
             btn: QPushButton = meta["btn"]
             icon_name: str = meta["icon"]
             is_active = (name == active_view)
 
-            # Ícone laranja quando selecionado, cor cinza/muted quando inativo
-            color = "#fc814a" if is_active else "#5b6678"
+            # Ícone laranja quando selecionado, cor neutra quando inativo
+            color = "#fc814a" if is_active else inactive_color
             btn_icon = IconProvider.get_icon(icon_name, color=color, size=17)
             if not btn_icon.isNull():
                 btn.setIcon(btn_icon)
@@ -337,10 +337,3 @@ class LeftSidebar(QFrame):
         self.lbl_lib_badge.setProperty("class", "NavBadge NavBadgeActive" if lib_active else "NavBadge")
         self.lbl_lib_badge.style().unpolish(self.lbl_lib_badge)
         self.lbl_lib_badge.style().polish(self.lbl_lib_badge)
-
-        # Atualiza badge da fila de execução
-        queue_active = (active_view == "queue")
-        self.lbl_queue_badge.setProperty("badgeActive", "true" if queue_active else "false")
-        self.lbl_queue_badge.setProperty("class", "NavBadge NavBadgeActive" if queue_active else "NavBadge")
-        self.lbl_queue_badge.style().unpolish(self.lbl_queue_badge)
-        self.lbl_queue_badge.style().polish(self.lbl_queue_badge)

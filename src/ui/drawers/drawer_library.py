@@ -37,17 +37,17 @@ class LibraryItemCard(QFrame):
         top_row.setContentsMargins(0, 0, 0, 0)
         top_row.setSpacing(8)
 
-        icon_lbl = QLabel(self)
-        icon_lbl.setPixmap(IconProvider.get_icon("file-text", color="#4a6fa5", size=16).pixmap(16, 16))
-        icon_lbl.setFixedSize(18, 18)
-        icon_lbl.setAlignment(Qt.AlignCenter)
-        top_row.addWidget(icon_lbl)
+        self.icon_lbl = QLabel(self)
+        self.icon_lbl.setFixedSize(18, 18)
+        self.icon_lbl.setAlignment(Qt.AlignCenter)
+        top_row.addWidget(self.icon_lbl)
 
         p = Path(file_path)
-        file_name = p.name or file_path
+        self._file_name = p.name or file_path
         fm = self.fontMetrics()
-        elided_name = fm.elidedText(file_name, Qt.ElideMiddle, 240)
+        elided_name = fm.elidedText(self._file_name, Qt.ElideMiddle, 240)
         self.lbl_name = QLabel(elided_name, self)
+        self.lbl_name.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_name.setProperty("class", "LibraryItemTitle")
         self.lbl_name.setToolTip(file_path)
         top_row.addWidget(self.lbl_name, 1)
@@ -55,7 +55,6 @@ class LibraryItemCard(QFrame):
         self.btn_del = QPushButton(self)
         self.btn_del.setProperty("class", "ViewerBtnIcon")
         self.btn_del.setFixedSize(22, 22)
-        self.btn_del.setIcon(IconProvider.get_icon("x", color="#94a3b8", size=12))
         self.btn_del.setIconSize(QSize(12, 12))
         self.btn_del.setToolTip("Remover da biblioteca")
         self.btn_del.setCursor(Qt.PointingHandCursor)
@@ -69,17 +68,17 @@ class LibraryItemCard(QFrame):
         bottom_row.setContentsMargins(0, 0, 0, 0)
         bottom_row.setSpacing(6)
 
-        dir_str = str(p.parent) if p.parent else ""
+        self._dir_str = str(p.parent) if p.parent else ""
         fm = self.fontMetrics()
-        elided_dir = fm.elidedText(dir_str, Qt.ElideMiddle, 210)
+        elided_dir = fm.elidedText(self._dir_str, Qt.ElideMiddle, 210)
         self.lbl_path = QLabel(elided_dir, self)
+        self.lbl_path.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_path.setProperty("class", "LibraryItemPath")
         self.lbl_path.setToolTip(file_path)
         bottom_row.addWidget(self.lbl_path, 1)
 
         self.btn_open = QPushButton(" Abrir", self)
         self.btn_open.setProperty("class", "LibraryOpenBtn")
-        self.btn_open.setIcon(IconProvider.get_icon("folder-open", color="#4a6fa5", size=12))
         self.btn_open.setIconSize(QSize(12, 12))
         self.btn_open.setCursor(Qt.PointingHandCursor)
         self.btn_open.setFixedHeight(26)
@@ -87,11 +86,36 @@ class LibraryItemCard(QFrame):
         bottom_row.addWidget(self.btn_open)
 
         layout.addLayout(bottom_row)
+        self.update_theme_icons(getattr(settings, "theme", "light"))
 
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self.open_requested.emit(self.file_path)
-        super().mousePressEvent(event)
+    def update_theme_icons(self, theme_name: str = "light") -> None:
+        """Atualiza cores dos ícones do card conforme o tema ativo."""
+        is_dark = str(theme_name or "").strip().lower() == "dark"
+        accent = "#7da2d4" if is_dark else "#3d5a80"
+        muted = "#cbd5e1" if is_dark else "#64748b"
+        self.icon_lbl.setPixmap(IconProvider.get_icon("file-text", color=accent, size=16).pixmap(16, 16))
+        self.btn_del.setIcon(IconProvider.get_icon("x", color=muted, size=12))
+        self.btn_open.setIcon(IconProvider.get_icon("folder-open", color=accent, size=12))
+
+    def _update_elided_texts(self) -> None:
+        if self.width() <= 60:
+            return
+        fm = self.fontMetrics()
+        avail_name = max(140, self.lbl_name.width() if self.lbl_name.width() > 40 else self.width() - 78)
+        avail_path = max(120, self.lbl_path.width() if self.lbl_path.width() > 40 else self.width() - 108)
+        self.lbl_name.setText(fm.elidedText(self._file_name, Qt.ElideMiddle, avail_name))
+        self.lbl_path.setText(fm.elidedText(self._dir_str, Qt.ElideMiddle, avail_path))
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._update_elided_texts()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.rect().contains(event.pos()):
+            child = self.childAt(event.pos())
+            if child not in (self.btn_del, self.btn_open):
+                self.open_requested.emit(self.file_path)
+        super().mouseReleaseEvent(event)
 
 
 class DrawerLibrary(QWidget):
@@ -100,6 +124,7 @@ class DrawerLibrary(QWidget):
     home_requested = Signal()
     document_selected = Signal(str)
     files_changed = Signal()
+    file_removed = Signal(str)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -222,8 +247,20 @@ class DrawerLibrary(QWidget):
 
         self.list_layout.addStretch(1)
 
+    def update_theme_icons(self, theme_name: str = "light") -> None:
+        """Atualiza ícones da barra e cards da biblioteca para o tema ativo."""
+        is_dark = str(theme_name or "").strip().lower() == "dark"
+        muted = "#cbd5e1" if is_dark else "#64748b"
+        if hasattr(self, "btn_close"):
+            self.btn_close.setIcon(IconProvider.get_icon("x", color=muted, size=14))
+        for i in range(self.list_layout.count()):
+            w = self.list_layout.itemAt(i).widget()
+            if isinstance(w, LibraryItemCard):
+                w.update_theme_icons(theme_name)
+
     def _on_remove_file(self, file_path: str) -> None:
         """Remove o arquivo do histórico e atualiza a exibição."""
         settings.remove_recent_file(file_path)
         self.refresh_files()
         self.files_changed.emit()
+        self.file_removed.emit(file_path)

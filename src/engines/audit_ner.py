@@ -5,13 +5,14 @@ processos administrativos/SEI, e-mails, telefones e nomes em contexto LGPD.
 Suporta fallback OCR em folhas digitalizadas, exportação Excel e tarjamento digital PDF.
 AuditPDF - CGM-Rio.
 """
+import datetime
 import os
 import re
 import uuid
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Tuple, Optional, Set, Dict
+from typing import Any, List, Tuple, Optional, Set, Dict
 import pymupdf as fitz
 
 from src.config.constants import BATCH_SIZE
@@ -20,7 +21,6 @@ from src.utils.formatters import (
     PII_ENTITY_TYPES,
     format_cpf,
     format_cnpj,
-    mask_cpf,
     mask_pii_value,
     sanitize_excel_text,
 )
@@ -63,7 +63,13 @@ class AuditNER:
         re.IGNORECASE,
     )
     _RE_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-    _RE_TEL = re.compile(r"(?<!\d)(?:\+55\s*)?(?:\(\d{2}\)\s*|\d{2}\s+)(?:9\s?)?\d{4}[-\s]\d{4}(?!\d)")
+    _RE_TEL = re.compile(
+        r"(?<!\d)(?:"
+        r"\+55\s*(?:\([1-9]\d\)|[1-9]\d)\s*(?:9\s?)?\d{4}[-\.\s]?\d{4}"
+        r"|\([1-9]\d\)\s*(?:9\s?)?\d{4}[-\.\s]?\d{4}"
+        r"|[1-9]\d\s+(?:9\s?)?\d{4}[-\.]\d{4}"
+        r")(?!\d)"
+    )
     _RE_PESSOA = re.compile(
         r"(?i:Servidor(?:a)?|Interessad[oa]|Requerente|Contratad[oa]|Representante|"
         r"Respons[aá]vel|Auditor(?:a)?|Nome|Sr\.?\(?a?\)?|Signat[aá]ri[oa])\s*[:\-]\s*"
@@ -73,11 +79,13 @@ class AuditNER:
     )
 
     @staticmethod
-    def validate_cpf_modulo11(cpf_raw: str) -> bool:
+    def validate_cpf_modulo11(cpf_raw: Optional[str]) -> bool:
         """
         Validação matemática oficial do algoritmo Módulo 11 da Receita Federal para CPFs.
         Calcula os dois dígitos verificadores e rejeita sequências repetidas.
         """
+        if not isinstance(cpf_raw, str) or not cpf_raw:
+            return False
         digits = [int(c) for c in re.sub(r"\D", "", cpf_raw)]
         if len(digits) != 11:
             return False
@@ -100,10 +108,12 @@ class AuditNER:
         return True
 
     @staticmethod
-    def validate_cnpj_modulo11(cnpj_raw: str) -> bool:
+    def validate_cnpj_modulo11(cnpj_raw: Optional[str]) -> bool:
         """
         Validação matemática oficial do algoritmo Módulo 11 para CNPJs.
         """
+        if not isinstance(cnpj_raw, str) or not cnpj_raw:
+            return False
         digits = [int(c) for c in re.sub(r"\D", "", cnpj_raw)]
         if len(digits) != 14:
             return False
@@ -133,18 +143,17 @@ class AuditNER:
     ) -> Tuple[str, List[Tuple[float, float, float, float, str]]]:
         """Executa OCR leve em memória para folhas digitalizadas ou híbridas com imagem dominante."""
         try:
-            import numpy as np
-            from src.engines.ocr.preprocess import clamp_safe_dpi
+            import cv2
             from src.engines.ocr.tesseract_layout import extract_tesseract_layout
+            from src.engines.pdf_structural import PDFStructuralEngine
+            from src.utils.image_helpers import pixmap_to_opencv
 
             rect = page.rect
-            safe_dpi = clamp_safe_dpi(rect, dpi)
-            pix = page.get_pixmap(dpi=safe_dpi, colorspace=fitz.csRGB, alpha=False)
-            rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
-            if pix.n == 4:
-                rgb = rgb[:, :, :3]
+            mat = PDFStructuralEngine._safe_zoom_matrix(page, float(dpi) / 72.0)
+            pix = page.get_pixmap(matrix=mat, colorspace=fitz.csRGB, alpha=False)
+            rgb = cv2.cvtColor(pixmap_to_opencv(pix), cv2.COLOR_BGR2RGB)
             blocks = extract_tesseract_layout(rgb, lang="por")
-            scale = 72.0 / float(safe_dpi)
+            scale = float(rect.width) / float(max(1, pix.width))
             ocr_words: List[Tuple[float, float, float, float, str]] = []
             lines_txt: List[str] = []
             for blk in blocks:
@@ -214,9 +223,9 @@ class AuditNER:
                 suffix = token[idx + 1 :]
                 if len(suffix) >= 2 and target_clean.startswith(suffix):
                     return suffix
-        # 2. Fallback: maior sufixo significativo (>= 4 chars) que seja prefixo de target_clean
+        # 2. Fallback: maior sufixo significativo (>= 2 chars) que seja prefixo de target_clean
         max_len = min(len(token) - 1, len(target_clean))
-        for length in range(max_len, 3, -1):
+        for length in range(max_len, 1, -1):
             suffix = token[-length:]
             if target_clean.startswith(suffix):
                 return suffix
@@ -230,13 +239,14 @@ class AuditNER:
         page_words: Optional[List[Tuple[float, float, float, float, str]]] = None,
         used_word_starts: Optional[Set[object]] = None,
         ocr_mode: bool = False,
+        context_anchor: Optional[str] = None,
     ) -> Tuple[Tuple[float, float, float, float], ...]:
         """
         Resolve uma ou mais caixas delimitadoras (por linha, sem união entre linhas)
         da k-ésima ocorrência do termo na página.
         """
         collapsed = " ".join(raw_value.split())
-        occ_key = collapsed.lower()
+        occ_key = (context_anchor or collapsed).strip().lower()
         occ_idx = occurrence_cache.get(occ_key, 0)
         occurrence_cache[occ_key] = occ_idx + 1
         target_clean = re.sub(r"\s+", "", raw_value).lower()
@@ -254,6 +264,29 @@ class AuditNER:
                 if found:
                     candidates = found
                     break
+
+            if candidates and context_anchor:
+                anchor_collapsed = " ".join(context_anchor.split())
+                anchor_rects: List[fitz.Rect] = []
+                for aq in (context_anchor.strip(), anchor_collapsed):
+                    if not aq:
+                        continue
+                    try:
+                        af = page.search_for(aq)
+                    except Exception:
+                        af = []
+                    if af:
+                        anchor_rects = af
+                        break
+                if anchor_rects:
+                    anchor_ref = anchor_rects[occ_idx] if occ_idx < len(anchor_rects) else anchor_rects[-1]
+                    filtered = [
+                        r for r in candidates
+                        if r.intersects(anchor_ref)
+                        or (min(r.y1, anchor_ref.y1) - max(r.y0, anchor_ref.y0)) > 0
+                    ]
+                    if filtered:
+                        candidates = filtered
 
             if candidates:
                 groups: List[List[fitz.Rect]] = []
@@ -339,21 +372,6 @@ class AuditNER:
                     end_i += 1
 
         return ((0.0, 0.0, 0.0, 0.0),)
-
-    @staticmethod
-    def _resolve_entity_bbox(
-        page: fitz.Page,
-        raw_value: str,
-        occurrence_cache: Dict[str, int],
-        page_words: Optional[List[Tuple[float, float, float, float, str]]] = None,
-        used_word_starts: Optional[Set[object]] = None,
-        ocr_mode: bool = False,
-    ) -> Tuple[float, float, float, float]:
-        """Resolve a bounding box principal da k-ésima ocorrência do termo na página."""
-        boxes = AuditNER._resolve_entity_bboxes(
-            page, raw_value, occurrence_cache, page_words, used_word_starts, ocr_mode
-        )
-        return boxes[0] if boxes else (0.0, 0.0, 0.0, 0.0)
 
     @staticmethod
     def _overlaps_span(span: Tuple[int, int], occupied: List[Tuple[int, int]]) -> bool:
@@ -490,11 +508,11 @@ class AuditNER:
         re_tel = cls._RE_TEL
         re_pessoa = cls._RE_PESSOA
 
-        # 1. Processos SEI / Administrativos (antes de CPF/Telefone para evitar colisão numérica)
-        if "PROCESSO_SEI" in active_types:
-            for m in re_processo.finditer(text):
-                raw = m.group().strip()
-                claimed_spans.append(m.span())
+        # 1. Processos SEI / Administrativos (sempre reserva spans para evitar colisão em CPF/Telefone)
+        for m in re_processo.finditer(text):
+            raw = m.group().strip()
+            claimed_spans.append(m.span())
+            if "PROCESSO_SEI" in active_types:
                 boxes = cls._resolve_entity_bboxes(
                     page, raw, occurrence_cache, page_words, used_word_starts, ocr_mode
                 )
@@ -510,19 +528,19 @@ class AuditNER:
                     )
                 )
 
-        # 2. CNPJ (antes de CPF porque 14 dígitos contêm 11 dígitos)
-        if "CNPJ" in active_types:
-            for m in re_cnpj.finditer(text):
-                if cls._overlaps_span(m.span(), claimed_spans):
-                    continue
-                raw = m.group().strip()
-                digits = re.sub(r"\D", "", raw)
-                if len(digits) != 14 or len(set(digits)) == 1:
-                    continue
-                is_valid = cls.validate_cnpj_modulo11(raw)
-                if strict_mod11 and not is_valid:
-                    continue
-                claimed_spans.append(m.span())
+        # 2. CNPJ (sempre reserva spans válidos antes de CPF porque 14 dígitos contêm 11 dígitos)
+        for m in re_cnpj.finditer(text):
+            if cls._overlaps_span(m.span(), claimed_spans):
+                continue
+            raw = m.group().strip()
+            digits = re.sub(r"\D", "", raw)
+            if len(digits) != 14 or len(set(digits)) == 1:
+                continue
+            is_valid = cls.validate_cnpj_modulo11(raw)
+            if strict_mod11 and not is_valid:
+                continue
+            claimed_spans.append(m.span())
+            if "CNPJ" in active_types:
                 boxes = cls._resolve_entity_bboxes(
                     page, raw, occurrence_cache, page_words, used_word_starts, ocr_mode
                 )
@@ -578,7 +596,7 @@ class AuditNER:
                 boxes = cls._resolve_entity_bboxes(
                     page, raw, occurrence_cache, page_words, used_word_starts, ocr_mode
                 )
-                norm_val = re.sub(r"\s+", " ", raw).replace("RS ", "R$ ")
+                norm_val = re.sub(r"\bRS\s*(?=(?:\(\s*)?-?\s*\d)", "R$ ", re.sub(r"\s+", " ", raw))
                 entities.append(
                     NEREntity(
                         entity_type="VALOR_BRL",
@@ -594,9 +612,16 @@ class AuditNER:
         # 5. Datas (numéricas, ISO e por extenso em português)
         if "DATA" in active_types:
             seen_data_spans: List[Tuple[int, int]] = []
+            _pt_months = {
+                "janeiro": 1, "fevereiro": 2, "março": 3, "marco": 3, "abril": 4,
+                "maio": 5, "junho": 6, "julho": 7, "agosto": 8, "setembro": 9,
+                "outubro": 10, "novembro": 11, "dezembro": 12,
+            }
             for m in re_data_num.finditer(text):
-                day, month, _year = int(m.group(1)), int(m.group(2)), int(m.group(3))
-                if not (1 <= day <= 31 and 1 <= month <= 12):
+                day, month, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                try:
+                    datetime.date(year, month, day)
+                except ValueError:
                     continue
                 seen_data_spans.append(m.span())
                 raw = m.group().strip()
@@ -618,8 +643,10 @@ class AuditNER:
             for m in re_data_iso.finditer(text):
                 if cls._overlaps_span(m.span(), seen_data_spans):
                     continue
-                month, day = int(m.group(2)), int(m.group(3))
-                if not (1 <= day <= 31 and 1 <= month <= 12):
+                year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                try:
+                    datetime.date(year, month, day)
+                except ValueError:
                     continue
                 seen_data_spans.append(m.span())
                 raw = m.group().strip()
@@ -640,7 +667,11 @@ class AuditNER:
 
             for m in re_data_ext.finditer(text):
                 day_num = int(re.sub(r"\D", "", m.group(1)) or "0")
-                if not (1 <= day_num <= 31):
+                month_num = _pt_months.get(m.group(2).lower(), 0)
+                year_num = int(m.group(3))
+                try:
+                    datetime.date(year_num, month_num, day_num)
+                except ValueError:
                     continue
                 raw = m.group().strip()
                 boxes = cls._resolve_entity_bboxes(
@@ -703,7 +734,13 @@ class AuditNER:
                 if len(raw) < 5:
                     continue
                 boxes = cls._resolve_entity_bboxes(
-                    page, raw, occurrence_cache, page_words, used_word_starts, ocr_mode
+                    page,
+                    raw,
+                    occurrence_cache,
+                    page_words,
+                    used_word_starts,
+                    ocr_mode,
+                    context_anchor=m.group(0).strip(),
                 )
                 entities.append(
                     NEREntity(
@@ -727,6 +764,7 @@ class AuditNER:
         allowed_types: Optional[Set[str]] = None,
         strict_mod11: bool = True,
         use_ocr_fallback: bool = True,
+        worker: Optional[Any] = None,
     ) -> List[NEREntity]:
         """Varre o documento em streaming retornando todas as entidades mapeadas."""
         from src.engines.pdf_structural import PDFStructuralEngine
@@ -734,8 +772,16 @@ class AuditNER:
         all_entities = []
         try:
             with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
-                page_list = pages or list(range(1, len(doc) + 1))
+                page_list = list(pages) if pages is not None else list(range(1, len(doc) + 1))
+                total_p = max(1, len(page_list))
                 for step_idx, p_num in enumerate(page_list, start=1):
+                    if worker is not None:
+                        if getattr(worker, "is_cancelled", False):
+                            break
+                        if hasattr(worker, "check_pause"):
+                            worker.check_pause()
+                        if hasattr(worker, "emit_progress"):
+                            worker.emit_progress(step_idx - 1, total_p, f"Auditando entidades da folha {p_num}...")
                     idx = p_num - 1
                     if 0 <= idx < len(doc):
                         page_entities = cls.find_entities_in_page(
@@ -765,15 +811,25 @@ class AuditNER:
         removendo glifos de texto e destruindo irreversivelmente os pixels das imagens
         sob as caixas tarjadas (PDF_REDACT_IMAGE_PIXELS), preservando o restante da folha.
         """
-        target_types = set(redact_types) if redact_types is not None else set(PII_ENTITY_TYPES)
+        import math
+
+        target_types = (
+            {str(t).strip().upper() for t in redact_types}
+            if redact_types is not None
+            else set(PII_ENTITY_TYPES)
+        )
         by_page: Dict[int, List[Tuple[float, float, float, float]]] = {}
         invalid_bbox_count = 0
         for ent in entities:
-            if ent.entity_type in target_types:
+            ent_type_norm = str(getattr(ent, "entity_type", "")).strip().upper()
+            if ent_type_norm in target_types:
                 raw_boxes = ent.bboxes if getattr(ent, "bboxes", ()) else (ent.bbox,)
                 valid_boxes = [
                     box for box in raw_boxes
-                    if len(box) == 4 and box[2] > box[0] and box[3] > box[1]
+                    if len(box) == 4
+                    and all(math.isfinite(float(c)) for c in box)
+                    and box[2] > box[0]
+                    and box[3] > box[1]
                 ]
                 if valid_boxes:
                     by_page.setdefault(ent.page_number, []).extend(valid_boxes)
@@ -856,45 +912,54 @@ class AuditNER:
         tmp_file = out_file.parent / f".tmp_ner_{uuid.uuid4().hex}.xlsx"
 
         wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = "Entidades_AuditNER"
-
-        headers = ["Folha", "Classe", "Valor Encontrado", "Normalizado / LGPD", "Módulo 11", "Coordenadas (pts)"]
-        header_fill = PatternFill(start_color="293241", end_color="293241", fill_type="solid")
-        header_font = Font(name="Segoe UI", size=11, bold=True, color="FFFFFF")
-
-        for col_idx, h in enumerate(headers, start=1):
-            c = ws.cell(row=1, column=col_idx, value=h)
-            c.fill = header_fill
-            c.font = header_font
-            c.alignment = Alignment(horizontal="center", vertical="center")
-
-        for row_idx, ent in enumerate(entities, start=2):
-            is_pii = ent.entity_type in PII_ENTITY_TYPES
-            lgpd_val = mask_pii_value(ent.entity_type, ent.normalized_value) if is_pii else ent.normalized_value
-            found_val = (
-                ent.raw_value
-                if (include_raw_pii or not is_pii)
-                else mask_pii_value(ent.entity_type, ent.raw_value)
-            )
-            mod11_txt = (
-                "Válido" if ent.is_valid_mod11 else "Dígito Inválido / Simulado"
-            ) if ent.entity_type in ("CPF", "CNPJ") else "N/A"
-            bbox_txt = f"({ent.bbox[0]:.1f}, {ent.bbox[1]:.1f}, {ent.bbox[2]:.1f}, {ent.bbox[3]:.1f})"
-
-            ws.cell(row=row_idx, column=1, value=ent.page_number)
-            ws.cell(row=row_idx, column=2, value=sanitize_excel_text(ent.entity_type))
-            ws.cell(row=row_idx, column=3, value=sanitize_excel_text(found_val))
-            ws.cell(row=row_idx, column=4, value=sanitize_excel_text(lgpd_val))
-            ws.cell(row=row_idx, column=5, value=sanitize_excel_text(mod11_txt))
-            ws.cell(row=row_idx, column=6, value=sanitize_excel_text(bbox_txt))
-
-        for col in ws.columns:
-            max_len = max((len(str(c.value or "")) for c in col), default=10)
-            ws.column_dimensions[get_column_letter(col[0].column)].width = min(max(max_len + 4, 12), 48)
-
         try:
+            ws = wb.active
+            ws.title = "Entidades_AuditNER"
+
+            headers = ["Folha", "Classe", "Valor Encontrado", "Normalizado / LGPD", "Módulo 11", "Coordenadas (pts)"]
+            header_fill = PatternFill(start_color="293241", end_color="293241", fill_type="solid")
+            header_font = Font(name="Segoe UI", size=11, bold=True, color="FFFFFF")
+
+            for col_idx, h in enumerate(headers, start=1):
+                c = ws.cell(row=1, column=col_idx, value=h)
+                c.fill = header_fill
+                c.font = header_font
+                c.alignment = Alignment(horizontal="center", vertical="center")
+
+            for row_idx, ent in enumerate(entities, start=2):
+                ent_type = str(getattr(ent, "entity_type", "")).strip()
+                ent_type_norm = ent_type.upper()
+                is_pii = ent_type_norm in PII_ENTITY_TYPES
+                lgpd_val = mask_pii_value(ent_type_norm, ent.normalized_value) if is_pii else ent.normalized_value
+                found_val = (
+                    ent.raw_value
+                    if (include_raw_pii or not is_pii)
+                    else mask_pii_value(ent_type_norm, ent.raw_value)
+                )
+                mod11_txt = (
+                    "Válido" if ent.is_valid_mod11 else "Dígito Inválido / Simulado"
+                ) if ent_type_norm in ("CPF", "CNPJ") else "N/A"
+                raw_bbox = getattr(ent, "bbox", (0.0, 0.0, 0.0, 0.0))
+                try:
+                    b0, b1, b2, b3 = (float(raw_bbox[i]) for i in range(4))
+                except Exception:
+                    b0, b1, b2, b3 = 0.0, 0.0, 0.0, 0.0
+                bbox_txt = f"({b0:.1f}, {b1:.1f}, {b2:.1f}, {b3:.1f})"
+
+                ws.cell(row=row_idx, column=1, value=ent.page_number)
+                ws.cell(row=row_idx, column=2, value=sanitize_excel_text(ent_type))
+                ws.cell(row=row_idx, column=3, value=sanitize_excel_text(found_val))
+                ws.cell(row=row_idx, column=4, value=sanitize_excel_text(lgpd_val))
+                ws.cell(row=row_idx, column=5, value=sanitize_excel_text(mod11_txt))
+                ws.cell(row=row_idx, column=6, value=sanitize_excel_text(bbox_txt))
+
+            for col in ws.columns:
+                max_len = max((len(str(c.value or "")) for c in col), default=10)
+                ws.column_dimensions[get_column_letter(col[0].column)].width = min(max(max_len + 4, 12), 48)
+
             wb.save(str(tmp_file))
+            with open(tmp_file, "r+b") as _f:
+                os.fsync(_f.fileno())
             wb.close()
             os.replace(str(tmp_file), str(out_file))
         except Exception:

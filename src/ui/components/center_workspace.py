@@ -5,9 +5,9 @@ Design System Institucional e Arquitetura Bento (100% Offline).
 """
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import List, Optional, Tuple, Union
 
-from PySide6.QtCore import Qt, Signal, QSize
+from PySide6.QtCore import Qt, Signal, QSize, QTimer
 from PySide6.QtGui import QFont, QFontMetrics, QImage, QPixmap
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -25,10 +25,10 @@ from PySide6.QtWidgets import (
 from src.config.settings import settings
 from src.engines.audit_ner import NEREntity
 from src.ui.components.a4_viewer import A4DocumentViewer
-from src.ui.components.history_table import HistorySectionCard, SectionHeadline
 from src.ui.components.icon_provider import IconProvider
 from src.ui.components.markdown_viewer import MarkdownDocumentViewer
 from src.ui.components.page_grid import PageGridWorkspace
+from src.ui.components.section_headline import SectionHeadline
 from src.ui.components.settings_workspace import SettingsWorkspace
 
 logger = logging.getLogger("AuditPDF.CenterWorkspace")
@@ -149,12 +149,35 @@ class DropzoneBox(QFrame):
                 return
         super().mousePressEvent(event)
 
+    _SUPPORTED_DROP_SUFFIXES = frozenset({".pdf", ".md", ".markdown", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"})
+
+    def _collect_valid_drop_targets(self, mime_data) -> tuple[list[str], list[str]]:
+        dirs: list[str] = []
+        files: list[str] = []
+        if not mime_data or not mime_data.hasUrls():
+            return dirs, files
+        for url in mime_data.urls():
+            if not url.isLocalFile():
+                continue
+            local_path = url.toLocalFile()
+            if not local_path:
+                continue
+            p = Path(local_path)
+            if p.is_dir():
+                dirs.append(local_path)
+            elif p.is_file() and p.suffix.lower() in self._SUPPORTED_DROP_SUFFIXES:
+                files.append(local_path)
+        return dirs, files
+
     def dragEnterEvent(self, event) -> None:
-        if event.mimeData().hasUrls():
+        dirs, files = self._collect_valid_drop_targets(event.mimeData())
+        if dirs or files:
             event.acceptProposedAction()
             self.setProperty("dragover", True)
             self.style().unpolish(self)
             self.style().polish(self)
+        else:
+            event.ignore()
 
     def dragLeaveEvent(self, event) -> None:
         self.setProperty("dragover", False)
@@ -165,14 +188,15 @@ class DropzoneBox(QFrame):
         self.setProperty("dragover", False)
         self.style().unpolish(self)
         self.style().polish(self)
-        urls = event.mimeData().urls()
-        if urls:
-            f_path = urls[0].toLocalFile()
-            if f_path:
-                if Path(f_path).is_dir():
-                    self.folder_selected.emit(f_path)
-                else:
-                    self.file_selected.emit(f_path)
+        dirs, files = self._collect_valid_drop_targets(event.mimeData())
+        if dirs:
+            self.folder_selected.emit(dirs[0])
+            event.acceptProposedAction()
+        elif files:
+            self.file_selected.emit(files[0])
+            event.acceptProposedAction()
+        else:
+            event.ignore()
 
 
 class DropzoneCard(QFrame):
@@ -248,8 +272,8 @@ class CenterWorkspace(QWidget):
     def _create_empty_stage(self) -> QScrollArea:
         scroll = QScrollArea(self)
         scroll.setObjectName("EmptyStageScrollArea")
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
 
@@ -272,11 +296,6 @@ class CenterWorkspace(QWidget):
         layout.addStretch(1)
         layout.addWidget(self.dropzone_card, alignment=Qt.AlignCenter)
         layout.addStretch(1)
-
-        # 2. Card de Histórico Recente de Documentos (mantido oculto para compatibilidade)
-        self.history_card = HistorySectionCard(container)
-        self.history_card.view_document_requested.connect(self.file_selected.emit)
-        self.history_card.hide()
 
         scroll.setWidget(container)
         return scroll
@@ -463,12 +482,18 @@ class CenterWorkspace(QWidget):
     # Métodos Públicos
     # -------------------------------------------------------------------------
     def show_empty_stage(self) -> None:
-        """Exibe o EmptyStage (Dropzone + Histórico) e redefine estado do visualizador."""
+        """Exibe o EmptyStage (Dropzone) e redefine estado do visualizador."""
         self.stack.setCurrentIndex(0)
         self.current_file_path = None
         self.total_pages = 0
         self.current_page = 1
-        self.refresh_history()
+        self.set_search_match_status(0, 0, visible=False)
+        if hasattr(self, "a4_viewer") and hasattr(self.a4_viewer, "clear"):
+            self.a4_viewer.clear()
+        if hasattr(self, "md_viewer"):
+            self.md_viewer.set_markdown_content("")
+        if hasattr(self, "page_grid"):
+            self.page_grid.clear()
 
     def show_settings(self) -> None:
         """Exibe a central de configurações locais no palco central."""
@@ -496,6 +521,7 @@ class CenterWorkspace(QWidget):
         self._on_a4_zoom_changed(self.a4_viewer.get_zoom())
 
         self.stack.setCurrentIndex(1)  # ViewerStage
+        QTimer.singleShot(0, self._update_elided_doc_title)
 
     def show_markdown_document(self, file_path: str, content: str) -> None:
         """Carrega e exibe um documento Markdown (.md) no visualizador integrado."""
@@ -517,14 +543,7 @@ class CenterWorkspace(QWidget):
         self._on_a4_zoom_changed(self.md_viewer.get_zoom())
 
         self.stack.setCurrentIndex(1)  # ViewerStage
-
-    def refresh_history(self) -> None:
-        """Atualiza a tabela e métricas do card de histórico recente."""
-        if hasattr(self, "history_card") and self.history_card is not None:
-            try:
-                self.history_card.refresh_history()
-            except Exception:
-                pass
+        QTimer.singleShot(0, self._update_elided_doc_title)
 
     def set_a4_page(
         self,
@@ -545,15 +564,6 @@ class CenterWorkspace(QWidget):
         else:
             self.badge_status.setText("Pronto")
             self.badge_status.setToolTip("Página sem camada de texto selecionável.")
-
-    def set_page(
-        self,
-        pixmap: Union[QPixmap, QImage],
-        entities: Optional[List[NEREntity]] = None,
-        words: Optional[List[dict]] = None,
-    ) -> None:
-        """Compatibilidade com StageViewport."""
-        self.set_a4_page(pixmap, entities=entities, words=words)
 
     def set_search_match_status(self, current: int, total: int, visible: bool = True) -> None:
         """Atualiza o contador de ocorrências de busca."""
@@ -667,6 +677,10 @@ class CenterWorkspace(QWidget):
         if hasattr(self, "btn_view_mode"):
             icon_name = "file-text" if self.stage_content_stack.currentIndex() == 1 else "grid"
             self.btn_view_mode.setIcon(IconProvider.get_icon(icon_name, color=accent, size=15))
+        if hasattr(self, "page_grid") and hasattr(self.page_grid, "update_theme_icons"):
+            self.page_grid.update_theme_icons(theme_name)
+        if hasattr(self, "settings_workspace") and hasattr(self.settings_workspace, "update_theme_icons"):
+            self.settings_workspace.update_theme_icons(theme_name)
         if hasattr(self, "dropzone_box"):
             if hasattr(self.dropzone_box, "btn_select_folder"):
                 self.dropzone_box.btn_select_folder.setIcon(IconProvider.get_icon("folder-plus", color=accent, size=15))

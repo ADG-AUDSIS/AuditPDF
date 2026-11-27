@@ -95,9 +95,18 @@ def seed_database() -> None:
             cursor.execute(
                 """
                 UPDATE prompt_rules
-                SET system_prompt = ?
+                SET title = ?, description = ?, system_prompt = ?
                 WHERE code = ? AND is_builtin = 1
+                  AND (title != ? OR description != ? OR system_prompt != ?)
                 """,
-                (rule["system_prompt"], rule["code"]),
+                (
+                    rule["title"],
+                    rule["description"],
+                    rule["system_prompt"],
+                    rule["code"],
+                    rule["title"],
+                    rule["description"],
+                    rule["system_prompt"],
+                ),
             )
     logger.info("Carga inicial das 8 diretrizes de IA da CGM-Rio concluída.")

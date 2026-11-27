@@ -2,10 +2,14 @@
 Constantes globais, configurações de hardware e metadados institucionais do AuditPDF.
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
+import logging
 import os
 import shutil
+import sys
 from pathlib import Path
 from typing import Optional, Union, List, Tuple
+
+logger = logging.getLogger("AuditPDF.Constants")
 
 # --- Informações Institucionais e da Aplicação ---
 APP_NAME = "AuditPDF"
@@ -17,8 +21,6 @@ SECTOR = "Auditoria-Geral (ADG) / Subcontroladoria de Auditoria e Conformidade (
 # --- Limites de Hardware e Recursos do Sistema (Orçamento Adaptativo em Dois Níveis) ---
 RAM_HARD_LIMIT_MB = 2048        # Teto de referência para buffers do pipeline (sem pesos VLM)
 RAM_SOFT_LIMIT_MB = 1500        # Ponto de disparo preventivo de gc.collect() + store_shrink
-PIPELINE_RAM_SOFT_LIMIT_MB = 1500
-PIPELINE_RAM_HARD_LIMIT_MB = 2048
 SYSTEM_RAM_MAX_USAGE_RATIO = 0.80  # Teto adaptativo global (80% da RAM física com VLM ativo)
 VLM_OVERHEAD_RAM_MB = 512       # Overhead estimado de contexto KV e buffers de computação
 BATCH_SIZE = 50                 # Fracionamento de documentos volumosos
@@ -28,20 +30,37 @@ HIGH_RES_VIEW_DPI = 150         # Resolução para prancha A4 central
 OCR_DPI = 300                   # Resolução padrão de análise de OCR
 MAX_RENDER_PIXELS = 25_000_000  # Teto anti-bomb (~75 MB em RGB bruto) por página rasterizada
 
-# --- Diretórios da Aplicação (Resolvidos de forma absoluta para resiliência de CWD) ---
-BASE_DIR = Path(__file__).resolve().parent.parent.parent
-RESOURCES_DIR = BASE_DIR / "resources"
+# --- Diretórios da Aplicação (Suporte transparente a desenvolvimento e executável empacotado PyInstaller) ---
+IS_FROZEN = bool(getattr(sys, "frozen", False))
+APP_DIR = (
+    Path(sys.executable).resolve().parent
+    if IS_FROZEN
+    else Path(__file__).resolve().parent.parent.parent
+)
+BUNDLE_DIR = (
+    Path(getattr(sys, "_MEIPASS", APP_DIR)).resolve()
+    if IS_FROZEN
+    else APP_DIR
+)
+BASE_DIR = APP_DIR
+RESOURCES_DIR = (
+    (BUNDLE_DIR / "resources")
+    if (BUNDLE_DIR / "resources").is_dir()
+    else (APP_DIR / "resources")
+)
 ICONS_DIR = RESOURCES_DIR / "icons"
 BRANDING_DIR = RESOURCES_DIR / "branding"
 STYLES_DIR = RESOURCES_DIR / "styles"
 FONTS_DIR = RESOURCES_DIR / "fonts"
-PACK_CGM_DIR = BASE_DIR / "Pack CGM"
-MODELS_DIR = BASE_DIR / "models"
+MODELS_DIR = APP_DIR / "models"
+BUNDLED_TESSERACT_DIR = (
+    (BUNDLE_DIR / "tesseract")
+    if (BUNDLE_DIR / "tesseract").is_dir()
+    else (APP_DIR / "tesseract")
+)
 
 # --- Configurações do OCR Híbrido e VLM Local ---
 GLYPHLESS_FONT_PATH = FONTS_DIR / "GlyphLessFont.ttf"
-VLM_MODEL_PATH: Optional[Path] = None  # Resolvido dinamicamente via Auto-Discovery ao final do módulo
-VLM_MMPROJ_PATH: Optional[Path] = None
 VLM_MIN_FREE_RAM_MB = 5120       # Mínimo de 5 GB livres exigidos para carregar o VLM + mmproj
 VLM_CTX = 8192                   # Janela de contexto multimodal para suportar tokens de imagem + saída
 
@@ -62,35 +81,20 @@ ROUTER_LOW_WORD_RATIO = 0.15     # Proporção máxima de palavras incertas ante
 
 # --- Diretórios de Persistência e Execução Local (RNF01 / RNF04) ---
 USER_PROFILE_DIR = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming"))) / "CGM-Rio" / "AuditPDF"
+USER_MODELS_DIR = USER_PROFILE_DIR / "models"
 DATA_DIR = USER_PROFILE_DIR / "data"
 LOGS_DIR = USER_PROFILE_DIR / "logs"
 TEMP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Temp" / "AuditPDF"
 CACHE_DIR = TEMP_DIR / "cache"
 
-# Garante a existência dos diretórios locais seguros
-for _d in (DATA_DIR, LOGS_DIR, TEMP_DIR, CACHE_DIR):
-    _d.mkdir(parents=True, exist_ok=True)
+def ensure_app_dirs() -> None:
+    """Garante a existência dos diretórios locais seguros sob demanda."""
+    for _d in (DATA_DIR, LOGS_DIR, TEMP_DIR, CACHE_DIR):
+        _d.mkdir(parents=True, exist_ok=True)
 
 DB_PATH = DATA_DIR / "auditpdf_workspace.db"
 SETTINGS_PATH = DATA_DIR / "settings.json"
 CHECKPOINT_PATH = TEMP_DIR / "checkpoint.json"
-
-# --- Paleta de Cores Oficial CGM-Rio e Design System ---
-COLOR_CGM_NAVY = "#293241"
-COLOR_CGM_NAVY_HOVER = "#1e2530"
-COLOR_CGM_BLUE = "#3d5a80"
-COLOR_CGM_LIGHT_BLUE = "#aab9cf"
-COLOR_CGM_ORANGE = "#fc814a"
-COLOR_CGM_LIGHT_ORANGE = "#ffac81"
-COLOR_CGM_GREEN = "#7dcd85"
-COLOR_CGM_YELLOW = "#d6c841"
-COLOR_BG_MAIN = "#f8fafc"
-COLOR_BG_SIDEBAR = "#ffffff"
-COLOR_BORDER = "#e2e8f0"
-COLOR_BORDER_HOVER = "#cbd5e1"
-COLOR_TEXT_MAIN = "#293241"
-COLOR_TEXT_MUTED = "#64748b"
-COLOR_TEXT_SUBTLE = "#94a3b8"
 
 # --- Catálogo Oficial de Ferramentas ---
 TOOLS_CATALOG = {
@@ -110,14 +114,6 @@ TOOLS_CATALOG = {
         "desc": "Transcrição multimodal assistida em Markdown de manuscritos, notas fiscais degradadas e despachos via VLM, 100% offline.",
         "btn_label": "Transcrever com IA",
     },
-    "tables": {
-        "id": "tables",
-        "name": "Extrair Tabelas",
-        "icon": "table",
-        "category": "Análise Documental",
-        "desc": "Detecção morfológica Lattice/Stream com valores em float IEEE-754 e fórmula =SOMA().",
-        "btn_label": "Extrair Tabelas para Excel",
-    },
     "auditner": {
         "id": "auditner",
         "name": "AuditNER & LGPD",
@@ -127,14 +123,6 @@ TOOLS_CATALOG = {
         "btn_label": "Mapear Entidades e LGPD",
     },
 }
-
-TOOL_GROUPS = [
-    ("OCR com IA", ["ocr"]),
-    ("Análise com IA", ["local-ai"]),
-    ("Análise Documental", ["tables", "auditner"]),
-]
-
-AVAILABLE_VLM_MODELS: List[Tuple[str, str]] = []
 
 SUPPORTED_IMAGE_EXTENSIONS: Tuple[str, ...] = (
     ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"
@@ -149,11 +137,30 @@ def is_image_file(file_path: Union[str, Path]) -> bool:
 
 
 def get_available_vlm_models() -> List[Tuple[str, str]]:
-    """Retorna dinamicamente os modelos VLM disponíveis na pasta models/ (Auto-Discovery)."""
+    """
+    Retorna dinamicamente os modelos VLM disponíveis em MODELS_DIR (e USER_MODELS_DIR se existir).
+    """
     try:
         from src.engines.model_discovery import discover_vlm_models
-        return discover_vlm_models(MODELS_DIR)
-    except Exception:
+        found = list(discover_vlm_models(MODELS_DIR))
+        seen_names = {Path(rel).name.lower() for _, rel in found}
+        try:
+            user_dir_distinct = (
+                USER_MODELS_DIR.is_dir()
+                and USER_MODELS_DIR.resolve() != MODELS_DIR.resolve()
+            )
+        except OSError:
+            user_dir_distinct = False
+        if user_dir_distinct:
+            for lbl, rel in discover_vlm_models(USER_MODELS_DIR):
+                fname = Path(rel).name.lower()
+                if fname not in seen_names:
+                    found.append((lbl, rel))
+                    seen_names.add(fname)
+            found.sort(key=lambda item: (0 if "(Sem Visão" not in item[0] else 1, item[0].lower()))
+        return found
+    except Exception as exc:
+        logger.warning("Falha ao descobrir modelos VLM em %s: %s", MODELS_DIR, exc)
         return []
 
 
@@ -163,22 +170,29 @@ def get_default_vlm_model_path() -> Optional[Path]:
     if not models:
         return None
     first_rel = models[0][1]
+    direct = Path(first_rel)
+    if direct.is_file():
+        return direct
     cand_base = BASE_DIR / first_rel
     if cand_base.is_file():
         return cand_base
-    cand_models = MODELS_DIR / Path(first_rel).name
+    cand_models = MODELS_DIR / direct.name
     if cand_models.is_file():
         return cand_models
+    cand_user = USER_MODELS_DIR / direct.name
+    if cand_user.is_file():
+        return cand_user
     return cand_base
 
 
-def resolve_model_path(model_path: Optional[Union[str, Path]] = None) -> Path:
+def resolve_model_path(model_path: Optional[Union[str, Path]] = None) -> Optional[Path]:
     """
     Resolve o caminho absoluto do arquivo GGUF do modelo VLM local.
-    Trata caminhos relativos a BASE_DIR ou apenas nomes de arquivo em MODELS_DIR.
+    Trata caminhos relativos a BASE_DIR ou apenas nomes de arquivo em MODELS_DIR / USER_MODELS_DIR.
+    Retorna None quando nenhum modelo for informado e não houver padrão disponível.
     """
-    if not model_path:
-        return get_default_vlm_model_path() or Path("")
+    if not model_path or str(model_path).strip() in ("", "."):
+        return get_default_vlm_model_path()
 
     m_path = Path(model_path)
     if m_path.is_file():
@@ -188,13 +202,13 @@ def resolve_model_path(model_path: Optional[Union[str, Path]] = None) -> Path:
     if cand_base.is_file():
         return cand_base
 
-    cand_models = MODELS_DIR / m_path.name
-    if cand_models.is_file():
-        return cand_models
-
-    cand_models_gguf = MODELS_DIR / f"{m_path.name}.gguf"
-    if cand_models_gguf.is_file():
-        return cand_models_gguf
+    for search_dir in (MODELS_DIR, USER_MODELS_DIR):
+        cand_models = search_dir / m_path.name
+        if cand_models.is_file():
+            return cand_models
+        cand_models_gguf = search_dir / f"{m_path.name}.gguf"
+        if cand_models_gguf.is_file():
+            return cand_models_gguf
 
     return m_path
 
@@ -211,32 +225,54 @@ def get_model_display_name(model_path: Optional[Union[str, Path]] = None) -> str
     return "VLM Local"
 
 
+def _resolve_tesseract_file(cand: str) -> Optional[str]:
+    """Valida se o caminho é um arquivo executável existente ou pasta contendo tesseract."""
+    if not cand:
+        return None
+    if os.path.isfile(cand):
+        return cand
+    if os.path.isdir(cand):
+        for exe_name in ("tesseract.exe", "tesseract"):
+            exe_cand = os.path.join(cand, exe_name)
+            if os.path.isfile(exe_cand):
+                return exe_cand
+    return None
+
+
 def resolve_tesseract_cmd() -> Optional[str]:
     """
-    Resolve o caminho absoluto do executável do Tesseract OCR no sistema operacional.
+    Resolve o caminho absoluto do executável do Tesseract OCR.
     Verifica na seguinte ordem de precedência:
       a) Configuração do usuário em settings.tesseract_cmd_path (se definida e existente);
       b) Variável de ambiente TESSERACT_CMD (se definida e o caminho existir);
-      c) shutil.which("tesseract");
-      d) C:\\Program Files\\Tesseract-OCR\\tesseract.exe;
-      e) C:\\Program Files (x86)\\Tesseract-OCR\\tesseract.exe;
-      f) str(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Programs" / "Tesseract-OCR" / "tesseract.exe").
-    Retorna o primeiro caminho existente encontrado, ou None.
+      c) Tesseract embutido na distribuição empacotada (BUNDLED_TESSERACT_DIR / APP_DIR/tesseract);
+      d) shutil.which("tesseract");
+      e) C:\\Program Files\\Tesseract-OCR\\tesseract.exe;
+      f) C:\\Program Files (x86)\\Tesseract-OCR\\tesseract.exe;
+      g) %LOCALAPPDATA%\\Programs\\Tesseract-OCR\\tesseract.exe.
+    Retorna o primeiro executável existente encontrado, ou None.
     """
     try:
         from src.config.settings import settings as _app_settings
         cfg_tess = (getattr(_app_settings, "tesseract_cmd_path", "") or "").strip()
-        if cfg_tess and os.path.exists(cfg_tess):
-            return cfg_tess
+        resolved_cfg = _resolve_tesseract_file(cfg_tess)
+        if resolved_cfg:
+            return resolved_cfg
     except Exception:
         pass
 
-    env_cmd = os.environ.get("TESSERACT_CMD")
-    if env_cmd and os.path.exists(env_cmd):
-        return env_cmd
+    env_cmd = (os.environ.get("TESSERACT_CMD") or "").strip()
+    resolved_env = _resolve_tesseract_file(env_cmd)
+    if resolved_env:
+        return resolved_env
+
+    for bundled_dir in (BUNDLED_TESSERACT_DIR, APP_DIR / "tesseract"):
+        resolved_bundled = _resolve_tesseract_file(str(bundled_dir))
+        if resolved_bundled:
+            return resolved_bundled
 
     which_cmd = shutil.which("tesseract")
-    if which_cmd and os.path.exists(which_cmd):
+    if which_cmd and os.path.isfile(which_cmd):
         return which_cmd
 
     candidates = [
@@ -245,90 +281,99 @@ def resolve_tesseract_cmd() -> Optional[str]:
         str(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Programs" / "Tesseract-OCR" / "tesseract.exe"),
     ]
     for cand in candidates:
-        if os.path.exists(cand):
+        if os.path.isfile(cand):
             return cand
 
     return None
 
 
-def resolve_mmproj_path(model_path: Optional[Union[str, Path]] = None) -> Path:
+def resolve_tessdata_dir(tesseract_cmd: Optional[str] = None) -> Optional[Path]:
+    """
+    Resolve o diretório tessdata correspondente ao executável Tesseract ativo,
+    priorizando a pasta tessdata vizinha ao binário (essencial para runtime embutido).
+    """
+    cmd = tesseract_cmd or resolve_tesseract_cmd()
+    candidates: List[Path] = []
+    if cmd:
+        try:
+            exe_dir = Path(cmd).resolve().parent
+            candidates.append(exe_dir / "tessdata")
+        except OSError:
+            pass
+    candidates.extend([
+        BUNDLED_TESSERACT_DIR / "tessdata",
+        APP_DIR / "tesseract" / "tessdata",
+    ])
+    for td in candidates:
+        if td.is_dir() and any(td.glob("*.traineddata")):
+            return td
+    return None
+
+
+def configure_tesseract_runtime() -> Optional[str]:
+    """
+    Sincroniza pytesseract.tesseract_cmd e TESSDATA_PREFIX com o executável Tesseract
+    resolvido (garantindo operação zero-config com o runtime embutido e por.traineddata).
+    """
+    tess_cmd = resolve_tesseract_cmd()
+    if not tess_cmd:
+        return None
+    try:
+        import pytesseract
+        pytesseract.pytesseract.tesseract_cmd = tess_cmd
+    except Exception as exc:
+        logger.debug("Falha ao configurar pytesseract.tesseract_cmd: %s", exc)
+
+    tessdata_dir = resolve_tessdata_dir(tess_cmd)
+    if tessdata_dir is not None:
+        current_prefix = (os.environ.get("TESSDATA_PREFIX") or "").strip()
+        is_bundled_cmd = False
+        try:
+            cmd_resolved = Path(tess_cmd).resolve()
+            for bdir in (BUNDLED_TESSERACT_DIR, APP_DIR / "tesseract"):
+                if bdir.is_dir() and cmd_resolved.is_relative_to(bdir.resolve()):
+                    is_bundled_cmd = True
+                    break
+        except OSError:
+            pass
+        if is_bundled_cmd or not current_prefix or not Path(current_prefix).is_dir():
+            os.environ["TESSDATA_PREFIX"] = str(tessdata_dir)
+    return tess_cmd
+
+
+def resolve_mmproj_path(model_path: Optional[Union[str, Path]] = None) -> Optional[Path]:
     """
     Resolve dinamicamente o projetor multimodal (mmproj) para o modelo especificado.
-    Procura no mesmo diretório do modelo (ou em MODELS_DIR):
-      1. {stem}-mmproj-BF16.gguf / {stem}-mmproj.gguf / {stem}.mmproj.gguf / mmproj-{stem}.gguf
-      2. {stem}*mmproj*.gguf / mmproj*{stem}*.gguf
-      3. {prefix}*-mmproj*.gguf / mmproj*{prefix}*.gguf
-      4. Caminho esperado ({parent}/{stem}-mmproj.gguf) caso ausente
+    Procura no mesmo diretório do modelo (ou em MODELS_DIR) exigindo assinatura GGUF válida.
+    Retorna None quando não houver modelo informado e nenhum modelo padrão disponível.
     """
-    if not model_path:
+    if not model_path or str(model_path).strip() in ("", "."):
         default_m = get_default_vlm_model_path()
         if not default_m:
-            return Path("")
+            return None
         m_path = default_m
     else:
-        m_path = Path(model_path)
-
-    # Se o caminho for relativo ou apenas o nome do arquivo, procura em BASE_DIR ou MODELS_DIR
-    if not m_path.is_file():
-        if (BASE_DIR / m_path).is_file():
-            m_path = BASE_DIR / m_path
-        elif (MODELS_DIR / m_path.name).is_file():
-            m_path = MODELS_DIR / m_path.name
-        elif (MODELS_DIR / f"{m_path.name}.gguf").is_file():
-            m_path = MODELS_DIR / f"{m_path.name}.gguf"
+        m_path = resolve_model_path(model_path) or Path(model_path)
 
     parent = m_path.parent
     stem = m_path.stem
     if not stem:
-        return Path("")
+        return None
 
     dirs_to_check = [parent]
-    if parent != MODELS_DIR and MODELS_DIR.is_dir():
-        dirs_to_check.append(MODELS_DIR)
+    for extra_dir in (MODELS_DIR, USER_MODELS_DIR):
+        if extra_dir != parent and extra_dir.is_dir() and extra_dir not in dirs_to_check:
+            dirs_to_check.append(extra_dir)
 
-    import glob as _glob
     from src.engines.model_discovery import find_matching_mmproj
 
     for p_dir in dirs_to_check:
         if not p_dir.is_dir():
             continue
-        # 1. Fonte única de verdade com validação GGUF em model_discovery
         matched_valid = find_matching_mmproj(m_path, search_dir=p_dir)
         if matched_valid is not None:
             return matched_valid
 
-        # 2. Fallback por existência de arquivo (para stubs de teste sem header GGUF binário)
-        for cand in (
-            p_dir / f"{stem}-mmproj-BF16.gguf",
-            p_dir / f"{stem}-mmproj-F16.gguf",
-            p_dir / f"{stem}-mmproj.gguf",
-            p_dir / f"{stem}.mmproj.gguf",
-            p_dir / f"mmproj-{stem}.gguf",
-        ):
-            if cand.is_file():
-                return cand
-
-        escaped_stem = _glob.escape(stem)
-        try:
-            for pattern in (f"{escaped_stem}*mmproj*.gguf", f"mmproj*{escaped_stem}*.gguf"):
-                matched = sorted(p_dir.glob(pattern))
-                if matched and matched[0].is_file():
-                    return matched[0]
-            base_prefix = stem.split("-")[0]
-            if base_prefix and len(base_prefix) >= 2 and base_prefix != stem:
-                escaped_prefix = _glob.escape(base_prefix)
-                for pattern in (f"{escaped_prefix}*-mmproj*.gguf", f"mmproj*{escaped_prefix}*.gguf"):
-                    matched_prefix = sorted(p_dir.glob(pattern))
-                    if matched_prefix and matched_prefix[0].is_file():
-                        return matched_prefix[0]
-        except Exception:
-            pass
-
-    # 3. Retorna o caminho esperado para o modelo específico caso não encontrado
     target_dir = parent if parent.is_dir() else MODELS_DIR
     return target_dir / f"{stem}-mmproj.gguf"
-
-
-VLM_MODEL_PATH = get_default_vlm_model_path()
-VLM_MMPROJ_PATH = resolve_mmproj_path(VLM_MODEL_PATH) if VLM_MODEL_PATH else None
 

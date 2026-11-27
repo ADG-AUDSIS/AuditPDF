@@ -17,11 +17,15 @@ AuditPDF - Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 from __future__ import annotations
 
 import logging
+import math
+import re
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional, Tuple
 
 import pymupdf as fitz
 
+from src.config.constants import FONTS_DIR
 from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrWord, PlacedWord
 
 if TYPE_CHECKING:
@@ -29,14 +33,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("AuditPDF.OCR.TextLayer")
 
-# Resolução padrão do caminho da fonte GlyphLessFont
-# A estrutura de diretórios esperada é: <PROJECT_ROOT>/resources/fonts/GlyphLessFont.ttf
-_PROJECT_ROOT = Path(__file__).resolve().parents[3]
-GLYPHLESS_FONT_PATH = _PROJECT_ROOT / "resources" / "fonts" / "GlyphLessFont.ttf"
-if not GLYPHLESS_FONT_PATH.is_file():
-    _fallback_font = Path("resources/fonts/GlyphLessFont.ttf").resolve()
-    if _fallback_font.is_file():
-        GLYPHLESS_FONT_PATH = _fallback_font
+# Resolução padrão do caminho da fonte GlyphLessFont (compatível com PyInstaller e qualquer CWD)
+GLYPHLESS_FONT_PATH = FONTS_DIR / "GlyphLessFont.ttf"
 
 
 def map_preprocessed_bbox_to_pdf_rect(
@@ -105,9 +103,10 @@ def map_preprocessed_bbox_to_pdf_rect(
         w_r = p_right[2] if abs(p_right[2]) > 1e-9 else 1.0
         lx, ly = float(p_left[0] / w_l), float(p_left[1] / w_l)
         rx, ry = float(p_right[0] / w_r), float(p_right[1] / w_r)
-        rx_min, rx_max = min(lx, rx), max(lx, rx)
-        cy_raw = (ly + ry) / 2.0
-        ry_min, ry_max = cy_raw - half_h, cy_raw + half_h
+        horiz_len = max(1.0, math.hypot(rx - lx, ry - ly))
+        rx_min = lx if rx >= lx else (lx - horiz_len)
+        rx_max = rx_min + horiz_len
+        ry_min, ry_max = ly - half_h, ly + half_h
     elif hasattr(prep, "map_bbox_to_raw_pixels"):
         rx0, ry0, rx1, ry1 = prep.map_bbox_to_raw_pixels(bbox)
         rx_min, rx_max = min(float(rx0), float(rx1)), max(float(rx0), float(rx1))
@@ -183,6 +182,7 @@ def build_placed_words(
     """
     placed_words: List[PlacedWord] = []
     deskew_angle = float(getattr(prep, "deskew_angle_deg", 0.0) or 0.0)
+    osd_rotation = int(getattr(prep, "osd_rotation_deg", 0) or 0)
 
     for block in blocks:
         lines = getattr(block, "lines", []) or []
@@ -202,7 +202,8 @@ def build_placed_words(
 
                 # Calcula as coordenadas PDF da palavra
                 rect_pdf = map_preprocessed_bbox_to_pdf_rect(page, prep, bbox)
-                confidence = float(getattr(word, "confidence", 1.0) or 1.0)
+                raw_conf = getattr(word, "confidence", None)
+                confidence = float(raw_conf) if raw_conf is not None else 100.0
                 source = str(getattr(word, "source", "tesseract") or "tesseract")
 
                 placed_words.append(
@@ -210,6 +211,7 @@ def build_placed_words(
                         text=clean_text,
                         rect_pdf=rect_pdf,
                         skew_angle_deg=deskew_angle,
+                        osd_rotation_deg=osd_rotation,
                         confidence=confidence,
                         source=source,
                     )
@@ -294,6 +296,7 @@ def strip_existing_invisible_ocr_text(page: fitz.Page) -> int:
 
 
 _FONT_RESOLUTION_CACHE: dict = {}
+_FONT_CACHE_LOCK = threading.Lock()
 
 
 def _resolve_cached_ocr_font(font_path: Optional[Path]) -> tuple:
@@ -303,9 +306,10 @@ def _resolve_cached_ocr_font(font_path: Optional[Path]) -> tuple:
     """
     font_file = Path(font_path or GLYPHLESS_FONT_PATH)
     cache_key = str(font_file)
-    cached = _FONT_RESOLUTION_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
+    with _FONT_CACHE_LOCK:
+        cached = _FONT_RESOLUTION_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
 
     used_fontname = "helv"
     font_obj: fitz.Font = fitz.Font("helv")
@@ -319,7 +323,7 @@ def _resolve_cached_ocr_font(font_path: Optional[Path]) -> tuple:
                 used_fontname = "GlyphLessFont"
                 embed_path = str(font_file)
             else:
-                unicode_ttf = _PROJECT_ROOT / "resources" / "fonts" / "Barlow_Semi_Condensed" / "BarlowSemiCondensed-Regular.ttf"
+                unicode_ttf = FONTS_DIR / "Barlow_Semi_Condensed" / "BarlowSemiCondensed-Regular.ttf"
                 if unicode_ttf.is_file():
                     font_obj = fitz.Font(fontfile=str(unicode_ttf))
                     used_fontname = "AuditOCRFont"
@@ -343,7 +347,8 @@ def _resolve_cached_ocr_font(font_path: Optional[Path]) -> tuple:
         )
 
     result = (used_fontname, font_obj, embed_path)
-    _FONT_RESOLUTION_CACHE[cache_key] = result
+    with _FONT_CACHE_LOCK:
+        _FONT_RESOLUTION_CACHE[cache_key] = result
     return result
 
 
@@ -439,25 +444,42 @@ def write_invisible_text_layer(
                 continue
             nx0, ny0, nx1, ny1 = next_rect
             v_overlap = max(0.0, min(y1, ny1) - max(y0, ny0))
-            if v_overlap > 0.5 * min(box_h, ny1 - ny0):
+            if v_overlap > 0.5 * min(box_h, max(1.0, ny1 - ny0)):
                 gap = nx0 - x1
-                if gap < min_word_gap:
+                if -1.0 <= gap < min_word_gap:
                     has_abutting_next = True
-                    needed_margin = max(1.5, min_word_gap - gap)
-            break
+                    needed_margin = max(1.5, min_word_gap - max(0.0, gap))
+                if nx0 >= x0:
+                    break
+            elif ny0 > y1 + box_h * 0.5:
+                break
 
         if has_abutting_next:
             right_margin = min(box_w * 0.20, needed_margin)
         else:
             right_margin = min(0.5, max(0.0, box_w * 0.01))
 
-        target_w = max(0.5, box_w - right_margin)
-        origin_y = y0 + asc * fontsize
-        origin = fitz.Point(x0, origin_y)
+        osd_rot = int(getattr(word, "osd_rotation_deg", 0) or 0) % 360
+        skew_angle = float(getattr(word, "skew_angle_deg", 0.0) or 0.0)
+        eff_rot = -skew_angle - float(osd_rot)
+
+        if osd_rot in (90, 270):
+            target_w = max(0.5, box_h - right_margin)
+            font_sz = max(1.0, box_w / total_h_ratio)
+            origin = fitz.Point(x0 + asc * font_sz if osd_rot == 270 else x1 - asc * font_sz, y0 if osd_rot == 90 else y1)
+        elif osd_rot == 180:
+            target_w = max(0.5, box_w - right_margin)
+            font_sz = fontsize
+            origin = fitz.Point(x1, y1 - asc * font_sz)
+        else:
+            target_w = max(0.5, box_w - right_margin)
+            font_sz = fontsize
+            origin_y = y0 + asc * font_sz
+            origin = fitz.Point(x0, origin_y)
 
         # Medição da largura natural e cálculo do fator de escala horizontal para preenchimento total
         try:
-            natural_w = float(font_obj.text_length(clean_text, fontsize=fontsize))
+            natural_w = float(font_obj.text_length(clean_text, fontsize=font_sz))
         except Exception:
             natural_w = 0.0
 
@@ -468,12 +490,10 @@ def write_invisible_text_layer(
         # Limita a uma faixa segura para evitar deformações desmedidas
         sx = max(0.05, min(sx, 20.0))
 
-        # Matriz de transformação geométrica (escala horizontal + rotação se inclinada)
+        # Matriz de transformação geométrica (escala horizontal + rotação OSD/deskew)
         mat = fitz.Matrix(sx, 1.0)
-        skew_angle = float(getattr(word, "skew_angle_deg", 0.0) or 0.0)
-        if abs(skew_angle) >= 0.5:
-            # Multiplicação matricial para aplicar rotação inversa da inclinação
-            mat = mat * fitz.Matrix(-skew_angle)
+        if abs(eff_rot) >= 0.5:
+            mat = mat * fitz.Matrix(eff_rot)
 
         try:
             # Injeta o texto com render_mode=3 (nem preenchimento nem traço = invisível)
@@ -481,7 +501,7 @@ def write_invisible_text_layer(
                 origin,
                 clean_text,
                 fontname=used_fontname,
-                fontsize=fontsize,
+                fontsize=font_sz,
                 render_mode=3,
                 morph=(origin, mat),
             )
@@ -492,7 +512,7 @@ def write_invisible_text_layer(
     return inserted_count
 
 
-def apply_pdfa2b_metadata(doc: fitz.Document, title: str = "Documento AuditPDF") -> None:
+def apply_pdfa2b_metadata(doc: fitz.Document, title: Optional[str] = "Documento AuditPDF") -> None:
     """
     Aplica metadados XMP de melhor esforço para conformidade com a norma PDF/A-2b
     (ISO 19005-2, parte 2, nível de conformidade B) diretamente na estrutura do documento.
@@ -505,8 +525,13 @@ def apply_pdfa2b_metadata(doc: fitz.Document, title: str = "Documento AuditPDF")
     :param doc: Objeto `fitz.Document` a receber os metadados.
     :param title: Título do documento para inclusão no pacote Dublin Core.
     """
+    clean_title = re.sub(
+        r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]",
+        "",
+        "" if title is None else str(title),
+    )
     safe_title = (
-        title.replace("&", "&amp;")
+        clean_title.replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace('"', "&quot;")
@@ -549,7 +574,7 @@ def apply_pdfa2b_metadata(doc: fitz.Document, title: str = "Documento AuditPDF")
 
     try:
         doc.set_metadata({
-            "title": title,
+            "title": clean_title,
             "producer": "AuditPDF CGM-Rio",
             "creator": "AuditPDF OCR Híbrido",
             "creationDate": pdf_date,

@@ -13,6 +13,7 @@ from PySide6.QtGui import (
 )
 
 from src.engines.audit_ner import NEREntity
+from src.ui.theme import DEFAULT_OVERLAY_STYLE, OVERLAY_PALETTE, USER_HIGHLIGHT_STYLE
 
 
 class _A4OverlayCanvas(QLabel):
@@ -42,8 +43,17 @@ class _A4OverlayCanvas(QLabel):
             return
 
         logical_w, logical_h = viewer._get_logical_page_size()
+        if not (
+            math.isfinite(logical_w)
+            and math.isfinite(logical_h)
+            and logical_w > 0.0
+            and logical_h > 0.0
+        ):
+            return
         scale_x = scaled.width() / logical_w
         scale_y = scaled.height() / logical_h
+        if not (math.isfinite(scale_x) and math.isfinite(scale_y)):
+            return
 
         painter = QPainter(self)
         try:
@@ -52,6 +62,8 @@ class _A4OverlayCanvas(QLabel):
             # 1. Destaques de Entidades NER
             for ent in viewer._entities:
                 x0, y0, x1, y1 = ent.bbox
+                if not all(math.isfinite(float(c)) for c in (x0, y0, x1, y1)):
+                    continue
                 if x1 > x0 and y1 > y0:
                     rect = QRect(
                         int(x0 * scale_x),
@@ -59,24 +71,14 @@ class _A4OverlayCanvas(QLabel):
                         int((x1 - x0) * scale_x),
                         int((y1 - y0) * scale_y),
                     )
-                    if ent.entity_type == "CPF":
-                        pen = QPen(QColor("#1e40af"), 2, Qt.SolidLine if ent.is_valid_mod11 else Qt.DashLine)
-                        brush = QBrush(QColor(219, 234, 254, 120))
-                    elif ent.entity_type == "CNPJ":
-                        pen = QPen(QColor("#7c2d12"), 2, Qt.SolidLine if ent.is_valid_mod11 else Qt.DashLine)
-                        brush = QBrush(QColor(254, 215, 170, 120))
-                    elif ent.entity_type == "VALOR_BRL":
-                        pen = QPen(QColor("#166534"), 2)
-                        brush = QBrush(QColor(220, 252, 231, 120))
-                    elif ent.entity_type == "PROCESSO_SEI":
-                        pen = QPen(QColor("#6b21a8"), 2)
-                        brush = QBrush(QColor(243, 232, 255, 120))
-                    elif ent.entity_type in ("EMAIL", "TELEFONE", "PESSOA_LGPD"):
-                        pen = QPen(QColor("#be123c"), 2)
-                        brush = QBrush(QColor(255, 228, 230, 120))
-                    else:
-                        pen = QPen(QColor("#92400e"), 2)
-                        brush = QBrush(QColor(254, 243, 199, 120))
+                    fill_rgba, pen_rgba, _tag = OVERLAY_PALETTE.get(ent.entity_type, DEFAULT_OVERLAY_STYLE)
+                    line_style = (
+                        Qt.SolidLine
+                        if (ent.entity_type not in ("CPF", "CNPJ") or ent.is_valid_mod11)
+                        else Qt.DashLine
+                    )
+                    pen = QPen(QColor(*pen_rgba), 2, line_style)
+                    brush = QBrush(QColor(*fill_rgba))
                     painter.setPen(pen)
                     painter.setBrush(brush)
                     painter.drawRoundedRect(rect, 3, 3)
@@ -152,7 +154,7 @@ class A4DocumentViewer(QScrollArea):
         self.setAlignment(Qt.AlignCenter)
 
         self.container = QWidget()
-        self.container.setStyleSheet("background: transparent;")
+        self.container.setObjectName("A4PageContainer")
         self.container_layout = QVBoxLayout(self.container)
         self.container_layout.setAlignment(Qt.AlignCenter)
         self.container_layout.setContentsMargins(20, 20, 20, 20)
@@ -187,9 +189,11 @@ class A4DocumentViewer(QScrollArea):
         self._drag_current_pdf_pt: Optional[Tuple[float, float]] = None
         self._is_selecting: bool = False
 
-        # Atalhos de teclado
+        # Atalhos de teclado restritos à subárvore do visualizador
         self._copy_shortcut = QShortcut(QKeySequence.Copy, self, self.copy_selected_text)
+        self._copy_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self._select_all_shortcut = QShortcut(QKeySequence.SelectAll, self, self.select_all_text)
+        self._select_all_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
 
     def _get_logical_page_size(self) -> Tuple[float, float]:
         """Retorna as dimensões lógicas da página em pontos PDF (72 DPI) para escala e coordenadas."""
@@ -244,20 +248,24 @@ class A4DocumentViewer(QScrollArea):
         """Reconstrói o texto selecionado agrupando palavras em linhas."""
         if not self._selected_word_indices:
             return ""
-        sorted_indices = sorted(
-            self._selected_word_indices,
-            key=lambda i: (
-                self._words[i].get("block_no", 0),
-                self._words[i].get("line_no", 0),
-                self._words[i].get("word_no", 0),
-            ),
-        )
+        def _word_sort_key(idx: int) -> tuple:
+            w = self._words[idx]
+            if "block_no" in w and "line_no" in w and "word_no" in w:
+                return (0, w["block_no"], w["line_no"], w["word_no"])
+            bbox = w.get("bbox") or (0.0, 0.0, 0.0, 0.0)
+            return (1, round(float(bbox[1]), 1), float(bbox[0]), 0)
+
+        sorted_indices = sorted(self._selected_word_indices, key=_word_sort_key)
         lines: List[str] = []
         current_line_key = None
         current_line_words: List[str] = []
         for idx in sorted_indices:
             w = self._words[idx]
-            line_key = (w.get("block_no", 0), w.get("line_no", 0))
+            if "block_no" in w and "line_no" in w:
+                line_key = (0, w["block_no"], w["line_no"])
+            else:
+                bbox = w.get("bbox") or (0.0, 0.0, 0.0, 0.0)
+                line_key = (1, round(float(bbox[1]), 1), 0)
             if line_key != current_line_key:
                 if current_line_words:
                     lines.append(" ".join(current_line_words))
@@ -401,6 +409,8 @@ class A4DocumentViewer(QScrollArea):
         self._cached_zoom = -1.0
         self._pdf_page_size_pt = page_size_pt
         self._entities = entities or []
+        self._search_rects = []
+        self._active_search_index = -1
         if words is not None:
             self._words = list(words)
         else:
@@ -409,6 +419,21 @@ class A4DocumentViewer(QScrollArea):
         self._selected_word_indices.clear()
         self._selected_text = ""
         self._render_view()
+
+    def clear(self) -> None:
+        """Limpa folha, overlays e cache visual do palco A4."""
+        self._base_pixmap = None
+        self._scaled_pixmap_cache = None
+        self._cached_zoom = -1.0
+        self._pdf_page_size_pt = None
+        self._entities = []
+        self._words = []
+        self._word_y_buckets = {}
+        self._selected_word_indices.clear()
+        self._selected_text = ""
+        self._search_rects = []
+        self._active_search_index = -1
+        self.a4_sheet.clear()
 
     def set_page_words(self, words: List[dict]) -> None:
         """Atualiza a lista de palavras estruturais da página e limpa seleção anterior."""
@@ -484,7 +509,13 @@ class A4DocumentViewer(QScrollArea):
 
     def set_zoom(self, zoom: float) -> None:
         """Ajusta o nível de zoom (entre 0.5x e 3.0x)."""
-        new_zoom = round(max(0.5, min(zoom, 3.0)), 2)
+        try:
+            z_val = float(zoom)
+        except (TypeError, ValueError):
+            return
+        if not math.isfinite(z_val):
+            return
+        new_zoom = round(max(0.5, min(z_val, 3.0)), 2)
         if new_zoom != self._current_zoom:
             self._current_zoom = new_zoom
             self._render_view()
@@ -502,9 +533,9 @@ class A4DocumentViewer(QScrollArea):
         if event.modifiers() & Qt.ControlModifier:
             delta = event.angleDelta().y()
             if delta > 0:
-                self.set_zoom(self._current_zoom + 0.1)
+                self.set_zoom(self._current_zoom + 0.15)
             elif delta < 0:
-                self.set_zoom(self._current_zoom - 0.1)
+                self.set_zoom(self._current_zoom - 0.15)
             event.accept()
             return
         super().wheelEvent(event)

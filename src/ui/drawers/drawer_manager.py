@@ -1,5 +1,5 @@
 """
-Gerenciador da Gaveta Lateral Direita (DrawerManager - 360px).
+Gerenciador da Gaveta Lateral Direita (DrawerManager - 380px).
 Coordena a transição suave entre o Catálogo de Ferramentas e o Painel de Detalhes (Drawer Pattern).
 AuditPDF - CGM-Rio.
 """
@@ -31,7 +31,7 @@ class DrawerManager(QWidget):
 
         self.stack = QStackedWidget(self)
 
-        # Painel 0: Catálogo das 4 Ferramentas Especializadas
+        # Painel 0: Catálogo das 3 Ferramentas Especializadas
         self.catalogue = DrawerCatalogue(self)
         self.catalogue.tool_selected.connect(self.open_tool)
         self.stack.addWidget(self.catalogue)
@@ -56,17 +56,28 @@ class DrawerManager(QWidget):
         if self._anim is not None:
             try:
                 self._anim.stop()
+                self._anim.deleteLater()
             except Exception:
                 pass
             self._anim = None
-        effect = QGraphicsOpacityEffect(target_widget)
-        target_widget.setGraphicsEffect(effect)
+        for panel in (self.catalogue, self.details, self.drawer_library):
+            if panel is not target_widget and panel.graphicsEffect() is not None:
+                panel.setGraphicsEffect(None)
+        effect = target_widget.graphicsEffect()
+        if not isinstance(effect, QGraphicsOpacityEffect):
+            effect = QGraphicsOpacityEffect(target_widget)
+            target_widget.setGraphicsEffect(effect)
         anim = QPropertyAnimation(effect, b"opacity", self)
         anim.setDuration(160)
         anim.setStartValue(0.25)
         anim.setEndValue(1.0)
         anim.setEasingCurve(QEasingCurve.OutCubic)
-        anim.finished.connect(lambda: target_widget.setGraphicsEffect(None))
+
+        def _cleanup_effect():
+            if target_widget.graphicsEffect() is effect:
+                target_widget.setGraphicsEffect(None)
+
+        anim.finished.connect(_cleanup_effect)
         self._anim = anim
         anim.start()
 
@@ -79,16 +90,11 @@ class DrawerManager(QWidget):
 
     def open_tool(self, tool_id: str) -> None:
         """Abre os detalhes e parâmetros da ferramenta selecionada."""
+        if not self.details.load_tool(tool_id):
+            return
         self.setVisible(True)
-        self.details.load_tool(tool_id)
         self.stack.setCurrentIndex(1)
         self._animate_panel(self.details)
-
-    def toggle_visibility(self) -> None:
-        """Alterna a visibilidade da gaveta lateral."""
-        self.setVisible(not self.isVisible())
-        if self.isVisible() and self.stack.currentIndex() == 0:
-            self.refresh_session_metrics()
 
     def refresh_session_metrics(self) -> None:
         """Propaga a atualização das métricas reais para o catálogo."""
@@ -106,10 +112,6 @@ class DrawerManager(QWidget):
             self.drawer_library.refresh_files()
         self.stack.setCurrentIndex(2)
         self._animate_panel(self.drawer_library)
-
-    def hide_library(self) -> None:
-        """Oculta o painel da biblioteca ou fecha a gaveta lateral."""
-        self.setVisible(False)
 
     def hide_drawer(self) -> None:
         """Oculta a gaveta lateral direita."""

@@ -8,26 +8,27 @@ AuditPDF - CGM-Rio.
 import os
 import re
 import math
-import shutil
 import logging
 from dataclasses import dataclass
-from typing import Tuple, List
+from typing import Any, Tuple, List
 import cv2
 import numpy as np
 import pymupdf as fitz
 import pytesseract
 from PIL import Image
 
-from src.config.constants import resolve_tesseract_cmd, MAX_RENDER_PIXELS
+from src.config.constants import configure_tesseract_runtime, MAX_RENDER_PIXELS
 from src.engines.ocr.models import BBox, VlmRegion, OcrBlock
 from src.utils.image_helpers import pixmap_to_opencv
 
 logger = logging.getLogger("AuditPDF.OCRPreprocess")
 
-# Configuração automática do caminho do executável do Tesseract
-_tess_cmd = resolve_tesseract_cmd()
-if _tess_cmd:
-    pytesseract.pytesseract.tesseract_cmd = _tess_cmd
+def _ensure_tesseract_cmd() -> None:
+    """Sincroniza executável do Tesseract e TESSDATA_PREFIX sob demanda."""
+    configure_tesseract_runtime()
+
+
+_ensure_tesseract_cmd()
 
 
 @dataclass
@@ -77,13 +78,26 @@ class PreparedPage:
         return (min(raw_xs), min(raw_ys), max(raw_xs), max(raw_ys))
 
 
+def _to_gray(img: np.ndarray) -> np.ndarray:
+    """Converte imagens BGR, BGRA ou 3D monocromáticas (H, W, 1) para matriz 2D em tons de cinza."""
+    if img.ndim == 2:
+        return img
+    if img.ndim == 3:
+        if img.shape[2] == 1:
+            return img[:, :, 0]
+        if img.shape[2] == 4:
+            return cv2.cvtColor(img, cv2.COLOR_BGRA2GRAY)
+        return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    return img
+
+
 def detect_deskew_angle(cv_img: np.ndarray) -> float:
     """
     Detecta o ângulo de inclinação de páginas escaneadas tortas via Transformada de Hough.
-    Retorna o ângulo em graus (restringe a correções entre ±0,5° e ±45°).
+    Retorna o ângulo em graus (restringe a correções entre ±0,5° e ±15°).
     """
     try:
-        gray = cv2.cvtColor(cv_img, cv2.COLOR_BGR2GRAY) if len(cv_img.shape) == 3 else cv_img
+        gray = _to_gray(cv_img)
         _, thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
 
         edges = cv2.Canny(thresh, 50, 150, apertureSize=3)
@@ -100,8 +114,10 @@ def detect_deskew_angle(cv_img: np.ndarray) -> float:
             x1, y1, x2, y2 = int(coords[0]), int(coords[1]), int(coords[2]), int(coords[3])
             if x2 == x1:
                 continue
+            if x2 < x1:
+                x1, y1, x2, y2 = x2, y2, x1, y1
             angle = np.degrees(np.arctan2(y2 - y1, x2 - x1))
-            if -45.0 <= angle <= 45.0:
+            if -15.0 <= angle <= 15.0:
                 angles.append(angle)
 
         if not angles:
@@ -120,21 +136,35 @@ def deskew_image_with_matrix(cv_img: np.ndarray, angle: float) -> Tuple[np.ndarr
     """
     Rotaciona a imagem para retificar a inclinação detectada (deskew).
     Retorna uma tupla contendo a imagem corrigida e a matriz afim homogênea 3x3 correspondente.
-    Se o ângulo for insignificante (< 0.5°), retorna a imagem inalterada e a matriz identidade.
+    Se o ângulo for insignificante (< 0.5°) ou não finito, retorna a imagem inalterada e a matriz identidade.
     """
-    if abs(angle) < 0.5:
+    if not math.isfinite(float(angle)) or abs(angle) < 0.5 or abs(angle) > 45.0:
         return cv_img, np.eye(3, dtype=np.float64)
 
     h, w = cv_img.shape[:2]
     center = (w / 2.0, h / 2.0)
     # cv2.getRotationMatrix2D aplica rotação em torno do centro geométrico
     rot_mat = cv2.getRotationMatrix2D(center, angle, 1.0)
+    if cv_img.ndim == 2:
+        border_px = np.concatenate([cv_img[0, :], cv_img[-1, :], cv_img[:, 0], cv_img[:, -1]])
+        med_val = float(np.median(border_px)) if border_px.size > 0 else 255.0
+        border_val: Any = med_val if med_val >= 128.0 else 255.0
+    else:
+        ch = cv_img.shape[2]
+        top = cv_img[0, :, :].reshape(-1, ch)
+        bot = cv_img[-1, :, :].reshape(-1, ch)
+        lft = cv_img[:, 0, :].reshape(-1, ch)
+        rgt = cv_img[:, -1, :].reshape(-1, ch)
+        border_px = np.vstack([top, bot, lft, rgt])
+        med_c = np.median(border_px, axis=0) if border_px.size > 0 else np.full((ch,), 255.0)
+        border_val = tuple(float(v) for v in med_c) if float(np.mean(med_c)) >= 128.0 else (255.0,) * ch
     deskewed = cv2.warpAffine(
         cv_img,
         rot_mat,
         (w, h),
         flags=cv2.INTER_CUBIC,
-        borderMode=cv2.BORDER_REPLICATE
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=border_val,
     )
     # Expande a matriz 2x3 afim do OpenCV para uma matriz homogênea 3x3
     m_3x3 = np.vstack([rot_mat, np.array([0.0, 0.0, 1.0], dtype=np.float64)])
@@ -150,9 +180,14 @@ def detect_osd_rotation(cv_img: np.ndarray) -> int:
     try:
         if cv_img is None or cv_img.size == 0:
             return 0
+        _ensure_tesseract_cmd()
         rgb = cv2.cvtColor(cv_img, cv2.COLOR_BGR2RGB) if len(cv_img.shape) == 3 else cv_img
         pil_img = Image.fromarray(rgb)
         osd_data = pytesseract.image_to_osd(pil_img, config="--psm 0")
+
+        conf_match = re.search(r"Orientation confidence:\s*([0-9]+(?:\.[0-9]+)?)", osd_data)
+        if conf_match and float(conf_match.group(1)) < 2.0:
+            return 0
 
         # Procura o campo Rotate: <graus> no retorno do OSD
         match = re.search(r"Rotate:\s*(\d+)", osd_data)
@@ -225,7 +260,7 @@ def is_blank_page(cv_img: np.ndarray, std_threshold: float = 6.0) -> bool:
     """
     if cv_img is None or cv_img.size == 0:
         return True
-    gray = cv2.cvtColor(cv_img, cv2.COLOR_BGR2GRAY) if len(cv_img.shape) == 3 else cv_img
+    gray = _to_gray(cv_img)
     h, w = gray.shape[:2]
     if h > 40 and w > 40:
         my = max(1, int(h * 0.03))
@@ -268,22 +303,25 @@ def has_meaningful_ink(crop_bgr: np.ndarray, min_ink_ratio: float = 0.01) -> Tup
     if crop_bgr is None or crop_bgr.size == 0:
         return (False, 0.0)
 
-    gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY) if len(crop_bgr.shape) == 3 else crop_bgr
+    gray = _to_gray(crop_bgr)
 
-    # Se o recorte tiver variância zero (cor sólida constante), checa se é escuro ou claro
-    if np.std(gray) < 1.0:
-        ink_ratio = 1.0 if np.mean(gray) < 128.0 else 0.0
-        return (ink_ratio >= min_ink_ratio, ink_ratio)
+    # Exige contraste mínimo para evitar classificar fundos uniformes ou blocos escuros lisos como tinta
+    contrast = float(np.max(gray)) - float(np.min(gray))
+    if float(np.std(gray)) < 2.0 or contrast < 25.0:
+        return (False, 0.0)
 
-    # Otsu com THRESH_BINARY_INV: fundo claro torna-se 0, tinta escura torna-se 255
-    _, thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-    ink_pixels = int(np.count_nonzero(thresh))
-    total_pixels = int(thresh.size)
+    # Otsu com teto máximo para não classificar papel branco sombreado como tinta
+    otsu_val, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    eff_thresh = min(float(otsu_val), 185.0) if otsu_val > 0 else 185.0
+    ink_pixels = int(np.count_nonzero(gray < eff_thresh))
+    total_pixels = int(gray.size)
 
     if total_pixels == 0:
         return (False, 0.0)
 
     ink_ratio = float(ink_pixels / total_pixels)
+    if ink_ratio > 0.85:
+        return (False, ink_ratio)
     return (ink_ratio >= min_ink_ratio, ink_ratio)
 
 
@@ -394,18 +432,12 @@ def prepare_page(
 def detect_unmapped_ink_regions(
     page_bgr: np.ndarray,
     blocks: List[OcrBlock],
+    dpi: int = 300,
 ) -> List[VlmRegion]:
     """
     Detecta regiões de tinta física (manuscritos, anotações e rubricas) ignoradas
-    ou fragmentadas pelo Tesseract:
-    1. Binarização de Otsu invertida limitada a min(otsu_val, 185).
-    2. Remoção morfológica de linhas de tabelas e molduras estruturadas.
-    3. Mascaramento de blocos de alta confiança (mean_confidence >= 70.0 e len(words) >= 2)
-       e palavras individuais confiáveis (confidence >= 75.0).
-    4. Dilatação morfológica de tinta remanescente com kernel (80, 45).
-    5. Análise de componentes conexos com ink_pixels >= 1500, densidade [0.015, 0.55]
-       e sobreposição com blocos confiáveis < 0.35.
-    6. Ajuste fino (tightening) da BBox aos pixels reais de tinta com margem de 12 px.
+    ou fragmentadas pelo Tesseract, escalonando parâmetros pelo DPI efetivo e filtrando
+    elementos gráficos densos não-textuais.
     """
     if page_bgr is None or not isinstance(page_bgr, np.ndarray) or page_bgr.size == 0:
         return []
@@ -414,9 +446,15 @@ def detect_unmapped_ink_regions(
     if h < 50 or w < 50:
         return []
 
+    dpi_scale = max(0.25, min(2.0, float(dpi) / 300.0))
+    dil_w = max(14, int(round(95 * dpi_scale)))
+    dil_h = max(10, int(round(60 * dpi_scale)))
+    min_ink_px = max(80, int(round(650 * (dpi_scale ** 2))))
+    pad_px = max(4, int(round(18 * dpi_scale)))
+
     try:
         # Conversão para escala de cinza
-        gray = cv2.cvtColor(page_bgr, cv2.COLOR_BGR2GRAY) if len(page_bgr.shape) == 3 else page_bgr
+        gray = _to_gray(page_bgr)
 
         # 1. Binarização Otsu invertida limitada a min(otsu_val, 185)
         otsu_val, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
@@ -424,8 +462,8 @@ def detect_unmapped_ink_regions(
         _, binary_ink = cv2.threshold(gray, effective_thresh, 255, cv2.THRESH_BINARY_INV)
 
         # 2. Remoção morfológica de linhas horizontais e verticais longas de tabelas/molduras
-        k_w = max(40, w // 30)
-        k_h = max(40, h // 40)
+        k_w = max(20, w // 30)
+        k_h = max(20, h // 40)
         h_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k_w, 1))
         v_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, k_h))
 
@@ -434,12 +472,18 @@ def detect_unmapped_ink_regions(
         table_lines = cv2.bitwise_or(lines_h, lines_v)
         ink_no_lines = cv2.bitwise_and(binary_ink, cv2.bitwise_not(table_lines))
 
-        # 3. Mascaramento de blocos e palavras confiáveis do Tesseract
+        # 3. Mascaramento apenas de blocos impressos estritamente estáveis (evita que fragmentos
+        # espúrios do Tesseract abram buracos e dividam parágrafos manuscritos ao meio)
         trusted_mask = np.zeros((h, w), dtype=np.uint8)
         for b in blocks or []:
             b_words = getattr(b, "words", [])
             mean_conf = float(getattr(b, "mean_confidence", 0.0))
-            if mean_conf >= 70.0 and len(b_words) >= 2:
+            low_ratio = (
+                float(b.low_confidence_word_ratio(65.0))
+                if hasattr(b, "low_confidence_word_ratio")
+                else 0.0
+            )
+            if mean_conf >= 82.0 and len(b_words) >= 2 and low_ratio <= 0.15:
                 bx0 = max(0, min(w, int(np.floor(b.bbox.x0))))
                 by0 = max(0, min(h, int(np.floor(b.bbox.y0))))
                 bx1 = max(0, min(w, int(np.ceil(b.bbox.x1))))
@@ -447,20 +491,22 @@ def detect_unmapped_ink_regions(
                 if bx1 > bx0 and by1 > by0:
                     trusted_mask[by0:by1, bx0:bx1] = 255
 
-            for word in b_words:
-                w_conf = float(getattr(word, "confidence", 0.0))
-                if w_conf >= 75.0:
-                    wx0 = max(0, min(w, int(np.floor(word.bbox.x0))))
-                    wy0 = max(0, min(h, int(np.floor(word.bbox.y0))))
-                    wx1 = max(0, min(w, int(np.ceil(word.bbox.x1))))
-                    wy1 = max(0, min(h, int(np.ceil(word.bbox.y1))))
-                    if wx1 > wx0 and wy1 > wy0:
-                        trusted_mask[wy0:wy1, wx0:wx1] = 255
+            if mean_conf >= 75.0:
+                for word in b_words:
+                    w_conf = float(getattr(word, "confidence", 0.0))
+                    w_txt = str(getattr(word, "text", "") or "").strip()
+                    if w_conf >= 88.0 and len(w_txt) >= 3:
+                        wx0 = max(0, min(w, int(np.floor(word.bbox.x0))))
+                        wy0 = max(0, min(h, int(np.floor(word.bbox.y0))))
+                        wx1 = max(0, min(w, int(np.ceil(word.bbox.x1))))
+                        wy1 = max(0, min(h, int(np.ceil(word.bbox.y1))))
+                        if wx1 > wx0 and wy1 > wy0:
+                            trusted_mask[wy0:wy1, wx0:wx1] = 255
 
         unmapped_ink = cv2.bitwise_and(ink_no_lines, cv2.bitwise_not(trusted_mask))
 
-        # 4. Dilatação morfológica de tinta remanescente
-        dilate_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (80, 45))
+        # 4. Dilatação morfológica proporcional ao DPI
+        dilate_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (dil_w, dil_h))
         dilated_ink = cv2.dilate(unmapped_ink, dilate_kernel, iterations=1)
 
         # 5. Componentes conexos
@@ -479,32 +525,54 @@ def detect_unmapped_ink_regions(
 
             comp_mask = (labels_im[cy : cy + ch, cx : cx + cw] == lbl_idx)
             crop_unmapped = unmapped_ink[cy : cy + ch, cx : cx + cw]
-            ink_pixels = int(np.count_nonzero((crop_unmapped > 0) & comp_mask))
-
-            # Filtro 1: Área mínima de tinta (reduzida para captar despachos curtos e rubricas)
-            if ink_pixels < 650:
-                continue
-
-            # Filtro 2: Densidade de tinta [0.012, 0.75] (inclui carimbos densos)
-            density = float(ink_pixels) / float(c_area)
-            if not (0.012 <= density <= 0.75):
-                continue
-
-            # Filtro 3: Cobertura por blocos confiáveis < 0.35
-            comp_trusted = trusted_mask[cy : cy + ch, cx : cx + cw]
-            trusted_cov = float(np.count_nonzero(comp_trusted)) / float(c_area)
-            if trusted_cov >= 0.35:
-                continue
-
-            # 6. Ajuste fino (tighten) da BBox aos pixels reais de tinta com margem de 12 px
             ink_y, ink_x = np.where((crop_unmapped > 0) & comp_mask)
-            if len(ink_y) == 0:
+            ink_pixels = int(len(ink_y))
+
+            # Filtro 1: Área mínima de tinta escalonada pelo DPI
+            if ink_pixels < min_ink_px:
                 continue
 
-            real_x0 = max(0.0, float(cx + np.min(ink_x) - 12))
-            real_y0 = max(0.0, float(cy + np.min(ink_y) - 12))
-            real_x1 = min(float(w), float(cx + np.max(ink_x) + 12))
-            real_y1 = min(float(h), float(cy + np.max(ink_y) + 12))
+            # Calcula caixa ajustada da tinta real antes da medição de cobertura/densidade
+            tx0 = cx + int(np.min(ink_x))
+            ty0 = cy + int(np.min(ink_y))
+            tx1 = min(w, cx + int(np.max(ink_x)) + 1)
+            ty1 = min(h, cy + int(np.max(ink_y)) + 1)
+            tight_w = max(1, tx1 - tx0)
+            tight_h = max(1, ty1 - ty0)
+            tight_area = tight_w * tight_h
+
+            # Filtro 2: Densidade de tinta na caixa dilatada e rejeição de blocos pretos maciços
+            density = float(ink_pixels) / float(c_area)
+            tight_density = float(ink_pixels) / float(tight_area)
+            if not (0.010 <= density <= 0.78) or tight_density > 0.72:
+                continue
+
+            # Filtro 3: Cobertura por blocos confiáveis medida sobre a caixa ajustada (não dilatada)
+            tight_trusted = trusted_mask[ty0:ty1, tx0:tx1]
+            trusted_cov = float(np.count_nonzero(tight_trusted)) / float(tight_area)
+            if trusted_cov >= 0.45:
+                continue
+
+            # Filtro 4: Rejeita apenas blocos gráficos maciços/sólidos (preservando cursiva contínua e carimbos)
+            tight_crop = crop_unmapped[(ty0 - cy) : (ty1 - cy), (tx0 - cx) : (tx1 - cx)]
+            if tight_crop.size > 0 and tight_density > 0.55:
+                aspect = float(tight_w) / float(tight_h)
+                n_raw, _l_raw, raw_stats, _ = cv2.connectedComponentsWithStats(
+                    (tight_crop > 0).astype(np.uint8), connectivity=8
+                )
+                if n_raw > 1:
+                    max_raw_area = int(np.max(raw_stats[1:, cv2.CC_STAT_AREA]))
+                    if (
+                        0.70 <= aspect <= 1.40
+                        and ink_pixels >= max(1500, min_ink_px * 2)
+                        and (float(max_raw_area) / float(tight_area)) > 0.55
+                    ):
+                        continue
+
+            real_x0 = max(0.0, float(tx0 - pad_px))
+            real_y0 = max(0.0, float(ty0 - pad_px))
+            real_x1 = min(float(w), float(tx1 + pad_px))
+            real_y1 = min(float(h), float(ty1 + pad_px))
 
             if (real_x1 - real_x0) >= 5.0 and (real_y1 - real_y0) >= 5.0:
                 region = VlmRegion(
@@ -524,3 +592,76 @@ def detect_unmapped_ink_regions(
     except Exception as exc:
         logger.warning(f"Falha na detecção morfológica de tinta não mapeada: {exc}")
         return []
+
+
+def compute_page_ink_bbox(page_bgr: np.ndarray, dpi: int = 300) -> BBox:
+    """
+    Calcula a caixa delimitadora global da tinta útil da página (descartando ruídos de borda
+    de scanner, linhas marginais espúrias e manchas isoladas), para posicionamento espacial
+    fiel quando a página inteira é transcrita diretamente pelo VLM.
+    """
+    if page_bgr is None or not isinstance(page_bgr, np.ndarray) or page_bgr.size == 0:
+        return BBox(x0=0.0, y0=0.0, x1=100.0, y1=100.0)
+
+    h, w = page_bgr.shape[:2]
+    mx = max(2, int(round(w * 0.025))) if w > 60 else (max(2, int(round(w * 0.02))) if w > 40 else 0)
+    my = max(2, int(round(h * 0.025))) if h > 60 else (max(2, int(round(h * 0.02))) if h > 40 else 0)
+
+    try:
+        gray = _to_gray(page_bgr)
+        inner = gray[my : h - my, mx : w - mx]
+        if inner.size > 0:
+            inner_h, inner_w = inner.shape[:2]
+            otsu_val, _ = cv2.threshold(inner, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+            eff_thresh = min(float(otsu_val), 190.0) if otsu_val > 0 else 185.0
+            ink_mask = (inner < eff_thresh).astype(np.uint8)
+
+            dpi_scale = max(0.25, min(2.0, float(dpi) / 300.0))
+            min_comp_area = max(6, int(round(16.0 * (dpi_scale ** 2))))
+            max_border_thick = max(6, int(round(8.0 * dpi_scale)))
+
+            num_labels, _lbls, stats, _ = cv2.connectedComponentsWithStats(ink_mask, connectivity=8)
+            valid_boxes: List[Tuple[int, int, int, int]] = []
+            for idx in range(1, num_labels):
+                cx = int(stats[idx, cv2.CC_STAT_LEFT])
+                cy = int(stats[idx, cv2.CC_STAT_TOP])
+                cw = int(stats[idx, cv2.CC_STAT_WIDTH])
+                ch = int(stats[idx, cv2.CC_STAT_HEIGHT])
+                area = int(stats[idx, cv2.CC_STAT_AREA])
+                if area < min_comp_area:
+                    continue
+                # Ignora traços de borda de scanner quase de ponta a ponta rentes às extremidades
+                is_edge_h = cw >= int(inner_w * 0.90) and ch <= max_border_thick and (cy <= max_border_thick or (cy + ch) >= inner_h - max_border_thick)
+                is_edge_v = ch >= int(inner_h * 0.90) and cw <= max_border_thick and (cx <= max_border_thick or (cx + cw) >= inner_w - max_border_thick)
+                if is_edge_h or is_edge_v:
+                    continue
+                valid_boxes.append((cx, cy, cx + cw, cy + ch))
+
+            pad = max(4.0, round(10.0 * dpi_scale))
+            if valid_boxes:
+                x0 = max(0.0, float(mx + min(b[0] for b in valid_boxes)) - pad)
+                y0 = max(0.0, float(my + min(b[1] for b in valid_boxes)) - pad)
+                x1 = min(float(w), float(mx + max(b[2] for b in valid_boxes)) + pad)
+                y1 = min(float(h), float(my + max(b[3] for b in valid_boxes)) + pad)
+                if (x1 - x0) >= 20.0 and (y1 - y0) >= 20.0:
+                    return BBox(x0=x0, y0=y0, x1=x1, y1=y1)
+
+            ys, xs = np.where(ink_mask > 0)
+            if len(ys) >= 50:
+                x0 = max(0.0, float(mx + int(np.min(xs))) - pad)
+                y0 = max(0.0, float(my + int(np.min(ys))) - pad)
+                x1 = min(float(w), float(mx + int(np.max(xs)) + 1) + pad)
+                y1 = min(float(h), float(my + int(np.max(ys)) + 1) + pad)
+                if (x1 - x0) >= 20.0 and (y1 - y0) >= 20.0:
+                    return BBox(x0=x0, y0=y0, x1=x1, y1=y1)
+    except Exception:
+        pass
+
+    fallback_mx = float(max(0, min(w // 20, 40)))
+    fallback_my = float(max(0, min(h // 20, 40)))
+    return BBox(
+        x0=fallback_mx,
+        y0=fallback_my,
+        x1=max(fallback_mx + 10.0, float(w) - fallback_mx),
+        y1=max(fallback_my + 10.0, float(h) - fallback_my),
+    )

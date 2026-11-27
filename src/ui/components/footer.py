@@ -46,3 +46,11 @@ class InstitutionalFooter(QFrame):
             0,
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
         )
+
+    def set_connection_mode(self, offline_only: bool, provider_label: str = "") -> None:
+        """Sincroniza o texto de conformidade de rede no rodapé com o modo ativo."""
+        if offline_only:
+            self.right_label.setText("AuditPDF • Processamento 100% Offline")
+        else:
+            prov = provider_label.strip() or "API Externa"
+            self.right_label.setText(f"AuditPDF • IA Externa Habilitada ({prov})")

@@ -1,33 +1,49 @@
 """
-Painel 1 da Gaveta Direita: Catálogo das 4 Ferramentas Especializadas (drawer_catalogue).
+Painel 1 da Gaveta Direita: Catálogo das 3 Ferramentas Especializadas (drawer_catalogue).
 AuditPDF - CGM-Rio.
 Design alinhado ao protótipo Bento Modular com SectionHeadline, busca instantânea e Resumo da Sessão.
 """
+import logging
 from typing import Dict, Any, List, Optional
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QScrollArea, QFrame, QSizePolicy
 )
 from PySide6.QtCore import Qt, Signal
 
 from src.config.constants import TOOLS_CATALOG
+from src.config.settings import settings
 from src.ui.components.icon_provider import IconProvider
-from src.ui.components.history_table import SectionHeadline
+from src.ui.components.section_headline import SectionHeadline
+
+logger = logging.getLogger("AuditPDF.DrawerCatalogue")
 
 
 class ToolItemWidget(QFrame):
     """Card individual clicável de ação especializada no catálogo Bento."""
     clicked = Signal(str)  # tool_id
 
+    _LIGHT_ICON_COLORS = {
+        "ocr": "#fc814a",
+        "local-ai": "#3d5a80",
+        "auditner": "#d97706",
+    }
+    _DARK_ICON_COLORS = {
+        "ocr": "#fc814a",
+        "local-ai": "#7da2d4",
+        "auditner": "#fbbf24",
+    }
+
     def __init__(self, tool_data: Dict[str, Any], is_recommended: bool = False, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.tool_id = tool_data["id"]
+        self._tool_data = tool_data
         self.setProperty("class", "ToolActionCard")
         self.setObjectName(f"ToolActionCard_{self.tool_id}")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedHeight(84)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setMinimumHeight(84)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 8, 12, 8)
@@ -38,21 +54,11 @@ class ToolItemWidget(QFrame):
         top_row.setContentsMargins(0, 0, 0, 0)
         top_row.setSpacing(7)
 
-        icon_box = QLabel(self)
-        icon_box.setProperty("class", "ToolActionIconBox")
-        icon_box.setFixedSize(18, 18)
-        icon_box.setAlignment(Qt.AlignCenter)
-
-        icon_color_map = {
-            "ocr": "#fc814a",       # Laranja CGM
-            "local-ai": "#3d5a80",  # Azul CGM
-            "tables": "#15803d",    # Verde institucional
-            "auditner": "#d97706",  # Amarelo/âmbar institucional
-        }
-        icon_color = icon_color_map.get(self.tool_id, "#3d5a80")
-        icon_name = tool_data.get("icon", "sliders")
-        icon_box.setPixmap(IconProvider.get_pixmap(icon_name, color=icon_color, size=16))
-        top_row.addWidget(icon_box)
+        self.icon_box = QLabel(self)
+        self.icon_box.setProperty("class", "ToolActionIconBox")
+        self.icon_box.setFixedSize(18, 18)
+        self.icon_box.setAlignment(Qt.AlignCenter)
+        top_row.addWidget(self.icon_box)
 
         title = QLabel(tool_data["name"], self)
         title.setProperty("class", "ToolActionTitle")
@@ -68,18 +74,26 @@ class ToolItemWidget(QFrame):
 
         layout.addLayout(top_row)
 
-        # 2. Descrição concisa uniforme de 2 linhas conforme Image 2
+        # 2. Descrição concisa uniforme
         desc_map = {
             "ocr": "Tesseract 5 + VLM com camada invisível lossless (PDF/A).",
             "local-ai": "Reconhecimento de manuscritos, carimbos e rubricas via VLM em Markdown.",
-            "tables": "Detecção morfológica Lattice/Stream com valores em float IEEE-754 e fórmula =SOMA().",
             "auditner": "Validação CPF/CNPJ, detecção de valores monetários e tarjamento digital.",
         }
-        short_desc = desc_map.get(self.tool_id, tool_data.get("desc", ""))
-        desc = QLabel(short_desc, self)
+        self.short_desc = desc_map.get(self.tool_id, tool_data.get("desc", ""))
+        desc = QLabel(self.short_desc, self)
         desc.setProperty("class", "ToolActionDesc")
         desc.setWordWrap(True)
         layout.addWidget(desc)
+        self.update_theme_icons(getattr(settings, "theme", "light"))
+
+    def update_theme_icons(self, theme_name: str = "light") -> None:
+        """Atualiza cor do ícone da ferramenta conforme o tema ativo."""
+        is_dark = str(theme_name or "").strip().lower() == "dark"
+        palette = self._DARK_ICON_COLORS if is_dark else self._LIGHT_ICON_COLORS
+        icon_color = palette.get(self.tool_id, "#7da2d4" if is_dark else "#3d5a80")
+        icon_name = self._tool_data.get("icon", "sliders")
+        self.icon_box.setPixmap(IconProvider.get_pixmap(icon_name, color=icon_color, size=16))
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
@@ -87,7 +101,7 @@ class ToolItemWidget(QFrame):
 
 
 class DrawerCatalogue(QWidget):
-    """Catálogo das 4 ferramentas oficiais com busca instantânea e resumo da sessão atual."""
+    """Catálogo das 3 ferramentas oficiais com busca instantânea e resumo da sessão atual."""
     tool_selected = Signal(str)
 
     def __init__(self, parent: Optional[QWidget] = None):
@@ -111,17 +125,7 @@ class DrawerCatalogue(QWidget):
         self.subtitle.setWordWrap(True)
         layout.addWidget(self.subtitle)
 
-        # 2. Campo de busca instantânea (mantido para compatibilidade, oculto conforme Image 2)
-        self.search_tools = QLineEdit(self)
-        self.search_tools.setObjectName("ToolFilterInput")
-        self.search_tools.setPlaceholderText("Filtrar ferramentas (ex: ocr, ia, tabelas, lgpd)...")
-        self.search_tools.setMinimumHeight(34)
-        self.search_tools.setClearButtonEnabled(True)
-        self.search_tools.textChanged.connect(self.filter_tools)
-        self.search_tools.setVisible(False)
-        layout.addWidget(self.search_tools)
-
-        # 3. Lista vertical com as 4 ferramentas oficiais em ScrollArea
+        # 2. Lista vertical com as 3 ferramentas oficiais em ScrollArea
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setObjectName("CatalogueScrollArea")
@@ -133,7 +137,7 @@ class DrawerCatalogue(QWidget):
         self.container_layout.setContentsMargins(0, 0, 2, 0)
         self.container_layout.setSpacing(10)
 
-        official_tools = ["ocr", "local-ai", "tables", "auditner"]
+        official_tools = ["ocr", "local-ai", "auditner"]
         for tid in official_tools:
             tool_data = TOOLS_CATALOG.get(tid)
             if not tool_data:
@@ -231,20 +235,23 @@ class DrawerCatalogue(QWidget):
         try:
             from src.db.repository import get_session_metrics
             metrics = get_session_metrics()
-            docs = metrics.get("documents_count", metrics.get("session_count", metrics.get("count", 0))) or 0
-            pages = metrics.get("pages_count", metrics.get("total_pages", metrics.get("pages", 0))) or 0
+            docs = metrics.get("session_count", 0) or 0
+            pages = metrics.get("total_pages", 0) or 0
             self.lbl_docs_value.setText(f"{int(docs):,}".replace(",", "."))
             self.lbl_pages_value.setText(f"{int(pages):,}".replace(",", "."))
-        except Exception:
+        except Exception as exc:
+            logger.warning(f"Falha ao atualizar métricas da sessão SQLite: {exc}")
             self.lbl_docs_value.setText("0")
             self.lbl_pages_value.setText("0")
 
-    def refresh_ram(self) -> None:
-        """Compatibilidade: sincroniza métricas da sessão."""
-        self.refresh_session_metrics()
+    def update_theme_icons(self, theme_name: str = "light") -> None:
+        """Propaga mudança de tema para todos os cards de ferramentas do catálogo."""
+        for w in self.tool_widgets:
+            if hasattr(w, "update_theme_icons"):
+                w.update_theme_icons(theme_name)
 
     def filter_tools(self, query: str) -> None:
-        """Filtra ferramentas em tempo real pelo nome, categoria ou descrição."""
+        """Filtra ferramentas em tempo real pelo nome, categoria ou descrição exibida."""
         q = query.strip().lower()
         any_visible = False
 
@@ -254,6 +261,7 @@ class DrawerCatalogue(QWidget):
                 not q
                 or q in t_data.get("name", "").lower()
                 or q in t_data.get("desc", "").lower()
+                or q in getattr(w, "short_desc", "").lower()
                 or q in t_data.get("category", "").lower()
                 or q in w.tool_id.lower()
             )
@@ -262,6 +270,3 @@ class DrawerCatalogue(QWidget):
                 any_visible = True
 
         self.lbl_empty_filter.setVisible(not any_visible)
-
-    def _filter_tools(self, query: str) -> None:
-        self.filter_tools(query)

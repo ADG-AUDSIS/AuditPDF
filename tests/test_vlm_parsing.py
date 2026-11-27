@@ -363,7 +363,7 @@ class TestVlmHandwritingOptimization:
     """Valida otimizações específicas para detecção e transcrição de manuscrito e assinaturas."""
 
     def test_locate_regions_focuses_only_on_handwriting_stamps_signatures(self):
-        """locate_regions solicita exclusivamente handwriting, stamp e signature em inglês, limitando a 256 tokens."""
+        """locate_regions solicita exclusivamente handwriting, stamp e signature em macro-regiões, limitando a 512 tokens."""
         captured = []
 
         class MockModel:
@@ -383,9 +383,10 @@ class TestVlmHandwritingOptimization:
         msgs, kwargs = captured[0]
         sys_msg = next(m for m in msgs if m["role"] == "system")
         assert "handwriting|stamp|signature" in sys_msg["content"]
+        assert "macro-regions" in sys_msg["content"]
         assert "impresso" not in sys_msg["content"].lower()
         assert "printed" not in sys_msg["content"].lower()
-        assert kwargs.get("max_tokens") == 256
+        assert kwargs.get("max_tokens") == 512
 
     def test_transcribe_crop_suppresses_tess_hint_for_handwriting_and_scales_tokens(self):
         """transcribe_crop omite tesseract_hint para manuscrito/assinatura e escala max_tokens para 768."""
@@ -459,6 +460,32 @@ class TestVlmHandwritingOptimization:
         assert "[illegible]" in sys_eng
         assert "Do NOT translate" in sys_eng
 
+    def test_transcribe_crop_full_page_scales_to_1536_and_suppresses_fragmented_hint(self):
+        """Página inteira (> 600k px) escala max_tokens para 1536, preserva símbolos exatos e omite hint fragmentado."""
+        captured = []
+
+        class MockModel:
+            def create_chat_completion(self, messages, **kwargs):
+                captured.append((messages, kwargs))
+                return {"choices": [{"message": {"content": "50%(aproximadamente) - 2/3 (1ºe irregular)."}}]}
+
+        session = VLMSession(require_available_ram=False)
+        session.model = MockModel()
+
+        full_page_crop = np.zeros((1000, 800, 3), dtype=np.uint8)  # 800.000 pixels > 600.000
+        out = session.transcribe_crop(
+            crop_rgb=full_page_crop,
+            tesseract_hint="o s a b c d",
+            label="impresso",
+        )
+        assert "50%(aproximadamente)" in out
+        msgs, kw = captured[0]
+        sys_content = next(m for m in msgs if m["role"] == "system")["content"]
+        assert kw.get("max_tokens") == 1536
+        assert "o s a b c d" not in sys_content
+        assert "parentheses" in sys_content.lower()
+        assert "paraphrase" in sys_content.lower()
+
     def test_parse_vlm_regions_normalizes_administrative_labels(self):
         """Valida que termos administrativos como 'rubrica', 'anotação' e 'selo' são normalizados corretamente."""
         raw_json = (
@@ -520,8 +547,8 @@ class TestVlmHardwareAccelerationDetection:
 
         model_file = tmp_path / "fake_model.gguf"
         mmproj_file = tmp_path / "fake_mmproj.gguf"
-        model_file.write_bytes(b"gguf")
-        mmproj_file.write_bytes(b"mmproj")
+        model_file.write_bytes(b"GGUF\x03\x00\x00\x00" + b"\x00" * 16)
+        mmproj_file.write_bytes(b"GGUF\x03\x00\x00\x00" + b"\x00" * 16)
 
         llama_calls = []
 
@@ -694,12 +721,16 @@ class TestVlmHardwareAccelerationDetection:
 
         def fake_stat(self, *args, **kwargs):
             st = orig_stat(self, *args, **kwargs)
-            if self == model_file:
-                return FakeStat(st, int(3015 * 1024 * 1024))
-            if self == mmproj_file:
-                return FakeStat(st, int(644 * 1024 * 1024))
+            try:
+                if os.path.normcase(str(self)) == os.path.normcase(str(model_file)):
+                    return FakeStat(st, int(3015 * 1024 * 1024))
+                if os.path.normcase(str(self)) == os.path.normcase(str(mmproj_file)):
+                    return FakeStat(st, int(644 * 1024 * 1024))
+            except Exception:
+                pass
             return st
 
+        import os
         monkeypatch.setattr(Path, "stat", fake_stat)
         monkeypatch.setattr("src.engines.local_ai_engine.read_gguf_layer_count", lambda _p: 33)
         monkeypatch.setattr(VLMSession, "detect_gpu_support", classmethod(lambda cls: True))
@@ -777,8 +808,8 @@ class TestVlmHardwareAccelerationDetection:
 
         model_file = tmp_path / "fake_model.gguf"
         mmproj_file = tmp_path / "fake_mmproj.gguf"
-        model_file.write_bytes(b"gguf")
-        mmproj_file.write_bytes(b"mmproj")
+        model_file.write_bytes(b"GGUF\x03\x00\x00\x00" + b"\x00" * 16)
+        mmproj_file.write_bytes(b"GGUF\x03\x00\x00\x00" + b"\x00" * 16)
 
         handler_use_gpu_calls = []
         llama_calls = []
@@ -789,7 +820,15 @@ class TestVlmHardwareAccelerationDetection:
 
         class FakeLlama:
             def __init__(self, **kwargs):
-                llama_calls.append((kwargs.get("n_gpu_layers"), kwargs.get("main_gpu"), kwargs.get("split_mode")))
+                llama_calls.append(
+                    (
+                        kwargs.get("n_gpu_layers"),
+                        kwargs.get("main_gpu"),
+                        kwargs.get("split_mode"),
+                        kwargs.get("offload_kqv"),
+                        kwargs.get("op_offload"),
+                    )
+                )
                 if kwargs.get("n_gpu_layers", 0) > 15:
                     raise RuntimeError("Vulkan OOM")
 
@@ -836,9 +875,13 @@ class TestVlmHardwareAccelerationDetection:
             assert s.active_gpu_name == "NVIDIA GeForce GTX 1050 Ti"
 
         assert handler_use_gpu_calls == [False]
-        assert llama_calls == [(26, 1, 0), (16, 1, 0), (9, 1, 0)]
+        assert llama_calls == [
+            (26, 1, 0, None, None),
+            (16, 1, 0, None, None),
+            (9, 1, 0, None, None),
+        ]
 
-        # 2. Modo CPU explícito deve passar use_gpu=False ao MTMDChatHandler
+        # 2. Modo CPU explícito deve passar use_gpu=False ao MTMDChatHandler e desativar todo offload no Llama
         handler_use_gpu_calls.clear()
         llama_calls.clear()
         monkeypatch.setattr(
@@ -867,7 +910,118 @@ class TestVlmHardwareAccelerationDetection:
             assert s_cpu.active_gpu_backend == "cpu"
 
         assert handler_use_gpu_calls == [False]
-        assert llama_calls == [(0, None, None)]
+        assert llama_calls == [(0, None, 0, False, False)]
+
+    def test_strict_cpu_devices_context_sets_and_restores_devices(self, monkeypatch):
+        """_strict_cpu_devices_context injeta devices CPU-only e restaura llama_model_default_params."""
+        import types
+        import src.engines.local_ai_engine as lae
+
+        class FakeParams:
+            def __init__(self):
+                self.devices = None
+
+        orig_fn = lambda: FakeParams()
+        fake_inner = types.ModuleType("llama_cpp.llama_cpp")
+        fake_inner.llama_model_default_params = orig_fn
+        fake_mod = types.ModuleType("llama_cpp")
+        fake_mod.llama_cpp = fake_inner
+
+        monkeypatch.setattr(lae, "_get_ggml_cpu_device_ptrs", lambda _mod: [0x1111])
+
+        with lae._strict_cpu_devices_context(fake_mod, enabled=True) as cpu_arr:
+            assert cpu_arr is not None
+            params = fake_inner.llama_model_default_params()
+            assert params.devices is not None
+        assert fake_inner.llama_model_default_params is orig_fn
+
+        # Também restaura em caso de exceção
+        try:
+            with lae._strict_cpu_devices_context(fake_mod, enabled=True):
+                raise RuntimeError("falha simulada")
+        except RuntimeError:
+            pass
+        assert fake_inner.llama_model_default_params is orig_fn
+
+    def test_cpu_handler_fallback_forces_mtmd_use_gpu_false(self, tmp_path, monkeypatch):
+        """Fallback Qwen25VLChatHandler/MTMDChatHandler sem use_gpu respeita use_gpu=False no mtmd_context_params."""
+        import sys
+        import types
+
+        mmproj_file = tmp_path / "fake_mmproj.gguf"
+        mmproj_file.write_bytes(b"mmproj")
+
+        seen_use_gpu = []
+
+        class FakeMtmdParams:
+            def __init__(self):
+                self.use_gpu = True
+                self.device = b"Vulkan0"
+
+        fake_mtmd_cpp = types.SimpleNamespace(mtmd_context_params_default=lambda: FakeMtmdParams())
+
+        class FakeQwenHandler:
+            def __init__(self, clip_model_path, verbose=False):
+                self._mtmd_cpp = fake_mtmd_cpp
+
+            def _init_mtmd_context(self, llama_model):
+                p = self._mtmd_cpp.mtmd_context_params_default()
+                seen_use_gpu.append((p.use_gpu, p.device))
+
+        class FailingMTMD:
+            def __init__(self, *args, **kwargs):
+                raise RuntimeError("MTMD indisponível")
+
+        fake_chat_fmt = types.ModuleType("llama_cpp.llama_chat_format")
+        fake_chat_fmt.MTMDChatHandler = FailingMTMD
+        fake_chat_fmt.Qwen25VLChatHandler = FakeQwenHandler
+        monkeypatch.setitem(sys.modules, "llama_cpp.llama_chat_format", fake_chat_fmt)
+
+        session = VLMSession(model_path=tmp_path / "m.gguf", mmproj_path=mmproj_file, acceleration="cpu")
+        handler = session._build_chat_handler(use_gpu=False)
+        handler._init_mtmd_context(object())
+        assert seen_use_gpu == [(False, None)]
+
+    def test_local_provider_and_load_model_respect_cpu_setting(self, tmp_path, monkeypatch):
+        """LocalAIProvider(acceleration='auto') e LocalAIEngine.load_model respeitam settings.vlm_acceleration='cpu'."""
+        from src.config.settings import settings
+        from src.engines.providers.local_provider import LocalAIProvider
+        import src.engines.local_ai_engine as lae
+
+        orig_accel = settings.vlm_acceleration
+        model_file = tmp_path / "fake_model.gguf"
+        model_file.write_bytes(b"GGUF\x03\x00\x00\x00" + b"\x00" * 16)
+        created_accels = []
+
+        class FakeSession:
+            def __init__(self, model_path=None, acceleration=None, require_available_ram=False):
+                eff = acceleration or settings.vlm_acceleration
+                self.acceleration = str(eff).strip().lower()
+                self.model = f"model_{self.acceleration}"
+                created_accels.append(self.acceleration)
+
+            def __enter__(self):
+                return self
+
+            def close(self):
+                pass
+
+        try:
+            settings.vlm_acceleration = "cpu"
+            prov = LocalAIProvider(acceleration="auto")
+            assert prov.acceleration == "cpu"
+
+            monkeypatch.setattr(lae, "VLMSession", FakeSession)
+            lae.LocalAIEngine.unload_model()
+            settings.vlm_acceleration = "auto"
+            assert lae.LocalAIEngine.load_model(model_path=model_file) == "model_auto"
+
+            settings.vlm_acceleration = "cpu"
+            assert lae.LocalAIEngine.load_model(model_path=model_file) == "model_cpu"
+            assert created_accels == ["auto", "cpu"]
+        finally:
+            lae.LocalAIEngine.unload_model()
+            settings.vlm_acceleration = orig_accel
 
 
 

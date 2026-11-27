@@ -27,7 +27,7 @@ class BaseAIProvider(ABC):
         image_bytes: bytes,
         prompt: str = "",
         rules_prompt: str = "",
-        thinking_mode: bool = False,
+        thinking_mode: Optional[bool] = None,
         lang: str = "por",
     ) -> str:
         """Executa a transcrição estruturada de uma página a partir de seus bytes de imagem."""

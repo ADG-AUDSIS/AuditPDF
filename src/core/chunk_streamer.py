@@ -4,7 +4,7 @@ Garante processamento streaming para processos de 100 a 5.000 páginas (SAD v1.0
 AuditPDF - CGM-Rio.
 """
 import logging
-from typing import Generator, List, Tuple
+from typing import Generator, List, Optional
 from dataclasses import dataclass
 
 from src.config.constants import BATCH_SIZE
@@ -27,14 +27,19 @@ class ChunkStreamer:
     def get_chunks(
         total_pages: int,
         batch_size: int = BATCH_SIZE,
-        selected_pages: List[int] = None, # 1-based se fornecido
+        selected_pages: Optional[List[int]] = None, # 1-based se fornecido
     ) -> Generator[PageChunk, None, None]:
         """
         Gera lotes sequenciais PageChunk.
         Executa limpeza de memória MemoryGovernor.enforce_clean_cycle() a cada transição de lote.
         """
-        if selected_pages is not None and len(selected_pages) > 0:
-            target_pages = sorted(list(set(selected_pages)))
+        if batch_size <= 0:
+            raise ValueError(f"batch_size deve ser maior que zero (recebido: {batch_size}).")
+        if total_pages <= 0:
+            return
+
+        if selected_pages is not None:
+            target_pages = sorted({p for p in selected_pages if 1 <= p <= total_pages})
         else:
             target_pages = list(range(1, total_pages + 1))
 
@@ -61,7 +66,8 @@ class ChunkStreamer:
             logger.info(
                 f"Entregando Lote {chunk.chunk_index}/{chunk.total_chunks} (Folhas {chunk.start_page} a {chunk.end_page})..."
             )
-            yield chunk
-
-            # Aciona limpeza de memória e coleta de lixo entre lotes
-            MemoryGovernor.enforce_clean_cycle()
+            try:
+                yield chunk
+            finally:
+                # Aciona limpeza de memória e coleta de lixo entre lotes mesmo em break antecipado
+                MemoryGovernor.enforce_clean_cycle()

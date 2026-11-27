@@ -14,12 +14,12 @@ from typing import Optional, List, Dict, Any, Set
 
 import pymupdf as fitz
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFileDialog, QMessageBox, QApplication,
+    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFileDialog, QMessageBox, QApplication,
     QInputDialog, QLineEdit
 )
 from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtGui import (
-    QShortcut, QPixmap, QImage, QKeySequence, QCloseEvent, QResizeEvent
+    QShortcut, QImage, QKeySequence, QCloseEvent, QResizeEvent
 )
 
 from src.config.constants import (
@@ -34,6 +34,7 @@ from src.ui.components import (
 )
 from src.ui.drawers.drawer_manager import DrawerManager
 from src.ui.drawers.tool_options import parse_page_selection
+from src.ui.window_helpers import resolve_output_path
 from src.ui.components.progress_modal import ProgressModal
 from src.ui.components.help_modal import HelpModal
 from src.ui.components.toast import ToastNotification
@@ -41,16 +42,14 @@ from src.ui.components.icon_provider import IconProvider
 from src.ui.components.external_ai_consent import ExternalAIConsentModal
 from src.config.secrets import get_api_key
 from src.engines.providers.api_provider import ExternalAPIProvider, sanitize_error_message
-from src.db.repository import get_all_prompt_rules
+from src.db.repository import compile_prompt_rules_text
 
 from src.engines.pdf_structural import PDFStructuralEngine, PdfAccessStatus
 from src.engines.ocr_engine import OCREngine
-from src.engines.table_extractor import TableExtractor
-from src.engines.excel_exporter import ExcelExporter
 from src.engines.audit_ner import AuditNER
 from src.engines.local_ai_engine import LocalAIEngine
 
-from src.core.job_controller import JobController, JobWorker
+from src.core.job_controller import JobController, JobWorker, run_in_background_responsive
 from src.core.checkpoint_manager import CheckpointManager
 from src.core.memory_governor import MemoryGovernor
 from src.utils.atomic_io import write_text_atomic
@@ -58,9 +57,9 @@ from src.utils.formatters import format_duration
 from src.utils.hasher import compute_file_sha256
 from src.db.repository import (
     create_session, save_pages_metadata, save_ner_entities,
-    record_audit_log, get_recent_audit_logs, get_session_metrics
+    record_audit_log, get_recent_audit_logs
 )
-from src.db.connection import close_connection
+from src.db.connection import close_all_connections, close_connection
 
 logger = logging.getLogger("AuditPDF.MainWindow")
 
@@ -110,6 +109,7 @@ class MainWindow(QMainWindow):
         self._active_worker_had_error: bool = False
         self._thumb_worker: Optional[JobWorker] = None
         self._active_thumb_workers: Set[JobWorker] = set()
+        self._search_worker: Optional[JobWorker] = None
 
         self._init_ui()
         self._setup_shortcuts()
@@ -149,16 +149,6 @@ class MainWindow(QMainWindow):
         self.center_workspace.close_document_requested.connect(self._clear_current_document)
         self.center_workspace.page_changed.connect(self._on_page_changed)
 
-        if hasattr(self.center_workspace, "history_card"):
-            self.center_workspace.history_card.view_document_requested.connect(self.load_pdf_file)
-            self.center_workspace.history_card.export_excel_requested.connect(
-                lambda fp: (self.load_pdf_file(fp), self.drawer_manager.open_tool("tables"))
-            )
-            self.center_workspace.history_card.review_alerts_requested.connect(
-                lambda fp: (self.load_pdf_file(fp), self.drawer_manager.open_tool("ocr"))
-            )
-            self.center_workspace.history_card.download_pdf_requested.connect(self._on_download_pdf_requested)
-
         if hasattr(self.center_workspace.a4_viewer, "text_copied"):
             self.center_workspace.a4_viewer.text_copied.connect(
                 lambda txt: self.toast.show_message("Texto copiado para a área de transferência.")
@@ -174,8 +164,7 @@ class MainWindow(QMainWindow):
             self.center_workspace.settings_workspace.theme_changed.connect(self._on_theme_changed)
             self.center_workspace.settings_workspace.recent_files_cleared.connect(self._on_recent_files_cleared)
 
-        # Para máxima compatibilidade com testes e métodos legados
-        self.stage_viewport = self.center_workspace
+        # Referência auxiliar de pesquisa e busca para CenterWorkspace
         self.center_workspace.search_input = self.top_bar.search_input
         self.center_workspace.focus_search_input = self.top_bar._focus_search
 
@@ -187,8 +176,10 @@ class MainWindow(QMainWindow):
         if hasattr(self.drawer_manager, "drawer_library"):
             self.drawer_manager.drawer_library.close_requested.connect(self.drawer_manager.hide_drawer)
             self.drawer_manager.drawer_library.home_requested.connect(self._on_library_home_requested)
-            self.drawer_manager.drawer_library.document_selected.connect(self.open_pdf_document)
+            self.drawer_manager.drawer_library.document_selected.connect(self.load_pdf_file)
             self.drawer_manager.drawer_library.files_changed.connect(self._refresh_library_badge)
+            if hasattr(self.drawer_manager.drawer_library, "file_removed"):
+                self.drawer_manager.drawer_library.file_removed.connect(self._on_file_removed_from_library)
         self.drawer_manager.setVisible(True)
         grid_layout.addWidget(self.drawer_manager)
 
@@ -205,26 +196,40 @@ class MainWindow(QMainWindow):
         ram_mb = int(MemoryGovernor.get_pipeline_rss_mb())
         self.top_bar.update_ram(ram_mb)
         self.left_sidebar.refresh_engine_status()
+        self._sync_network_status_ui()
         self._refresh_library_badge()
 
         self._ram_timer = QTimer(self)
         self._ram_timer.timeout.connect(self._refresh_system_ram_status)
         self._ram_timer.start(5000)
 
+    def _open_tool_for_active_pdf(self, tool_id: str) -> None:
+        """Abre a gaveta da ferramenta somente quando há documento PDF ativo no palco."""
+        if (
+            self.center_workspace.stack.currentIndex() != 1
+            or not self.current_file_path
+            or self._is_markdown_active()
+        ):
+            self.toast.show_message(
+                "Abra um documento PDF antes de iniciar esta ferramenta.",
+                severity="warning",
+            )
+            return
+        self.drawer_manager.open_tool(tool_id)
+
     def _setup_shortcuts(self) -> None:
         """Registra os atalhos globais de teclado especificados no SAD e wireframes."""
         QShortcut(QKeySequence("Ctrl+O"), self, self._prompt_open_file)
-        QShortcut(QKeySequence("Ctrl+P"), self, lambda: self.drawer_manager.open_tool("ocr"))
-        QShortcut(QKeySequence("Ctrl+I"), self, lambda: self.drawer_manager.open_tool("local-ai"))
-        QShortcut(QKeySequence("Ctrl+E"), self, lambda: self.drawer_manager.open_tool("tables"))
+        QShortcut(QKeySequence("Ctrl+P"), self, lambda: self._open_tool_for_active_pdf("ocr"))
+        QShortcut(QKeySequence("Ctrl+I"), self, lambda: self._open_tool_for_active_pdf("local-ai"))
         QShortcut(QKeySequence("Ctrl+K"), self, self.top_bar._focus_search)
         QShortcut(QKeySequence("Ctrl+F"), self, self.top_bar._focus_search)
         QShortcut(QKeySequence("F3"), self, self._on_search_next_match)
         QShortcut(QKeySequence("Shift+F3"), self, self._on_search_prev_match)
-        QShortcut(QKeySequence("Ctrl++"), self, self.center_workspace._zoom_in)
-        QShortcut(QKeySequence("Ctrl+="), self, self.center_workspace._zoom_in)
-        QShortcut(QKeySequence("Ctrl+-"), self, self.center_workspace._zoom_out)
-        QShortcut(QKeySequence("Ctrl+0"), self, self.center_workspace._zoom_reset)
+        QShortcut(QKeySequence("Ctrl++"), self, lambda: self.center_workspace.stack.currentIndex() == 1 and self.center_workspace._zoom_in())
+        QShortcut(QKeySequence("Ctrl+="), self, lambda: self.center_workspace.stack.currentIndex() == 1 and self.center_workspace._zoom_in())
+        QShortcut(QKeySequence("Ctrl+-"), self, lambda: self.center_workspace.stack.currentIndex() == 1 and self.center_workspace._zoom_out())
+        QShortcut(QKeySequence("Ctrl+0"), self, lambda: self.center_workspace.stack.currentIndex() == 1 and self.center_workspace._zoom_reset())
 
         def _on_escape():
             if self.drawer_manager.isVisible():
@@ -269,8 +274,14 @@ class MainWindow(QMainWindow):
     def _on_theme_changed(self, theme_name: str) -> None:
         if hasattr(self, "top_bar") and hasattr(self.top_bar, "update_theme_colors"):
             self.top_bar.update_theme_colors(theme_name)
+        if hasattr(self, "left_sidebar") and hasattr(self.left_sidebar, "update_theme_icons"):
+            self.left_sidebar.update_theme_icons(theme_name)
         if hasattr(self.center_workspace, "update_theme_icons"):
             self.center_workspace.update_theme_icons(theme_name)
+        if hasattr(self.drawer_manager, "catalogue") and hasattr(self.drawer_manager.catalogue, "update_theme_icons"):
+            self.drawer_manager.catalogue.update_theme_icons(theme_name)
+        if hasattr(self.drawer_manager, "drawer_library") and hasattr(self.drawer_manager.drawer_library, "update_theme_icons"):
+            self.drawer_manager.drawer_library.update_theme_icons(theme_name)
         if hasattr(self.drawer_manager, "details") and hasattr(self.drawer_manager.details, "update_theme_icons"):
             self.drawer_manager.details.update_theme_icons(theme_name)
 
@@ -288,37 +299,6 @@ class MainWindow(QMainWindow):
             logger.error("Erro ao abrir processamento de pasta em lote: %s\n%s", safe_err, sanitize_error_message(traceback.format_exc()))
             self.toast.show_message(f"Falha ao abrir pasta: {safe_err}", severity="warning")
 
-    def _on_download_pdf_requested(self, file_path: str) -> None:
-        """Se o arquivo for PDF pesquisável ou tiver PDF gerado, revela no explorer; senão oferece gerar via OCR."""
-        try:
-            p = Path(file_path)
-            searchable_candidate = p.parent / f"{p.stem}_pesquisavel.pdf"
-            target_path = searchable_candidate if searchable_candidate.is_file() else p
-
-            if target_path.is_file():
-                try:
-                    import subprocess
-                    subprocess.Popen(["explorer", f"/select,{target_path.resolve()}"])
-                    self.toast.show_message(f"Localizado no Explorer: {target_path.name}")
-                except Exception:
-                    self._safe_open_external(str(target_path.parent))
-            else:
-                reply = QMessageBox.question(
-                    self,
-                    "PDF Pesquisável Não Encontrado",
-                    f"O documento '{p.name}' ainda não possui versão OCR pesquisável gerada.\n"
-                    f"Deseja abrir a ferramenta de OCR agora para gerá-lo?",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                )
-                if reply == QMessageBox.StandardButton.Yes:
-                    if p.is_file():
-                        self.load_pdf_file(str(p))
-                    self.drawer_manager.open_tool("ocr")
-        except Exception as e:
-            safe_err = sanitize_error_message(str(e))
-            logger.error("Erro ao processar download do PDF: %s\n%s", safe_err, sanitize_error_message(traceback.format_exc()))
-            self.toast.show_message(f"Erro ao localizar arquivo: {safe_err}", severity="warning")
-
     def _prompt_open_file(self) -> None:
         """Abre diálogo do sistema operacional para seleção de documentos PDF, imagens ou Markdown."""
         try:
@@ -334,10 +314,6 @@ class MainWindow(QMainWindow):
             safe_err = sanitize_error_message(str(e))
             logger.error("Erro ao selecionar arquivo: %s\n%s", safe_err, sanitize_error_message(traceback.format_exc()))
             QMessageBox.critical(self, "Erro", f"Não foi possível selecionar o arquivo:\n{safe_err}")
-
-    def open_pdf_document(self, path: str) -> None:
-        """Abre o documento (PDF ou Markdown) selecionado na biblioteca ou interface."""
-        self.load_pdf_file(path)
 
     def _is_markdown_active(self) -> bool:
         """Indica se o arquivo atualmente aberto no palco central é Markdown."""
@@ -359,11 +335,15 @@ class MainWindow(QMainWindow):
             self.current_file_path = str(p)
             self.current_page_count = 1
             self.current_page_num = 1
+            self.current_pdf_password = None
             self.current_file_hash = compute_file_sha256(file_path)
             self.active_ner_types = None
+            self.ner_strict_mod11 = False
+            self._ner_entities_cache.clear()
             self._pdf_search_query = ""
             self._pdf_search_matches = []
             self._pdf_search_idx = -1
+            self.center_workspace.a4_viewer.clear()
 
             settings.add_recent_file(str(p.resolve()))
             self.center_workspace.show_markdown_document(str(p), content)
@@ -384,19 +364,21 @@ class MainWindow(QMainWindow):
         self.drawer_manager.hide_drawer()
         if hasattr(self, "left_sidebar"):
             self.left_sidebar.blockSignals(True)
-            self.left_sidebar.set_active_view("home")
-            self.left_sidebar.blockSignals(False)
+            try:
+                self.left_sidebar.set_active_view("home")
+            finally:
+                self.left_sidebar.blockSignals(False)
 
-    def load_pdf_file(self, file_path: str, password: Optional[str] = None) -> None:
+    def load_pdf_file(self, file_path: str, password: Optional[str] = None) -> bool:
         """Carrega e indexa um arquivo PDF (ou redireciona .md para o visualizador Markdown)."""
         p = Path(file_path)
         if not p.is_file():
             QMessageBox.warning(self, "Arquivo Não Encontrado", f"O arquivo {file_path} não existe.")
-            return
+            return False
 
         if p.suffix.lower() in (".md", ".markdown"):
             self.load_markdown_file(file_path)
-            return
+            return False
 
         # 1. Validação estrutural de integridade e acesso (RNF04 / RF06)
         status, details = PDFStructuralEngine.validate_pdf_access(file_path, password=password)
@@ -409,13 +391,12 @@ class MainWindow(QMainWindow):
                 QLineEdit.EchoMode.Password,
             )
             if ok and pwd:
-                self.load_pdf_file(file_path, password=pwd)
-            else:
-                self.toast.show_message(
-                    "Abertura cancelada: documento protegido por senha.",
-                    severity="warning",
-                )
-            return
+                return self.load_pdf_file(file_path, password=pwd)
+            self.toast.show_message(
+                "Abertura cancelada: documento protegido por senha.",
+                severity="warning",
+            )
+            return False
 
         if status == PdfAccessStatus.CORRUPTED:
             QMessageBox.warning(
@@ -424,7 +405,7 @@ class MainWindow(QMainWindow):
                 "Não foi possível ler o arquivo selecionado porque ele está corrompido, truncado ou inválido.\n"
                 "Recomendamos reexportar o processo original no SEI-Rio.",
             )
-            return
+            return False
 
         if status == PdfAccessStatus.EMPTY_DOCUMENT:
             QMessageBox.warning(
@@ -432,7 +413,7 @@ class MainWindow(QMainWindow):
                 "Documento Vazio",
                 "O arquivo PDF selecionado não contém páginas (documento de tamanho zero).",
             )
-            return
+            return False
 
         if status == PdfAccessStatus.RESTRICTED_PERMISSIONS:
             self.toast.show_message(
@@ -450,7 +431,15 @@ class MainWindow(QMainWindow):
             self.current_file_path = str(p)
             self.current_page_count = info["page_count"]
             self.current_page_num = 1
-            self.current_file_hash = compute_file_sha256(file_path)
+            if info.get("file_size_bytes", 0) > 10 * 1024 * 1024:
+                try:
+                    self.current_file_hash = run_in_background_responsive(
+                        lambda: compute_file_sha256(file_path), parent=self
+                    ) or compute_file_sha256(file_path)
+                except InterruptedError:
+                    return False
+            else:
+                self.current_file_hash = compute_file_sha256(file_path)
             self.active_ner_types = None
             self._ner_entities_cache.clear()
             self._pdf_search_matches = []
@@ -467,7 +456,6 @@ class MainWindow(QMainWindow):
 
             # Atualiza a interface imediatamente
             self.center_workspace.show_document(str(p), self.current_page_count, initial_page=1)
-            self.center_workspace.refresh_history()
             self.drawer_manager.refresh_session_metrics()
             if hasattr(self.drawer_manager, "drawer_library"):
                 self.drawer_manager.drawer_library.refresh_files()
@@ -486,11 +474,13 @@ class MainWindow(QMainWindow):
 
             self.toast.show_message(f"Arquivo carregado: {p.name} ({self.current_page_count} folhas)")
             logger.info(f"Documento carregado: {file_path} com {self.current_page_count} páginas.")
+            return True
 
         except Exception as e:
             safe_err = sanitize_error_message(str(e))
             logger.error("Falha ao abrir PDF: %s\n%s", safe_err, sanitize_error_message(traceback.format_exc()))
             QMessageBox.critical(self, "Erro ao Abrir PDF", f"Não foi possível abrir o documento:\n{safe_err}")
+            return False
         finally:
             QApplication.restoreOverrideCursor()
 
@@ -536,9 +526,9 @@ class MainWindow(QMainWindow):
                     words = []
 
             try:
-                self.stage_viewport.set_a4_page(qimg, entities, words=words, page_size_pt=page_size_pt)
+                self.center_workspace.set_a4_page(qimg, entities, words=words, page_size_pt=page_size_pt)
             except TypeError:
-                self.stage_viewport.set_a4_page(qimg, entities, words=words)
+                self.center_workspace.set_a4_page(qimg, entities, words=words)
             self._update_current_page_search_highlights()
         except Exception as e:
             logger.error(f"Erro ao renderizar folha {self.current_page_num}: {e}")
@@ -548,11 +538,12 @@ class MainWindow(QMainWindow):
         if self._thumb_worker is not None:
             self._thumb_worker.cancel()
 
+        max_resident = getattr(self.center_workspace.page_grid, "_MAX_RESIDENT_TEXTURES", 60)
+
         def thumb_task(worker: JobWorker):
             batch: Dict[int, QImage] = {}
             try:
                 with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
-                    max_resident = getattr(self.stage_viewport.page_grid, "_MAX_RESIDENT_TEXTURES", 60)
                     total = min(len(doc), page_count, max_resident)
                     for i in range(1, total + 1):
                         if worker.is_cancelled:
@@ -591,7 +582,7 @@ class MainWindow(QMainWindow):
             batch: Dict[int, QImage] = payload.get("batch", {})
             for page_num, qimg in batch.items():
                 if not qimg.isNull():
-                    self.stage_viewport.page_grid.update_thumbnail(page_num, qimg)
+                    self.center_workspace.page_grid.update_thumbnail(page_num, qimg)
         except Exception as e:
             logger.debug(f"Erro ao atualizar lote de miniaturas: {e}")
 
@@ -602,18 +593,11 @@ class MainWindow(QMainWindow):
         except Exception as e:
             logger.error(f"Erro ao trocar página: {e}")
 
-    def _on_quick_action(self, tool_id: str) -> None:
-        try:
-            self.drawer_manager.setVisible(True)
-            self.drawer_manager.open_tool(tool_id)
-        except Exception as e:
-            logger.error(f"Erro ao abrir ação rápida {tool_id}: {e}")
-
     def _update_current_page_search_highlights(self) -> None:
         """Atualiza os retângulos de destaque da busca na folha A4 atual."""
         if not self.current_file_path or not self._pdf_search_query:
-            if hasattr(self.stage_viewport.a4_viewer, "clear_search_highlights"):
-                self.stage_viewport.a4_viewer.clear_search_highlights()
+            if hasattr(self.center_workspace.a4_viewer, "clear_search_highlights"):
+                self.center_workspace.a4_viewer.clear_search_highlights()
             return
 
         page_rects = []
@@ -653,22 +637,25 @@ class MainWindow(QMainWindow):
                     logger.debug(f"Falha na busca da página: {ex_s}")
                     page_rects = []
 
-        if hasattr(self.stage_viewport.a4_viewer, "set_search_highlights"):
-            self.stage_viewport.a4_viewer.set_search_highlights(page_rects, active_local_idx)
+        if hasattr(self.center_workspace.a4_viewer, "set_search_highlights"):
+            self.center_workspace.a4_viewer.set_search_highlights(page_rects, active_local_idx)
 
     def _perform_debounced_pdf_search(self) -> None:
-        """Executa a busca textual no PDF após o debounce ou imediatamente em documentos pequenos."""
+        """Executa a busca textual no PDF (síncrona em docs curtos, assíncrona cancelável em longos)."""
+        if self._search_worker is not None:
+            self._search_worker.cancel()
+            self._search_worker = None
         if not self.current_file_path or self._is_markdown_active():
             return
         term = (self._pdf_search_query or "").strip()
         if not term:
             self._pdf_search_matches = []
             self._pdf_search_idx = -1
-            self.stage_viewport.set_search_match_status(0, 0, visible=False)
+            self.center_workspace.set_search_match_status(0, 0, visible=False)
             self._update_current_page_search_highlights()
             return
 
-        if self.current_page_count <= 200 and hasattr(PDFStructuralEngine, "search_document_text"):
+        if self.current_page_count <= 20 and hasattr(PDFStructuralEngine, "search_document_text"):
             try:
                 self._pdf_search_matches = PDFStructuralEngine.search_document_text(
                     self.current_file_path, term
@@ -677,24 +664,73 @@ class MainWindow(QMainWindow):
                     (i for i, m in enumerate(self._pdf_search_matches) if m.get("page_number") == self.current_page_num),
                     0 if self._pdf_search_matches else -1,
                 )
-                self.stage_viewport.set_search_match_status(
+                self.center_workspace.set_search_match_status(
                     (self._pdf_search_idx + 1) if self._pdf_search_matches else 0,
                     len(self._pdf_search_matches),
                     visible=True,
                 )
             except Exception as ex_search:
                 logger.debug(f"Falha ao pesquisar documento: {ex_search}")
-        else:
-            self._pdf_search_matches = []
-            self._pdf_search_idx = -1
-        self._update_current_page_search_highlights()
+            self._update_current_page_search_highlights()
+            return
+
+        target_path = self.current_file_path
+        target_term = term
+
+        def _search_task(worker: JobWorker):
+            if hasattr(PDFStructuralEngine, "search_document_text"):
+                matches = PDFStructuralEngine.search_document_text(target_path, target_term)
+            else:
+                matches = []
+                with PDFStructuralEngine.open_document_as_pdf(target_path) as doc:
+                    for idx, pg in enumerate(doc):
+                        if worker.is_cancelled:
+                            return
+                        for r in pg.search_for(target_term):
+                            if r.width > 0 and r.height > 0:
+                                matches.append({
+                                    "page_number": idx + 1,
+                                    "bbox": (float(r.x0), float(r.y0), float(r.x1), float(r.y1)),
+                                })
+            if not worker.is_cancelled:
+                worker.signals.result_ready.emit({"path": target_path, "term": target_term, "matches": matches})
+
+        s_worker = JobWorker(_search_task)
+        self._search_worker = s_worker
+
+        def _on_search_ready(payload: Any):
+            if not isinstance(payload, dict):
+                return
+            if payload.get("path") != self.current_file_path or payload.get("term") != (self._pdf_search_query or "").strip():
+                return
+            self._pdf_search_matches = payload.get("matches", [])
+            self._pdf_search_idx = next(
+                (i for i, m in enumerate(self._pdf_search_matches) if m.get("page_number") == self.current_page_num),
+                0 if self._pdf_search_matches else -1,
+            )
+            self.center_workspace.set_search_match_status(
+                (self._pdf_search_idx + 1) if self._pdf_search_matches else 0,
+                len(self._pdf_search_matches),
+                visible=True,
+            )
+            self._update_current_page_search_highlights()
+
+        s_worker.signals.result_ready.connect(_on_search_ready)
+        JobController._track_worker(s_worker)
+        JobController.get_pool().start(s_worker)
 
     def _on_global_search_changed(self, query: str) -> None:
-        """Filtra o catálogo de ferramentas em tempo real e atualiza busca no PDF com debounce."""
-        try:
-            self.drawer_manager.catalogue.filter_tools(query)
-        except Exception as e:
-            logger.debug(f"Erro ao filtrar catálogo: {e}")
+        """Filtra o catálogo de ferramentas na ausência de documento aberto ou busca no documento ativo."""
+        has_active_viewer_doc = (
+            bool(self.current_file_path)
+            and self.center_workspace.stack.currentIndex() == 1
+        )
+        if not has_active_viewer_doc:
+            try:
+                self.drawer_manager.catalogue.filter_tools(query)
+            except Exception as e:
+                logger.debug(f"Erro ao filtrar catálogo: {e}")
+            return
 
         if self.current_file_path:
             term = query.strip()
@@ -702,16 +738,16 @@ class MainWindow(QMainWindow):
             if self._is_markdown_active():
                 if not term:
                     self.center_workspace.md_viewer.clear_search()
-                    self.stage_viewport.set_search_match_status(0, 0, visible=False)
+                    self.center_workspace.set_search_match_status(0, 0, visible=False)
                 else:
                     total_md = self.center_workspace.md_viewer.search_text(term)
-                    self.stage_viewport.set_search_match_status(1 if total_md > 0 else 0, total_md, visible=True)
+                    self.center_workspace.set_search_match_status(1 if total_md > 0 else 0, total_md, visible=True)
                 return
             if not term:
                 self._search_debounce_timer.stop()
                 self._pdf_search_matches = []
                 self._pdf_search_idx = -1
-                self.stage_viewport.set_search_match_status(0, 0, visible=False)
+                self.center_workspace.set_search_match_status(0, 0, visible=False)
                 self._update_current_page_search_highlights()
             elif self.current_page_count <= 20:
                 self._search_debounce_timer.stop()
@@ -730,10 +766,10 @@ class MainWindow(QMainWindow):
             self._pdf_search_query = term
             total_md = self.center_workspace.md_viewer.search_text(term)
             if total_md > 0:
-                self.stage_viewport.set_search_match_status(1, total_md, visible=True)
+                self.center_workspace.set_search_match_status(1, total_md, visible=True)
                 self.toast.show_message(f"Termo '{term}' localizado ({total_md} ocorrência(s)) no Markdown.")
             else:
-                self.stage_viewport.set_search_match_status(0, 0, visible=True)
+                self.center_workspace.set_search_match_status(0, 0, visible=True)
                 self.toast.show_message(
                     f"Nenhuma ocorrência de '{term}' localizada neste arquivo Markdown.",
                     severity="warning",
@@ -778,7 +814,7 @@ class MainWindow(QMainWindow):
             )
         else:
             self._pdf_search_idx = -1
-            self.stage_viewport.set_search_match_status(0, 0, visible=True)
+            self.center_workspace.set_search_match_status(0, 0, visible=True)
             self._update_current_page_search_highlights()
             self.toast.show_message(
                 f"Nenhuma ocorrência de '{term}' localizada no texto deste PDF.",
@@ -790,9 +826,9 @@ class MainWindow(QMainWindow):
             return
         self._pdf_search_idx = match_idx
         match = self._pdf_search_matches[match_idx]
-        self.stage_viewport.set_search_match_status(match_idx + 1, len(self._pdf_search_matches), visible=True)
+        self.center_workspace.set_search_match_status(match_idx + 1, len(self._pdf_search_matches), visible=True)
         if match["page_number"] != self.current_page_num:
-            self.stage_viewport.go_to_page(match["page_number"])
+            self.center_workspace.go_to_page(match["page_number"])
         else:
             self._update_current_page_search_highlights()
 
@@ -840,11 +876,6 @@ class MainWindow(QMainWindow):
             elif view_name == "library":
                 self.drawer_manager.show_library()
                 self.toast.show_message("Biblioteca.")
-            elif view_name == "queue":
-                if JobController.is_running():
-                    self.toast.show_message("Existe uma tarefa em processamento na fila assíncrona.")
-                else:
-                    self.toast.show_message("Nenhuma tarefa em execução na fila.")
             elif view_name == "settings":
                 self.center_workspace.show_settings()
                 self.toast.show_message("Central de Configurações Locais.")
@@ -857,6 +888,15 @@ class MainWindow(QMainWindow):
             logger.error("Erro na navegação lateral: %s\n%s", safe_err, sanitize_error_message(traceback.format_exc()))
             QMessageBox.warning(self, "Erro de Navegação", safe_err)
 
+    def _sync_network_status_ui(self) -> None:
+        """Sincroniza badges Offline/API entre AppTopBar e InstitutionalFooter."""
+        is_offline = bool(getattr(settings, "strict_offline_lock", True)) or getattr(settings, "ai_engine_type", "local") != "api"
+        provider_label = "" if is_offline else str(getattr(settings, "api_provider_type", "API") or "API").upper()
+        if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_offline_mode"):
+            self.top_bar.set_offline_mode(is_offline)
+        if hasattr(self, "footer") and hasattr(self.footer, "set_connection_mode"):
+            self.footer.set_connection_mode(is_offline, provider_label)
+
     def _on_settings_saved(self) -> None:
         """Sincroniza painéis de opções abertos com as novas credenciais e configurações."""
         try:
@@ -865,9 +905,7 @@ class MainWindow(QMainWindow):
                 opt_widget.sync_from_settings()
             if hasattr(self, "left_sidebar") and hasattr(self.left_sidebar, "refresh_engine_status"):
                 self.left_sidebar.refresh_engine_status()
-            if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_offline_mode"):
-                is_offline = bool(getattr(settings, "strict_offline_lock", True)) or getattr(settings, "ai_engine_type", "local") != "api"
-                self.top_bar.set_offline_mode(is_offline)
+            self._sync_network_status_ui()
             self._refresh_catalogue_metrics()
         except Exception as e:
             logger.debug(f"Falha ao sincronizar gaveta após salvar configurações: {e}")
@@ -922,9 +960,8 @@ class MainWindow(QMainWindow):
         self._pdf_search_matches = []
         self._pdf_search_idx = -1
         self.center_workspace.show_empty_stage()
-        self.center_workspace.refresh_history()
         self.drawer_manager.refresh_session_metrics()
-        self.toast.show_message("Documento fechado. Retornado à tela de dropzone e histórico.")
+        self.toast.show_message("Documento fechado. Retornado à tela inicial.")
 
     def _on_file_removed_from_library(self, removed_path: str) -> None:
         is_current = False
@@ -944,17 +981,7 @@ class MainWindow(QMainWindow):
             self.toast.show_message("Processo removido da biblioteca.")
 
     def _resolve_output_path(self, options: Dict[str, Any], default_filename: str, default_ext: str) -> str:
-        custom_out = (options.get("output_path") or "").strip()
-        if custom_out:
-            out_p = Path(custom_out)
-            if out_p.exists() and out_p.is_dir():
-                out_p = out_p / default_filename
-            elif out_p.suffix.lower() != default_ext.lower():
-                out_p = Path(f"{custom_out}{default_ext}")
-            out_p.parent.mkdir(parents=True, exist_ok=True)
-            return str(out_p)
-        p = Path(self.current_file_path)
-        return str(p.parent / default_filename)
+        return resolve_output_path(self.current_file_path, options, default_filename, default_ext)
 
     # --- Execução das 4 Ferramentas Oficiais no Worker Assíncrono ---
 
@@ -973,14 +1000,13 @@ class MainWindow(QMainWindow):
             QMessageBox.information(
                 self,
                 "Documento Markdown",
-                "As ferramentas de processamento (OCR, Tabelas, AuditNER e Transcrição) operam exclusivamente sobre documentos PDF.\n"
+                "As ferramentas de processamento (OCR, AuditNER e Transcrição) operam exclusivamente sobre documentos PDF.\n"
                 "Abra um arquivo PDF para executar esta ferramenta.",
             )
             return
 
         tool_actions = {
             "ocr": self._run_ocr_task,
-            "tables": self._run_tables_task,
             "auditner": self._run_ner_task,
             "local-ai": self._run_ai_task,
         }
@@ -1023,16 +1049,20 @@ class MainWindow(QMainWindow):
         modal.cancel_requested.connect(JobController.cancel_current_task)
 
         if worker._finished_emitted:
-            if worker._error_args is not None:
-                self._on_worker_error_slot(*worker._error_args)
-            else:
-                ok, msg = worker._finished_args or (not worker.is_cancelled, "")
-                self._on_worker_finished_slot(ok, msg)
-            self.drawer_manager.set_executing_state(False)
+            try:
+                if worker._error_args is not None:
+                    self._on_worker_error_slot(*worker._error_args)
+                else:
+                    ok, msg = worker._finished_args or (not worker.is_cancelled, "")
+                    self._on_worker_finished_slot(ok, msg)
+            finally:
+                self._modal_on_success_custom = None
+                modal.deleteLater()
+                self.drawer_manager.set_executing_state(False)
             return
 
         if not worker._started:
-            QTimer.singleShot(0, lambda: JobController.start_worker(worker))
+            JobController.start_worker(worker)
 
         try:
             modal.exec()
@@ -1109,16 +1139,8 @@ class MainWindow(QMainWindow):
                 or (getattr(settings, "api_base_url", "") if p_type == getattr(settings, "api_provider_type", "gemini") else None)
             )
             resolved_url = base_url or DEFAULT_ENDPOINTS.get(p_type, "https://generativelanguage.googleapis.com")
-            if not ExternalAIConsentModal.request_consent_if_needed(
-                self, target_url=resolved_url, model_name=m_name, provider_type=p_type
-            ):
-                return
-
             opt_key = (options.get("api_key") or "").strip()
             api_key = opt_key or get_api_key(f"api_key_{p_type}") or ""
-            if opt_key:
-                set_api_key(opt_key, f"api_key_{p_type}")
-
             if not api_key and p_type != "ollama":
                 reply = QMessageBox.warning(
                     self,
@@ -1131,6 +1153,13 @@ class MainWindow(QMainWindow):
                 if reply == QMessageBox.StandardButton.Yes:
                     self._on_nav_view_changed("settings")
                 return
+
+            if not ExternalAIConsentModal.request_consent_if_needed(
+                self, target_url=resolved_url, model_name=m_name, provider_type=p_type
+            ):
+                return
+            if opt_key:
+                set_api_key(opt_key, f"api_key_{p_type}")
 
             from src.engines.ocr.external_vlm_adapter import ExternalAPIOCRAdapter
             external_vlm = ExternalAPIOCRAdapter(
@@ -1192,119 +1221,15 @@ class MainWindow(QMainWindow):
                     settings.save()
                     self._on_settings_saved()
             self._on_task_finished(m, ok, out_file)
+            if ok and getattr(worker, "ocr_status", None) == "FAST_FALLBACK":
+                self.toast.show_message(
+                    "VLM indisponível ou RAM insuficiente: OCR concluído em modo Rápido (Tesseract).",
+                    duration_ms=7000,
+                    severity="warning",
+                )
 
         worker = JobController.submit_task(task, start_immediately=False)
         self._bind_modal_worker(modal, worker, out_file, on_success_custom=on_ocr_done)
-
-    def _run_tables_task(self, options: Dict[str, Any]) -> None:
-        selected_pages = parse_page_selection(
-            page_range_str=options.get("page_range", ""),
-            total_pages=self.current_page_count,
-            current_page=self.current_page_num,
-            page_scope=options.get("page_scope", "all"),
-        )
-        if not selected_pages:
-            QMessageBox.warning(
-                self,
-                "Seleção de Páginas Inválida",
-                f"O intervalo de páginas informado é inválido ou está fora do limite do documento (1 a {self.current_page_count}).\n"
-                f"Use formatos como: 1-5, 8, 12-15.",
-            )
-            return
-
-        p = Path(self.current_file_path)
-        out_xlsx = self._resolve_output_path(options, f"{p.stem}_tabelas.xlsx", ".xlsx")
-        input_path = self.current_file_path
-        file_hash = self.current_file_hash
-        method = options.get("method", "lattice")
-        add_sum = options.get("add_total_sum", True)
-        merge_spans = bool(options.get("merge_spans", True))
-        convert_float = bool(options.get("convert_float", True))
-
-        modal = ProgressModal("Extração Tabular Contábil para Excel", len(selected_pages), self)
-
-        def task(worker: JobWorker):
-            start_t = time.time()
-            all_grids = []
-            try:
-                try:
-                    with PDFStructuralEngine.open_document_as_pdf(input_path) as doc:
-                        total_sel = len(selected_pages)
-                        for step_idx, p_num in enumerate(selected_pages, start=1):
-                            if worker.is_cancelled:
-                                worker.emit_finished(False, "Operação cancelada.")
-                                return
-                            worker.check_pause()
-                            page = doc[p_num - 1]
-                            grids = self._call_compatible(
-                                TableExtractor.extract_tables,
-                                page,
-                                page_number=p_num,
-                                method=method,
-                                merge_spans=merge_spans,
-                                convert_float=convert_float,
-                            )
-                            all_grids.extend(grids)
-                            worker.emit_progress(step_idx, total_sel, f"Analisando folha {p_num} ({step_idx} de {total_sel})...")
-                            if step_idx % BATCH_SIZE == 0:
-                                MemoryGovernor.enforce_clean_cycle()
-                finally:
-                    MemoryGovernor.enforce_clean_cycle()
-
-                if all_grids:
-                    ExcelExporter.export_grids_to_excel(
-                        all_grids,
-                        out_xlsx,
-                        add_total_sum_row=add_sum,
-                    )
-
-                duration_ms = int((time.time() - start_t) * 1000)
-                record_audit_log(
-                    action="TABLES_EXPORTED_XLSX",
-                    file_name=p.name,
-                    file_hash=file_hash,
-                    pages_affected=len(selected_pages),
-                    duration_ms=duration_ms,
-                    status="SUCCESS" if all_grids else "NO_TABLES_FOUND",
-                    details=f"Grades extraídas: {len(all_grids)} (modo: {method}, páginas processadas: {len(selected_pages)})",
-                )
-                worker.signals.result_ready.emit({"count": len(all_grids), "path": out_xlsx})
-                worker.emit_finished(True, out_xlsx if all_grids else "")
-            except Exception as err:
-                duration_ms = int((time.time() - start_t) * 1000)
-                safe_err = sanitize_error_message(str(err))
-                record_audit_log(
-                    action="TABLES_EXPORTED_XLSX",
-                    file_name=p.name,
-                    file_hash=file_hash,
-                    pages_affected=len(selected_pages),
-                    duration_ms=duration_ms,
-                    status="ERROR",
-                    details=f"Falha na extração tabular: {safe_err}",
-                )
-                raise
-
-        worker = JobController.submit_task(task, start_immediately=False)
-
-        def on_tables_done(m: ProgressModal, ok: bool, msg: str):
-            m.accept()
-            if not ok:
-                self.toast.show_message("Extração de tabelas cancelada.", severity="warning")
-                return
-            if msg and Path(msg).is_file():
-                self.toast.show_message(
-                    "Planilha contábil exportada com sucesso!",
-                    action_label="Abrir Excel",
-                    action_fn=lambda: self._safe_open_external(msg),
-                )
-            else:
-                QMessageBox.information(
-                    self,
-                    "Extração de Tabelas",
-                    "Nenhuma grade tabular contábil foi identificada nas páginas deste documento.",
-                )
-
-        self._bind_modal_worker(modal, worker, out_xlsx, on_success_custom=on_tables_done)
 
     def _run_ner_task(self, options: Dict[str, Any]) -> None:
         allowed: Set[str] = set()
@@ -1325,7 +1250,6 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "AuditNER", "Selecione ao menos uma classe de entidade para rastrear.")
             return
 
-        self.active_ner_types = allowed
         strict_mod11 = bool(options.get("strict_mod11", False))
         self.ner_strict_mod11 = strict_mod11
         self._ner_entities_cache.clear()
@@ -1441,6 +1365,7 @@ class MainWindow(QMainWindow):
             m.accept()
             if not ok:
                 return
+            self.active_ner_types = allowed
             self._render_current_page()
             extra_msg = ""
             if generated_holder["files"]:
@@ -1457,6 +1382,7 @@ class MainWindow(QMainWindow):
 
     def _run_ai_task(self, options: Dict[str, Any]) -> None:
         custom_prompt = options.get("custom_prompt", "")
+        active_rule_codes = options.get("active_rules")
         doc_lang = options.get("lang") or getattr(settings, "ocr_language", "por") or "por"
         page_scope = options.get("page_scope") or options.get("scope", "current")
         page_range = options.get("page_range", "")
@@ -1500,17 +1426,8 @@ class MainWindow(QMainWindow):
                 or (settings.api_base_url if provider_type == getattr(settings, "api_provider_type", "gemini") else None)
             )
             resolved_url = base_url or DEFAULT_ENDPOINTS.get(provider_type, "https://generativelanguage.googleapis.com")
-
-            # 1. Consentimento explícito por destino na sessão (LGPD / Soberania)
-            if not ExternalAIConsentModal.request_consent_if_needed(
-                self, target_url=resolved_url, model_name=model_name, provider_type=provider_type
-            ):
-                return
             opt_key = (options.get("api_key") or "").strip()
             api_key = opt_key or get_api_key(f"api_key_{provider_type}") or ""
-            if opt_key:
-                set_api_key(opt_key, f"api_key_{provider_type}")
-
             if not api_key and provider_type != "ollama":
                 reply = QMessageBox.warning(
                     self,
@@ -1524,6 +1441,14 @@ class MainWindow(QMainWindow):
                     self._on_nav_view_changed("settings")
                 return
 
+            # 1. Consentimento explícito por destino na sessão (LGPD / Soberania)
+            if not ExternalAIConsentModal.request_consent_if_needed(
+                self, target_url=resolved_url, model_name=model_name, provider_type=provider_type
+            ):
+                return
+            if opt_key:
+                set_api_key(opt_key, f"api_key_{provider_type}")
+
             # Atualiza telemetria superior indicando uso de API externa
             if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_offline_mode"):
                 self.top_bar.set_offline_mode(False)
@@ -1532,15 +1457,8 @@ class MainWindow(QMainWindow):
             out_md = self._resolve_output_path(options, f"{p.stem}{suffix}", ".md")
             modal = ProgressModal(f"Transcrição via {provider_type.upper()} ({model_name})", len(selected_pages), self)
 
-            # Compila regras institucionais ativas
-            active_rule_codes = options.get("active_rules", [])
-            rules_all = get_all_prompt_rules()
-            active_rules_list = [
-                r.get("system_prompt") or r.get("description") or r.get("instruction", "")
-                for r in rules_all
-                if r.get("code") in active_rule_codes
-            ]
-            rules_prompt_str = "\n".join(active_rules_list)
+            # Compila regras institucionais ativas (respeitando seleção explícita ou banco local)
+            rules_prompt_str = compile_prompt_rules_text(active_rule_codes, bullet_with_title=True)
 
             detected_info: Dict[str, Any] = {"model": None, "models": []}
 
@@ -1643,6 +1561,7 @@ class MainWindow(QMainWindow):
                         settings.api_detected_models = new_models
                     settings.save()
                     self._on_settings_saved()
+                self._sync_network_status_ui()
                 if ok and md_file and Path(md_file).is_file():
                     self.toast.show_message(
                         f"Transcrição via {provider_type.upper()} concluída com sucesso!",
@@ -1680,6 +1599,7 @@ class MainWindow(QMainWindow):
                         thinking_mode=thinking_mode,
                         lang=doc_lang,
                         acceleration=acceleration,
+                        active_rules=active_rule_codes,
                     )
                     duration_ms = int((time.time() - start_t) * 1000)
                     record_audit_log(
@@ -1710,6 +1630,7 @@ class MainWindow(QMainWindow):
 
             def on_ai_all_done(m: ProgressModal, ok: bool, md_file: str):
                 m.accept()
+                self._sync_network_status_ui()
                 if ok and md_file and Path(md_file).is_file():
                     self.toast.show_message(
                         "Transcrição com IA concluída com sucesso!",
@@ -1749,6 +1670,7 @@ class MainWindow(QMainWindow):
                         thinking_mode=thinking_mode,
                         lang=doc_lang,
                         acceleration=acceleration,
+                        active_rules=active_rule_codes,
                     )
 
                     if worker.is_cancelled:
@@ -1788,6 +1710,9 @@ class MainWindow(QMainWindow):
 
             def on_ai_done(m: ProgressModal, ok: bool, res_text: str):
                 m.accept()
+                self._sync_network_status_ui()
+                if ok and Path(out_md).is_file():
+                    self.load_markdown_file(out_md)
                 if ok and res_text:
                     QMessageBox.information(self, "Transcrição com IA Especialista", res_text)
 
@@ -1808,11 +1733,12 @@ class MainWindow(QMainWindow):
     @Slot(bool, str)
     def _on_worker_finished_slot(self, ok: bool, msg: str) -> None:
         self._refresh_catalogue_metrics()
+        self._sync_network_status_ui()
         modal = self.active_progress_modal
         if modal is None:
             return
-        if self._active_worker_had_error and not ok:
-            # Erro crítico já foi apresentado por _on_worker_error_slot; não exibir toast de cancelamento
+        if self._active_worker_had_error:
+            # Erro crítico já foi apresentado por _on_worker_error_slot; não exibir conclusão/cancelamento
             return
         if self._modal_on_success_custom is not None:
             self._modal_on_success_custom(modal, ok, msg)
@@ -1822,6 +1748,7 @@ class MainWindow(QMainWindow):
     @Slot(str, str)
     def _on_worker_error_slot(self, title: str, details: str) -> None:
         self._active_worker_had_error = True
+        self._sync_network_status_ui()
         modal = self.active_progress_modal
         if modal is None:
             return
@@ -1854,7 +1781,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         """Garante encerramento limpo de threads, modelos locais e conexões SQLite."""
-        if JobController.is_running():
+        if self.isVisible() and JobController.is_running():
             reply = QMessageBox.question(
                 self,
                 "Processamento em Andamento",
@@ -1869,13 +1796,20 @@ class MainWindow(QMainWindow):
                 return
 
         try:
+            if hasattr(self, "_ram_timer") and self._ram_timer is not None:
+                self._ram_timer.stop()
+            if hasattr(self, "_search_debounce_timer") and self._search_debounce_timer is not None:
+                self._search_debounce_timer.stop()
+            if self._search_worker is not None:
+                self._search_worker.cancel()
             for tw in list(self._active_thumb_workers):
                 tw.cancel()
             if self._thumb_worker is not None:
                 self._thumb_worker.cancel()
             JobController.shutdown(wait_ms=3000)
-            self._active_thumb_workers.clear()
+            self._active_thumb_workers = {w for w in self._active_thumb_workers if w.is_running}
             LocalAIEngine.unload_model()
+            close_all_connections()
             close_connection()
         except Exception as e:
             logger.error(f"Erro durante encerramento da aplicação: {e}")

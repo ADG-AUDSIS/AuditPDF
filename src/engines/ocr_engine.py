@@ -12,16 +12,9 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
-import numpy as np
-
-from src.config.constants import BATCH_SIZE, CHECKPOINT_FREQUENCY, OCR_DPI
+from src.config.constants import CHECKPOINT_FREQUENCY, OCR_DPI
 from src.engines.ocr.models import OcrMode, VlmProtocol
 from src.engines.ocr.pipeline import HybridOcrPipeline
-from src.engines.ocr.preprocess import (
-    detect_deskew_angle as _detect_deskew_angle,
-    deskew_image_with_matrix,
-    is_blank_page as _is_blank_page,
-)
 
 logger = logging.getLogger("AuditPDF.OCREngine")
 
@@ -29,33 +22,8 @@ logger = logging.getLogger("AuditPDF.OCREngine")
 class OCREngine:
     """
     Fachada corporativa para OCR determinístico e híbrido de alto rendimento.
-    Delega a execução para o HybridOcrPipeline e funções especializadas de pré-processamento.
+    Delega a execução para o HybridOcrPipeline.
     """
-
-    @staticmethod
-    def detect_deskew_angle(cv_img: np.ndarray) -> float:
-        """
-        Detecta o ângulo de inclinação de páginas escaneadas tortas via Transformada de Hough.
-        Delega para o módulo especializado `src.engines.ocr.preprocess`.
-        """
-        return _detect_deskew_angle(cv_img)
-
-    @staticmethod
-    def deskew_image(cv_img: np.ndarray, angle: float) -> np.ndarray:
-        """
-        Rotaciona a imagem para retificar a inclinação detectada.
-        Delega para o módulo especializado `src.engines.ocr.preprocess`.
-        """
-        deskewed, _ = deskew_image_with_matrix(cv_img, angle)
-        return deskewed
-
-    @staticmethod
-    def is_blank_page(cv_img: np.ndarray, std_threshold: float = 6.0) -> bool:
-        """
-        Identifica páginas em branco ou com ruídos insignificantes.
-        Delega para o módulo especializado `src.engines.ocr.preprocess`.
-        """
-        return _is_blank_page(cv_img, std_threshold=std_threshold)
 
     @classmethod
     def generate_searchable_pdf(
@@ -80,6 +48,8 @@ class OCREngine:
         model_path: Optional[Union[str, Path]] = None,
         thinking_mode: bool = False,
         resume_state: Optional[Dict[str, Any]] = None,
+        checkpoint_frequency: Optional[int] = None,
+        status_out: Optional[Dict[str, Any]] = None,
     ) -> str:
         """
         Gera PDF pesquisável utilizando streaming por lotes de 50 páginas (RNF03),
@@ -108,10 +78,10 @@ class OCREngine:
         """
         # Lê dinamicamente o valor de CHECKPOINT_FREQUENCY do módulo para respeitar
         # sobreescritas e monkeypatches aplicados durante a execução de testes automatizados
-        current_chk_freq = getattr(
-            sys.modules[__name__],
-            "CHECKPOINT_FREQUENCY",
-            CHECKPOINT_FREQUENCY,
+        current_chk_freq = (
+            int(checkpoint_frequency)
+            if checkpoint_frequency is not None
+            else getattr(sys.modules[__name__], "CHECKPOINT_FREQUENCY", CHECKPOINT_FREQUENCY)
         )
 
         pipeline = HybridOcrPipeline(
@@ -134,12 +104,22 @@ class OCREngine:
             thinking_mode=thinking_mode,
         )
 
-        return pipeline.run(
+        result = pipeline.run(
             input_path=input_path,
             output_path=output_path,
             worker=worker,
-            checkpoint_frequency=current_chk_freq,
-            pages=pages,
-            export_only_selected_pages=export_only_selected_pages,
             resume_state=resume_state,
         )
+        status_info = {
+            "fallback_triggered": pipeline.fallback_triggered,
+            "fallback_reason": pipeline.fallback_reason,
+            "effective_mode": pipeline.effective_mode.value,
+        }
+        if status_out is not None:
+            status_out.update(status_info)
+        if worker is not None:
+            try:
+                setattr(worker, "ocr_status", status_info)
+            except Exception:
+                pass
+        return result

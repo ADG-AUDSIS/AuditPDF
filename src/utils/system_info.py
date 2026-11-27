@@ -6,9 +6,12 @@ import copy
 import ctypes.util
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 
@@ -16,7 +19,10 @@ import psutil
 
 logger = logging.getLogger("AuditPDF.SystemInfo")
 
+_GPU_CACHE_LOCK = threading.Lock()
 _GPU_HARDWARE_CACHE: Optional[Dict[str, Any]] = None
+_GPU_CACHE_TS: float = 0.0
+_GPU_CACHE_TTL_SEC: float = 15.0
 _VIRTUAL_ADAPTER_TOKENS: Tuple[str, ...] = (
     "microsoft basic",
     "remote display",
@@ -76,13 +82,27 @@ def _classify_gpu_adapter(name: str) -> Optional[Tuple[str, bool]]:
     if not low or any(tok in low for tok in _VIRTUAL_ADAPTER_TOKENS):
         return None
     for vendor, match_tokens, discrete_tokens in _GPU_VENDOR_RULES:
-        if any(tok in low for tok in match_tokens):
+        matched = any(
+            (bool(re.search(r"\bati\b", low)) if tok == "ati" else (tok in low))
+            for tok in match_tokens
+        )
+        if matched:
             if vendor == "nvidia":
                 return vendor, True
             if vendor == "apple":
                 return vendor, False
             if vendor == "amd":
-                is_discrete = ("graphics" not in low) or any(dt in low for dt in discrete_tokens)
+                is_apu = (
+                    "radeon(tm) graphics" in low
+                    or "amd radeon graphics" in low
+                    or bool(re.search(r"\bvega\s*(?:[1-9]|1[01])\b", low))
+                    or "rx vega 8" in low
+                    or "rx vega 10" in low
+                    or "rx vega 11" in low
+                )
+                is_discrete = (not is_apu) and (
+                    ("graphics" not in low) or any(dt in low for dt in discrete_tokens)
+                )
                 return vendor, is_discrete
             return vendor, any(dt in low for dt in discrete_tokens)
     return "other", False
@@ -119,7 +139,8 @@ def _probe_nvidia_smi() -> List[Dict[str, Any]]:
             parts = [p.strip() for p in raw_line.split(",")]
             if len(parts) < 4:
                 continue
-            name, compute_cap = parts[0], parts[1]
+            name, raw_cap = parts[0], parts[1]
+            compute_cap = raw_cap if re.fullmatch(r"\d+(?:\.\d+)?", raw_cap) else ""
             try:
                 vram_total = float(parts[2])
             except ValueError:
@@ -153,9 +174,23 @@ def _probe_windows_video_controllers() -> List[Dict[str, Any]]:
         return []
     try:
         cmd = (
+            "$regMap = @{}; "
+            "Get-ItemProperty 'HKLM:\\SYSTEM\\ControlSet001\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\00*' -ErrorAction SilentlyContinue | "
+            "ForEach-Object { "
+            "$qw = $_.'HardwareInformation.qwMemorySize'; "
+            "$desc = if ($_.'DriverDesc') { $_.'DriverDesc' } else { $_.'HardwareInformation.AdapterString' }; "
+            "if ($desc -and $qw -and [double]$qw -gt 0) { "
+            "$k = ([string]$desc).Trim().ToLowerInvariant(); "
+            "if (-not $regMap.ContainsKey($k) -or [double]$qw -gt [double]$regMap[$k]) { $regMap[$k] = [double]$qw } "
+            "} "
+            "}; "
             "Get-CimInstance Win32_VideoController | "
-            "Select-Object Name,AdapterRAM | "
-            "ForEach-Object { \"$($_.Name)|$($_.AdapterRAM)\" }"
+            "ForEach-Object { "
+            "$n = ([string]$_.Name).Trim(); $nk = $n.ToLowerInvariant(); "
+            "$ram = [double]($_.AdapterRAM); "
+            "if ($regMap.ContainsKey($nk) -and $regMap[$nk] -gt $ram) { $ram = $regMap[$nk] }; "
+            "\"$n|$ram\" "
+            "}"
         )
         proc = subprocess.run(
             [ps_exe, "-NoProfile", "-NonInteractive", "-Command", cmd],
@@ -258,9 +293,15 @@ def detect_gpu_hardware(force_refresh: bool = False) -> Dict[str, Any]:
     Detecta GPUs físicas presentes na estação local (100% offline, multiplataforma).
     Prioriza GPU dedicada (NVIDIA, AMD ou Intel Arc) sobre gráficos integrados.
     """
-    global _GPU_HARDWARE_CACHE
-    if _GPU_HARDWARE_CACHE is not None and not force_refresh:
-        return copy.deepcopy(_GPU_HARDWARE_CACHE)
+    global _GPU_HARDWARE_CACHE, _GPU_CACHE_TS
+    now = time.monotonic()
+    with _GPU_CACHE_LOCK:
+        if (
+            _GPU_HARDWARE_CACHE is not None
+            and not force_refresh
+            and (now - _GPU_CACHE_TS) <= _GPU_CACHE_TTL_SEC
+        ):
+            return copy.deepcopy(_GPU_HARDWARE_CACHE)
 
     vulkan_present = is_vulkan_runtime_present()
     gpus = _probe_nvidia_smi()
@@ -287,34 +328,7 @@ def detect_gpu_hardware(force_refresh: bool = False) -> Dict[str, Any]:
         "vulkan_dll_present": vulkan_present,
         "gpus": gpus,
     }
-    _GPU_HARDWARE_CACHE = copy.deepcopy(info)
+    with _GPU_CACHE_LOCK:
+        _GPU_HARDWARE_CACHE = copy.deepcopy(info)
+        _GPU_CACHE_TS = time.monotonic()
     return info
-
-
-def get_system_hardware_info() -> Dict[str, Any]:
-    """Retorna métricas da máquina local sem realizar conexões de rede."""
-    mem = psutil.virtual_memory()
-    disk = psutil.disk_usage(os.getcwd())
-    gpu = detect_gpu_hardware()
-
-    return {
-        "cpu_count_logical": psutil.cpu_count(logical=True) or 4,
-        "cpu_count_physical": psutil.cpu_count(logical=False) or 2,
-        "ram_total_mb": round(mem.total / (1024 * 1024), 1),
-        "ram_available_mb": round(mem.available / (1024 * 1024), 1),
-        "ram_percent_used": mem.percent,
-        "disk_free_gb": round(disk.free / (1024 * 1024 * 1024), 2),
-        "is_ram_adequate": mem.available >= (1500 * 1024 * 1024),
-        "has_gpu": gpu["has_gpu"],
-        "gpu_name": gpu["name"],
-        "gpu_vendor": gpu["vendor"],
-        "gpu_vram_total_mb": gpu["vram_total_mb"],
-        "gpu_vram_free_mb": gpu["vram_free_mb"],
-        "vulkan_dll_present": gpu["vulkan_dll_present"],
-    }
-
-
-def get_current_process_memory_mb() -> float:
-    """Retorna o consumo RSS de memória RAM do processo atual do AuditPDF."""
-    process = psutil.Process(os.getpid())
-    return round(process.memory_info().rss / (1024 * 1024), 1)

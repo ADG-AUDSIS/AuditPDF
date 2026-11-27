@@ -5,11 +5,14 @@ Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
 import os
 import re
+import io
 import json
 import time
 import base64
+import http.client
 import ipaddress
 import socket
+import threading
 import logging
 import urllib.request
 import urllib.error
@@ -17,6 +20,7 @@ from urllib.parse import urlparse, quote
 from typing import List, Dict, Any, Optional, Tuple, Set
 
 from src.engines.providers.base import BaseAIProvider
+from src.engines.vlm.parsers import _extract_choice_text, get_document_language_spec
 
 logger = logging.getLogger("AuditPDF.APIProvider")
 
@@ -47,9 +51,7 @@ FALLBACK_CANDIDATE_MODELS = {
         "gemini-2.0-flash",
         "gemini-2.5-flash-lite",
         "gemini-2.0-flash-lite",
-        "gemini-1.5-flash",
         "gemini-2.5-pro",
-        "gemini-1.5-pro",
     ],
     "openai": [
         "gpt-4o-mini",
@@ -62,6 +64,15 @@ FALLBACK_CANDIDATE_MODELS = {
         "claude-3-5-haiku-20241022",
         "claude-3-haiku-20240307",
     ],
+    "ollama": [
+        "llama3.2-vision",
+        "qwen2.5vl",
+        "llava",
+    ],
+    "custom": [
+        "gpt-4o-mini",
+        "gpt-4o",
+    ],
 }
 
 
@@ -70,7 +81,7 @@ def normalize_model_name(provider_type: str, model: Optional[str]) -> str:
     ptype = (provider_type or "gemini").lower().strip()
     default_model = DEFAULT_MODELS.get(ptype, "gemini-2.5-flash")
     raw = (model or "").strip()
-    if not raw:
+    if not raw or raw.lower() in ("auto", "auto-detect", "auto-detectar", "default"):
         return default_model
 
     if ptype == "gemini":
@@ -212,19 +223,37 @@ def _read_bounded(stream: Any, max_bytes: int, raise_on_overflow: bool = True) -
     Lê no máximo `max_bytes` de um stream HTTP, protegendo a estação contra OOM.
     Compatível tanto com HTTPResponse real quanto com mocks simples em testes unitários.
     """
-    try:
-        data = stream.read(max_bytes + 1)
-    except TypeError:
-        data = stream.read()
-    if not isinstance(data, (bytes, bytearray)):
-        return b""
-    if len(data) > max_bytes:
+    limit = max(0, int(max_bytes))
+    if isinstance(stream, (io.IOBase, http.client.HTTPResponse)):
+        chunks: List[bytes] = []
+        total = 0
+        while total <= limit:
+            step = min(65536, (limit + 1) - total)
+            chunk = stream.read(step)
+            if not chunk:
+                break
+            if not isinstance(chunk, (bytes, bytearray)):
+                break
+            b_chunk = bytes(chunk)
+            chunks.append(b_chunk)
+            total += len(b_chunk)
+        data = b"".join(chunks)
+    else:
+        try:
+            data = stream.read(limit + 1)
+        except TypeError:
+            data = stream.read()
+        if not isinstance(data, (bytes, bytearray)):
+            return b""
+        data = bytes(data)
+
+    if len(data) > limit:
         if raise_on_overflow:
             raise ValueError(
-                f"Resposta da API externa excedeu o limite seguro de {max_bytes // (1024 * 1024) or 1} MB."
+                f"Resposta da API externa excedeu o limite seguro de {limit // (1024 * 1024) or 1} MB."
             )
-        return bytes(data[:max_bytes])
-    return bytes(data)
+        return data[:limit]
+    return data
 
 
 class ExternalAPIProvider(BaseAIProvider):
@@ -250,25 +279,60 @@ class ExternalAPIProvider(BaseAIProvider):
         )
         self.model = normalize_model_name(self.provider_type, model)
         self.detected_models: List[str] = []
+        self.recommended_model: Optional[str] = None
         self._exhausted_models: Set[str] = set()
         self.skipped_models: Dict[str, str] = {}
-        
-        # Resolução resiliente da chave de API
-        resolved_key = api_key
-        if not resolved_key:
+        self._lock = threading.RLock()
+
+        # Resolução explícita da chave de API (evita fallback silencioso quando string vazia "" é passada)
+        if api_key is not None:
+            resolved_key = api_key
+        else:
             if self.provider_type == "gemini":
                 resolved_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
             elif self.provider_type == "anthropic":
                 resolved_key = os.environ.get("ANTHROPIC_API_KEY")
             elif self.provider_type in ("openai", "ollama", "custom"):
                 resolved_key = os.environ.get("OPENAI_API_KEY")
-            
+            else:
+                resolved_key = None
+
             if not resolved_key:
                 resolved_key = os.environ.get("AUDITPDF_API_KEY", "")
 
         self.api_key = resolved_key or ""
-        self.timeout_seconds = timeout_seconds
-        self.max_retries = max_retries
+        try:
+            timeout_val = float(timeout_seconds)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("timeout_seconds deve ser um número positivo.") from exc
+        if timeout_val <= 0:
+            raise ValueError("timeout_seconds deve ser maior que zero.")
+        self.timeout_seconds = timeout_val
+
+        try:
+            retries_val = int(max_retries)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("max_retries deve ser um inteiro >= 1.") from exc
+        if retries_val < 1:
+            raise ValueError("max_retries deve ser >= 1.")
+        self.max_retries = retries_val
+
+    def _is_azure_endpoint(self) -> bool:
+        host = (urlparse(self.base_url).hostname or "").lower()
+        return "azure" in host or host.endswith(".openai.azure.com")
+
+    @staticmethod
+    def _detect_image_mime(image_bytes: bytes) -> str:
+        if image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png"
+        if image_bytes.startswith(b"\xff\xd8\xff"):
+            return "image/jpeg"
+        if len(image_bytes) >= 12 and image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP":
+            return "image/webp"
+        return "image/png"
+
+    def _base_path(self) -> str:
+        return urlparse(self.base_url.rstrip("/")).path.rstrip("/").lower()
 
     @property
     def is_local(self) -> bool:
@@ -281,12 +345,13 @@ class ExternalAPIProvider(BaseAIProvider):
     def _models_endpoint_and_headers(self) -> Tuple[str, Dict[str, str]]:
         """Monta endpoint GET /models e cabeçalhos conforme o provedor configurado."""
         clean_base = self.base_url.rstrip("/")
+        base_path = self._base_path()
         headers = {
             "Content-Type": "application/json",
             "User-Agent": "AuditPDF-Desktop/1.0",
         }
         if self.provider_type == "gemini":
-            if "/v1beta" in clean_base or "/v1" in clean_base:
+            if base_path.endswith("/v1beta") or base_path.endswith("/v1"):
                 endpoint = f"{clean_base}/models"
             else:
                 endpoint = f"{clean_base}/v1beta/models"
@@ -295,7 +360,7 @@ class ExternalAPIProvider(BaseAIProvider):
             return endpoint, headers
 
         if self.provider_type == "anthropic":
-            if "/v1" in clean_base:
+            if base_path.endswith("/v1"):
                 endpoint = f"{clean_base}/models"
             else:
                 endpoint = f"{clean_base}/v1/models"
@@ -305,17 +370,26 @@ class ExternalAPIProvider(BaseAIProvider):
             return endpoint, headers
 
         # OpenAI / Ollama / Custom
-        if "/v1" in clean_base:
+        if base_path.endswith("/v1"):
             endpoint = f"{clean_base}/models"
         else:
             endpoint = f"{clean_base}/v1/models"
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-            headers["api-key"] = self.api_key
+            if self._is_azure_endpoint():
+                headers["api-key"] = self.api_key
         return endpoint, headers
 
-    @staticmethod
-    def _model_rank_key(provider_type: str, model_id: str) -> Tuple[int, ...]:
+    _OPENAI_VISION_TOKENS: Tuple[str, ...] = (
+        "4o", "4.1", "4.5", "gpt-5", "o3", "o4",
+        "vision", "-vl", "vl-", "vl:", "llava", "minicpm",
+        "qwen2-vl", "qwen2.5-vl", "qwen3-vl", "qwen-vl",
+        "gemma3", "nuextract", "pixtral", "internvl", "molmo",
+        "phi-3-vision", "phi-4-multimodal", "llama-3.2-vision",
+    )
+
+    @classmethod
+    def _model_rank_key(cls, provider_type: str, model_id: str) -> Tuple[int, ...]:
         """Ordena modelos detectados priorizando geração multimodal estável e mais recente."""
         m = model_id.lower()
         if provider_type == "gemini":
@@ -345,7 +419,7 @@ class ExternalAPIProvider(BaseAIProvider):
             return (major, minor, tier)
 
         # OpenAI / Ollama / Custom
-        vision_bonus = 1 if any(k in m for k in ("4o", "4.1", "4.5", "gpt-5", "o4", "vision", "vl", "llava", "minicpm", "qwen", "gemma3", "nuextract")) else 0
+        vision_bonus = 1 if any(k in m for k in cls._OPENAI_VISION_TOKENS) else 0
         mini_bonus = 1 if "mini" in m else 0
         return (vision_bonus, mini_bonus)
 
@@ -360,7 +434,8 @@ class ExternalAPIProvider(BaseAIProvider):
             "realtime", "transcribe", "sora", "robotics", "computer-use", "lyria",
         )
         gemini_excluded = excluded + (
-            "image", "audio", "live", "thinking", "learnlm", "gemma", "bisect", "bison",
+            "-image-preview", "-image-generation", "image-generation",
+            "audio", "live", "learnlm", "gemma", "bisect", "bison",
         )
         candidates: List[str] = []
 
@@ -425,19 +500,45 @@ class ExternalAPIProvider(BaseAIProvider):
         _enforce_offline_lock()
         if not self.api_key and self.provider_type not in ("ollama",):
             return []
-        endpoint, headers = self._models_endpoint_and_headers()
-        req = urllib.request.Request(endpoint, headers=headers, method="GET")
-        with self._open_url(req, timeout=min(10, self.timeout_seconds)) as resp:
-            if not (200 <= resp.status < 300):
-                return []
-            raw_bytes = _read_bounded(resp, MAX_RESPONSE_BYTES, raise_on_overflow=True)
-            if not raw_bytes:
-                return []
-            data = json.loads(raw_bytes.decode("utf-8"))
-            models = self._parse_models_response(data)
-            if models:
-                self.detected_models = models
-            return models
+        base_endpoint, headers = self._models_endpoint_and_headers()
+        collected: List[str] = []
+        seen: Set[str] = set()
+        page_token: Optional[str] = None
+        try:
+            for _page in range(5):
+                endpoint = (
+                    f"{base_endpoint}?pageToken={quote(page_token, safe='')}"
+                    if page_token
+                    else base_endpoint
+                )
+                req = urllib.request.Request(endpoint, headers=headers, method="GET")
+                with self._open_url(req, timeout=min(10, self.timeout_seconds)) as resp:
+                    if not (200 <= resp.status < 300):
+                        break
+                    raw_bytes = _read_bounded(resp, MAX_RESPONSE_BYTES, raise_on_overflow=True)
+                    if not raw_bytes:
+                        break
+                    data = json.loads(raw_bytes.decode("utf-8"))
+                    page_models = self._parse_models_response(data)
+                    for m in page_models:
+                        if m not in seen:
+                            seen.add(m)
+                            collected.append(m)
+                    next_tok = data.get("nextPageToken") if isinstance(data, dict) else None
+                    if self.provider_type == "gemini" and isinstance(next_tok, str) and next_tok.strip():
+                        page_token = next_tok.strip()
+                    else:
+                        break
+            if collected:
+                collected.sort(key=lambda m: self._model_rank_key(self.provider_type, m), reverse=True)
+                with self._lock:
+                    self.detected_models = list(collected)
+            return collected
+        except (PermissionError, ValueError):
+            raise
+        except Exception as exc:
+            logger.warning(f"Falha ao listar modelos em {mask_url(base_endpoint)}: {sanitize_error_message(str(exc), self.api_key)}")
+            return []
 
     def _build_generation_endpoint_and_headers(
         self, model_name: Optional[str] = None
@@ -445,13 +546,14 @@ class ExternalAPIProvider(BaseAIProvider):
         """Monta endpoint de geração e cabeçalhos HTTP conforme o provedor configurado."""
         target_model = (model_name or self.model).strip()
         clean_base = self.base_url.rstrip("/")
+        base_path = self._base_path()
         headers = {
             "Content-Type": "application/json",
             "User-Agent": "AuditPDF-Desktop/1.0",
         }
         if self.provider_type == "gemini":
             clean_model = normalize_model_name("gemini", target_model)
-            if "/v1beta" in clean_base or "/v1" in clean_base:
+            if base_path.endswith("/v1beta") or base_path.endswith("/v1"):
                 endpoint = f"{clean_base}/models/{clean_model}:generateContent"
             else:
                 endpoint = f"{clean_base}/v1beta/models/{clean_model}:generateContent"
@@ -460,9 +562,9 @@ class ExternalAPIProvider(BaseAIProvider):
             return endpoint, headers
 
         if self.provider_type == "anthropic":
-            if clean_base.endswith("/messages"):
+            if base_path.endswith("/messages"):
                 endpoint = clean_base
-            elif "/v1" in clean_base:
+            elif base_path.endswith("/v1"):
                 endpoint = f"{clean_base}/messages"
             else:
                 endpoint = f"{clean_base}/v1/messages"
@@ -471,15 +573,16 @@ class ExternalAPIProvider(BaseAIProvider):
                 headers["x-api-key"] = self.api_key
             return endpoint, headers
 
-        if clean_base.endswith("/chat/completions"):
+        if base_path.endswith("/chat/completions"):
             endpoint = clean_base
-        elif "/v1" in clean_base:
+        elif base_path.endswith("/v1"):
             endpoint = f"{clean_base}/chat/completions"
         else:
             endpoint = f"{clean_base}/v1/chat/completions"
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-            headers["api-key"] = self.api_key
+            if self._is_azure_endpoint():
+                headers["api-key"] = self.api_key
         return endpoint, headers
 
     def probe_model(self, model_name: str, timeout: float = 6.0) -> Tuple[bool, str]:
@@ -576,11 +679,7 @@ class ExternalAPIProvider(BaseAIProvider):
                     return current_match
                 candidates = [current_match] + [m for m in candidates if m != current_match]
 
-        mock_list_without_mock_http = (
-            hasattr(self.list_available_models, "_mock_name")
-            and not hasattr(urllib.request.urlopen, "_mock_name")
-        )
-        should_probe = bool(probe and not mock_list_without_mock_http)
+        should_probe = bool(probe)
 
         if should_probe:
             failed: List[str] = []
@@ -589,26 +688,27 @@ class ExternalAPIProvider(BaseAIProvider):
             for cand in candidates[:12]:
                 ok, detail = self.probe_model(cand)
                 if ok:
-                    self._exhausted_models.discard(cand.lower())
-                    for k_skip in [k for k in self.skipped_models if k.lower() == cand.lower()]:
-                        self.skipped_models.pop(k_skip, None)
-                    self.model = cand
-                    self._auto_detect_requested = False
-                    failed_lower = (
-                        {f.lower() for f in failed}
-                        | set(self._exhausted_models)
-                        | {k.lower() for k in self.skipped_models.keys()}
-                    )
-                    base_list = self.detected_models or list(models)
-                    remaining = [
-                        m for m in base_list
-                        if m.lower() != cand.lower() and m.lower() not in failed_lower
-                    ]
-                    failed_ordered = [m for m in base_list if m.lower() in failed_lower]
-                    for f_m in failed:
-                        if not any(x.lower() == f_m.lower() for x in failed_ordered):
-                            failed_ordered.append(f_m)
-                    self.detected_models = [cand] + remaining + failed_ordered
+                    with self._lock:
+                        self._exhausted_models.discard(cand.lower())
+                        for k_skip in [k for k in self.skipped_models if k.lower() == cand.lower()]:
+                            self.skipped_models.pop(k_skip, None)
+                        self.model = cand
+                        self._auto_detect_requested = False
+                        failed_lower = (
+                            {f.lower() for f in failed}
+                            | set(self._exhausted_models)
+                            | {k.lower() for k in self.skipped_models.keys()}
+                        )
+                        base_list = self.detected_models or list(models)
+                        remaining = [
+                            m for m in base_list
+                            if m.lower() != cand.lower() and m.lower() not in failed_lower
+                        ]
+                        failed_ordered = [m for m in base_list if m.lower() in failed_lower]
+                        for f_m in failed:
+                            if not any(x.lower() == f_m.lower() for x in failed_ordered):
+                                failed_ordered.append(f_m)
+                        self.detected_models = [cand] + remaining + failed_ordered
                     return cand
 
                 if detail.startswith("AUTH_ERROR:") or (
@@ -619,11 +719,15 @@ class ExternalAPIProvider(BaseAIProvider):
                     break
 
                 logger.info(f"Modelo '{cand}' indisponível na sondagem ({detail}); testando próximo...")
-                self._exhausted_models.add(cand.lower())
-                self.skipped_models[cand] = detail
+                with self._lock:
+                    self._exhausted_models.add(cand.lower())
+                    self.skipped_models[cand] = detail
                 failed.append(cand)
 
-            if not aborted:
+            if aborted:
+                return None
+
+            with self._lock:
                 failed_lower = (
                     {f.lower() for f in failed}
                     | set(self._exhausted_models)
@@ -639,7 +743,7 @@ class ExternalAPIProvider(BaseAIProvider):
                     self.model = unprobed[0]
                     self._auto_detect_requested = False
                     return unprobed[0]
-                return None
+            return None
 
         best = self._select_best_model(models, exclude_models=combined_exclude)
         if best:
@@ -647,7 +751,7 @@ class ExternalAPIProvider(BaseAIProvider):
             self._auto_detect_requested = False
         return best
 
-    def _read_models_from_response(self, resp: Any) -> List[str]:
+    def _read_models_from_response(self, resp: Any, update_model: bool = True) -> List[str]:
         """Tenta ler e ranquear modelos de uma resposta HTTP GET /models sem falhar em mocks."""
         try:
             raw_bytes = _read_bounded(resp, MAX_RESPONSE_BYTES, raise_on_overflow=True)
@@ -657,13 +761,19 @@ class ExternalAPIProvider(BaseAIProvider):
             models = self._parse_models_response(data)
             if models:
                 self.detected_models = models
-                if self._auto_detect_requested or not any(m.lower() == self.model.lower() for m in models):
-                    best = self._select_best_model(models)
-                    if best:
+                best = self._select_best_model(models)
+                if best:
+                    self.recommended_model = best
+                    if update_model and (
+                        self._auto_detect_requested or not any(m.lower() == self.model.lower() for m in models)
+                    ):
                         self.model = best
                         self._auto_detect_requested = False
             return models
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                f"Falha ao interpretar resposta de /models: {sanitize_error_message(str(exc), self.api_key)}"
+            )
             return []
 
     def test_connection(self) -> Tuple[bool, str]:
@@ -677,17 +787,16 @@ class ExternalAPIProvider(BaseAIProvider):
         if not self.api_key and self.provider_type not in ("ollama",):
             return False, f"Chave de API não informada para o provedor {self.provider_type}."
 
-        clean_base = self.base_url.rstrip("/")
-
         try:
             if self.provider_type == "gemini":
                 endpoint, headers = self._models_endpoint_and_headers()
                 req = urllib.request.Request(endpoint, headers=headers, method="GET")
                 with self._open_url(req, timeout=10) as resp:
                     if 200 <= resp.status < 300:
-                        models = self._read_models_from_response(resp)
+                        models = self._read_models_from_response(resp, update_model=False)
+                        shown_model = self.recommended_model or self.model
                         extra = f" ({len(models)} modelos detectados)" if models else ""
-                        return True, f"Conexão com Google Gemini ({self.model}) estabelecida com sucesso{extra}."
+                        return True, f"Conexão com Google Gemini ({shown_model}) estabelecida com sucesso{extra}."
                     return False, f"Resposta inesperada do Google Gemini: HTTP {resp.status}"
 
             elif self.provider_type == "anthropic":
@@ -717,16 +826,15 @@ class ExternalAPIProvider(BaseAIProvider):
                 req = urllib.request.Request(endpoint, headers=headers, method="GET")
                 with self._open_url(req, timeout=10) as resp:
                     if 200 <= resp.status < 300:
-                        models = self._read_models_from_response(resp)
+                        models = self._read_models_from_response(resp, update_model=False)
+                        shown_model = self.recommended_model or self.model
                         extra = f" ({len(models)} modelos detectados)" if models else ""
-                        return True, f"Conexão com {self.provider_type.upper()} ({self.model}) estabelecida com sucesso{extra}."
+                        return True, f"Conexão com {self.provider_type.upper()} ({shown_model}) estabelecida com sucesso{extra}."
                     return False, f"Resposta inesperada da API: HTTP {resp.status}"
 
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
                 return False, f"Falha de autenticação (HTTP {e.code}): Chave de API inválida ou sem permissão."
-            if self.provider_type in ("ollama", "custom") and e.code == 404:
-                return True, f"Endpoint acessível (HTTP {e.code})."
             error_msg = ""
             try:
                 error_msg = _read_bounded(e, MAX_ERROR_BODY_BYTES, raise_on_overflow=False).decode(
@@ -783,24 +891,41 @@ class ExternalAPIProvider(BaseAIProvider):
             or ExternalAPIProvider._is_quota_or_demand_error(err_msg)
         )
 
-    def _dispatch_transcribe(self, b64_img: str, prompt_text: str, system_instruction: str) -> str:
+    def _dispatch_transcribe(
+        self,
+        b64_img: str,
+        prompt_text: str,
+        system_instruction: str,
+        mime_type: str = "image/png",
+        thinking_mode: bool = False,
+    ) -> str:
         if self.provider_type == "gemini":
-            return self._transcribe_gemini(b64_img, prompt_text, system_instruction)
+            return self._transcribe_gemini(
+                b64_img, prompt_text, system_instruction, mime_type=mime_type, thinking_mode=thinking_mode
+            )
         elif self.provider_type == "anthropic":
-            return self._transcribe_anthropic(b64_img, prompt_text, system_instruction)
-        return self._transcribe_openai_compatible(b64_img, prompt_text, system_instruction)
+            return self._transcribe_anthropic(
+                b64_img, prompt_text, system_instruction, mime_type=mime_type
+            )
+        return self._transcribe_openai_compatible(
+            b64_img, prompt_text, system_instruction, mime_type=mime_type
+        )
 
     def transcribe_page(
         self,
         image_bytes: bytes,
         prompt: str = "",
         rules_prompt: str = "",
-        thinking_mode: bool = False,
+        thinking_mode: Optional[bool] = None,
         lang: str = "por",
     ) -> str:
         """Envia imagem da página para a API externa e retorna o texto transcrito, com failover automático."""
         _enforce_offline_lock()
-        from src.engines.local_ai_engine import get_document_language_spec
+        if not image_bytes:
+            raise ValueError("Imagem em bytes vazia para transcrição.")
+        eff_thinking = bool(thinking_mode)
+        mime_type = self._detect_image_mime(image_bytes)
+
         lang_name, _ = get_document_language_spec(lang)
 
         b64_img = base64.b64encode(image_bytes).decode("ascii")
@@ -814,33 +939,40 @@ class ExternalAPIProvider(BaseAIProvider):
         if rules_prompt:
             system_instruction += f"\nInstitutional Guidelines:\n{rules_prompt}"
 
-        if self._auto_detect_requested:
+        with self._lock:
+            need_detect = self._auto_detect_requested
+        if need_detect:
             try:
                 self.auto_detect_model(force=False, probe=False)
             except Exception as ex:
                 logger.debug(f"Auto-detecção prévia de modelo ignorada: {sanitize_error_message(str(ex), self.api_key)}")
 
+        orig_model = self.model
         try:
-            return self._dispatch_transcribe(b64_img, prompt_text, system_instruction)
+            return self._dispatch_transcribe(
+                b64_img, prompt_text, system_instruction, mime_type=mime_type, thinking_mode=eff_thinking
+            )
         except RuntimeError as err:
             if not self._is_recoverable_model_error(str(err)):
                 raise
 
-            failed_model = self.model
-            self._exhausted_models.add(failed_model.lower())
-            self.skipped_models[failed_model] = str(err)[:160]
-            tried: Set[str] = {failed_model.lower()} | set(self._exhausted_models)
+            with self._lock:
+                failed_model = self.model
+                self._exhausted_models.add(failed_model.lower())
+                self.skipped_models[failed_model] = str(err)[:160]
+                tried: Set[str] = {failed_model.lower()} | set(self._exhausted_models)
+                known_models = list(self.detected_models or [])
 
-            if not self.detected_models:
+            if not known_models:
                 try:
-                    self.list_available_models()
+                    known_models = self.list_available_models()
                 except Exception as det_ex:
                     logger.debug(f"Falha ao listar modelos alternativos: {sanitize_error_message(str(det_ex), self.api_key)}")
 
             candidate_queue: List[str] = []
             seen_lower: Set[str] = set()
             fallback_list = FALLBACK_CANDIDATE_MODELS.get(self.provider_type, [])
-            for m in list(self.detected_models or []) + list(fallback_list):
+            for m in list(known_models) + list(fallback_list):
                 clean_m = (m or "").strip()
                 low_m = clean_m.lower()
                 if not clean_m or low_m in seen_lower or low_m in tried:
@@ -851,27 +983,46 @@ class ExternalAPIProvider(BaseAIProvider):
             last_err: RuntimeError = err
             for candidate in candidate_queue[:5]:
                 tried.add(candidate.lower())
-                prev_model = self.model
-                self.model = candidate
-                self._auto_detect_requested = False
+                with self._lock:
+                    prev_model = self.model
+                    self.model = candidate
+                    self._auto_detect_requested = False
                 logger.warning(
                     f"Modelo '{prev_model}' indisponível ({last_err}); "
                     f"alternando automaticamente para '{candidate}'."
                 )
                 try:
-                    return self._dispatch_transcribe(b64_img, prompt_text, system_instruction)
+                    return self._dispatch_transcribe(
+                        b64_img, prompt_text, system_instruction, mime_type=mime_type, thinking_mode=thinking_mode
+                    )
                 except RuntimeError as fb_err:
                     last_err = fb_err
                     if not self._is_recoverable_model_error(str(fb_err)):
+                        with self._lock:
+                            self.model = orig_model
                         raise
-                    self._exhausted_models.add(candidate.lower())
-                    self.skipped_models[candidate] = str(fb_err)[:160]
+                    with self._lock:
+                        self._exhausted_models.add(candidate.lower())
+                        self.skipped_models[candidate] = str(fb_err)[:160]
 
+            with self._lock:
+                self.model = orig_model
             raise last_err
 
-    def _transcribe_gemini(self, b64_img: str, prompt_text: str, system_instruction: str) -> str:
+    def _transcribe_gemini(
+        self,
+        b64_img: str,
+        prompt_text: str,
+        system_instruction: str,
+        mime_type: str = "image/png",
+        thinking_mode: bool = False,
+    ) -> str:
         endpoint, headers = self._build_generation_endpoint_and_headers(self.model)
 
+        gen_cfg: Dict[str, Any] = {
+            "temperature": 0.4 if thinking_mode else 0.2,
+            "maxOutputTokens": 4096,
+        }
         payload = {
             "system_instruction": {
                 "parts": [{"text": system_instruction}]
@@ -883,31 +1034,40 @@ class ExternalAPIProvider(BaseAIProvider):
                         {"text": prompt_text},
                         {
                             "inline_data": {
-                                "mime_type": "image/png",
+                                "mime_type": mime_type,
                                 "data": b64_img
                             }
                         }
                     ]
                 }
             ],
-            "generationConfig": {
-                "temperature": 0.2,
-                "maxOutputTokens": 4096
-            }
+            "generationConfig": gen_cfg,
         }
 
         resp_data = self._send_request_with_retries(endpoint, headers, payload)
+        feedback = resp_data.get("promptFeedback") or {}
+        if feedback.get("blockReason"):
+            raise RuntimeError(f"Conteúdo bloqueado pelo provedor Gemini: {feedback.get('blockReason')}")
         candidates = resp_data.get("candidates", [])
         if candidates:
+            finish_reason = str(candidates[0].get("finishReason") or "").upper()
+            if finish_reason in ("SAFETY", "RECITATION", "PROHIBITED_CONTENT"):
+                raise RuntimeError(f"Resposta bloqueada pelo filtro Gemini ({finish_reason}).")
             parts = candidates[0].get("content", {}).get("parts", [])
             text_parts = [p.get("text", "") for p in parts if "text" in p]
             return "\n".join(text_parts).strip()
         return ""
 
-    def _transcribe_openai_compatible(self, b64_img: str, prompt_text: str, system_instruction: str) -> str:
+    def _transcribe_openai_compatible(
+        self,
+        b64_img: str,
+        prompt_text: str,
+        system_instruction: str,
+        mime_type: str = "image/png",
+    ) -> str:
         endpoint, headers = self._build_generation_endpoint_and_headers(self.model)
 
-        data_uri = f"data:image/png;base64,{b64_img}"
+        data_uri = f"data:{mime_type};base64,{b64_img}"
         user_content = [
             {"type": "text", "text": prompt_text},
             {"type": "image_url", "image_url": {"url": data_uri, "detail": "high"}},
@@ -924,13 +1084,24 @@ class ExternalAPIProvider(BaseAIProvider):
         }
 
         resp_data = self._send_request_with_retries(endpoint, headers, payload)
-        choices = resp_data.get("choices", [])
-        if choices:
-            msg = choices[0].get("message", {}).get("content", "")
+        choices = resp_data.get("choices")
+        if isinstance(choices, list) and choices:
+            first_choice = choices[0]
+            if isinstance(first_choice, dict):
+                msg_obj = first_choice.get("message")
+                if isinstance(msg_obj, dict) and msg_obj.get("refusal"):
+                    raise RuntimeError(f"Provedor recusou transcrição: {msg_obj.get('refusal')}")
+            msg, _ = _extract_choice_text(resp_data)
             return msg.strip() if msg else ""
         return ""
 
-    def _transcribe_anthropic(self, b64_img: str, prompt_text: str, system_instruction: str) -> str:
+    def _transcribe_anthropic(
+        self,
+        b64_img: str,
+        prompt_text: str,
+        system_instruction: str,
+        mime_type: str = "image/png",
+    ) -> str:
         endpoint, headers = self._build_generation_endpoint_and_headers(self.model)
 
         payload = {
@@ -945,7 +1116,7 @@ class ExternalAPIProvider(BaseAIProvider):
                             "type": "image",
                             "source": {
                                 "type": "base64",
-                                "media_type": "image/png",
+                                "media_type": mime_type,
                                 "data": b64_img
                             }
                         },
@@ -956,12 +1127,16 @@ class ExternalAPIProvider(BaseAIProvider):
         }
 
         resp_data = self._send_request_with_retries(endpoint, headers, payload)
+        if str(resp_data.get("stop_reason") or "").lower() == "refusal":
+            raise RuntimeError("Provedor Anthropic recusou a transcrição (refusal).")
         content_blocks = resp_data.get("content", [])
         if isinstance(content_blocks, list):
             text_pieces = [
-                b.get("text", "") for b in content_blocks if b.get("type") == "text" or "text" in b
+                str(b.get("text") or "")
+                for b in content_blocks
+                if isinstance(b, dict) and (b.get("type") == "text" or "text" in b)
             ]
-            return "\n".join(text_pieces).strip()
+            return "\n".join(p for p in text_pieces if p).strip()
         elif isinstance(content_blocks, str):
             return content_blocks.strip()
         return ""
@@ -1007,6 +1182,17 @@ class ExternalAPIProvider(BaseAIProvider):
                 logger.warning(
                     f"Erro HTTP {status} da API externa ({safe_endpoint}) na tentativa {attempt}: {safe_he} - {safe_body[:200]}"
                 )
+                if status in (429, 503, 529) and attempt < self.max_retries:
+                    retry_after = 0.0
+                    try:
+                        hdr_val = he.headers.get("Retry-After") if he.headers else None
+                        if hdr_val is not None:
+                            retry_after = max(0.0, float(str(hdr_val).strip()))
+                    except Exception:
+                        retry_after = 0.0
+                    sleep_time = min(2.0, retry_after) if retry_after > 0 else min(1.5, 0.25 * attempt)
+                    time.sleep(sleep_time)
+                    continue
                 if status in (400, 404, 429, 503, 529):
                     raise RuntimeError(f"Erro da API Externa (HTTP {status}): {safe_body or safe_he}") from he
                 if status in (500, 502, 504) and attempt < self.max_retries:
@@ -1027,31 +1213,3 @@ class ExternalAPIProvider(BaseAIProvider):
 
         safe_last = sanitize_error_message(str(last_err), self.api_key)
         raise RuntimeError(f"Não foi possível concluir inferência via API: {safe_last}")
-
-    def _send_chat_completion(self, payload: Dict[str, Any]) -> str:
-        """Legado para compatibilidade retroativa com código existente."""
-        endpoint = f"{self.base_url}/chat/completions"
-        headers = self._build_headers()
-        resp_data = self._send_request_with_retries(endpoint, headers, payload)
-        choices = resp_data.get("choices", [])
-        if choices:
-            msg = choices[0].get("message", {}).get("content", "")
-            return msg.strip() if msg else ""
-        return ""
-
-    def _build_headers(self) -> Dict[str, str]:
-        """Gera headers padrão conforme o tipo de provedor."""
-        headers = {
-            "Content-Type": "application/json",
-            "User-Agent": "AuditPDF-Desktop/1.0",
-        }
-        if self.api_key:
-            if self.provider_type == "gemini":
-                headers["x-goog-api-key"] = self.api_key
-            elif self.provider_type == "anthropic":
-                headers["x-api-key"] = self.api_key
-                headers["anthropic-version"] = "2023-06-01"
-            else:
-                headers["Authorization"] = f"Bearer {self.api_key}"
-                headers["api-key"] = self.api_key
-        return headers

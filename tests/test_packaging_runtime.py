@@ -1,0 +1,67 @@
+"""
+Testes de runtime empacotado (frozen), Tesseract embutido (TESSDATA_PREFIX)
+e descoberta multi-diretório de modelos VLM locais.
+"""
+import os
+from pathlib import Path
+
+import pytesseract
+
+import src.config.constants as constants
+from src.config.settings import settings
+
+
+def test_official_catalog_has_three_tools_without_tables():
+    assert set(constants.TOOLS_CATALOG.keys()) == {"ocr", "local-ai", "auditner"}
+    assert "tables" not in constants.TOOLS_CATALOG
+
+
+def test_bundled_tesseract_takes_precedence_and_sets_tessdata_prefix(tmp_path, monkeypatch):
+    bundled_dir = tmp_path / "tesseract"
+    tessdata_dir = bundled_dir / "tessdata"
+    tessdata_dir.mkdir(parents=True)
+    exe_path = bundled_dir / "tesseract.exe"
+    exe_path.write_bytes(b"MZ")
+    (tessdata_dir / "por.traineddata").write_bytes(b"dummy")
+
+    monkeypatch.setattr(constants, "BUNDLED_TESSERACT_DIR", bundled_dir)
+    monkeypatch.setattr(constants, "APP_DIR", tmp_path)
+    monkeypatch.setattr(settings, "tesseract_cmd_path", "")
+    monkeypatch.delenv("TESSERACT_CMD", raising=False)
+    monkeypatch.delenv("TESSDATA_PREFIX", raising=False)
+
+    orig_cmd = pytesseract.pytesseract.tesseract_cmd
+    try:
+        resolved = constants.configure_tesseract_runtime()
+        assert resolved is not None
+        assert Path(resolved).resolve() == exe_path.resolve()
+        assert Path(pytesseract.pytesseract.tesseract_cmd).resolve() == exe_path.resolve()
+        assert Path(os.environ["TESSDATA_PREFIX"]).resolve() == tessdata_dir.resolve()
+    finally:
+        pytesseract.pytesseract.tesseract_cmd = orig_cmd
+
+
+def test_vlm_discovery_combines_app_and_user_models_dirs(tmp_path, monkeypatch):
+    app_models = tmp_path / "app_models"
+    user_models = tmp_path / "user_models"
+    app_models.mkdir()
+    user_models.mkdir()
+
+    m1 = app_models / "NuExtract3-Q5_K_M.gguf"
+    m1_mm = app_models / "NuExtract3-Q5_K_M-mmproj-BF16.gguf"
+    m2 = user_models / "Qwen3-VL-4B-Q5_K_M.gguf"
+    m2_mm = user_models / "Qwen3-VL-4B-Q5_K_M-mmproj-BF16.gguf"
+    for f in (m1, m1_mm, m2, m2_mm):
+        f.write_bytes(b"GGUF\x03\x00\x00\x00" + b"\x00" * 32)
+
+    monkeypatch.setattr(constants, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(constants, "MODELS_DIR", app_models)
+    monkeypatch.setattr(constants, "USER_MODELS_DIR", user_models)
+
+    found = constants.get_available_vlm_models()
+    labels = [lbl for lbl, _ in found]
+    assert "NuExtract3-Q5_K_M" in labels
+    assert "Qwen3-VL-4B-Q5_K_M" in labels
+
+    assert constants.resolve_model_path("Qwen3-VL-4B-Q5_K_M.gguf") == m2
+    assert constants.resolve_mmproj_path(m2) == m2_mm

@@ -18,22 +18,45 @@ from src.engines.ocr_engine import OCREngine
 from src.engines.pdf_structural import PDFStructuralEngine
 from src.engines.providers.api_provider import ExternalAPIProvider
 from src.engines.providers.local_provider import LocalAIProvider
-from src.engines.table_extractor import TableExtractor
 from src.ui.main_window import MainWindow
 
 
 def test_zero_external_network_calls_guarantee(tmp_path, qapp, monkeypatch):
     """Garante que inicialização e operações locais não realizam conexões com a internet externa."""
     orig_connect = socket.socket.connect
+    orig_connect_ex = socket.socket.connect_ex
+    orig_sendto = socket.socket.sendto
+    orig_getaddrinfo = socket.getaddrinfo
+
+    def _check_host(host: str):
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            raise ConnectionRefusedError(f"VIOLAÇÃO DE AIRGAP: Tentativa de conexão externa com {host}!")
 
     def blocked_connect(self, address, *args, **kwargs):
         host = address[0] if isinstance(address, tuple) else address
-        # Permite apenas IPC local de loopback caso o Qt ou sistema utilize
-        if host in ("127.0.0.1", "localhost", "::1"):
-            return orig_connect(self, address, *args, **kwargs)
-        raise ConnectionRefusedError(f"VIOLAÇÃO DE AIRGAP: Tentativa de conexão externa com {host}!")
+        _check_host(host)
+        return orig_connect(self, address, *args, **kwargs)
+
+    def blocked_connect_ex(self, address, *args, **kwargs):
+        host = address[0] if isinstance(address, tuple) else address
+        _check_host(host)
+        return orig_connect_ex(self, address, *args, **kwargs)
+
+    def blocked_sendto(self, data, *args, **kwargs):
+        addr = args[-1] if args else None
+        if isinstance(addr, tuple):
+            _check_host(addr[0])
+        return orig_sendto(self, data, *args, **kwargs)
+
+    def blocked_getaddrinfo(host, port, *args, **kwargs):
+        if host and str(host) not in ("127.0.0.1", "localhost", "::1"):
+            raise ConnectionRefusedError(f"VIOLAÇÃO DE AIRGAP DNS: Resolução externa bloqueada para {host}!")
+        return orig_getaddrinfo(host, port, *args, **kwargs)
 
     monkeypatch.setattr(socket.socket, "connect", blocked_connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", blocked_connect_ex)
+    monkeypatch.setattr(socket.socket, "sendto", blocked_sendto)
+    monkeypatch.setattr(socket, "getaddrinfo", blocked_getaddrinfo)
     monkeypatch.setattr(settings, "strict_offline_lock", True)
 
     # 1. Cria PDF localmente
@@ -53,12 +76,7 @@ def test_zero_external_network_calls_guarantee(tmp_path, qapp, monkeypatch):
     assert isinstance(entities, list)
     assert any(e.entity_type == "CPF" for e in entities)
 
-    # 4. Extrator de tabelas local sem rede
-    with PDFStructuralEngine.open_document_as_pdf(str(test_pdf)) as d:
-        grids = TableExtractor.extract_tables(d[0], page_number=1, method="stream")
-        assert isinstance(grids, list)
-
-    # 5. OCR Fast local sem rede
+    # 4. OCR Fast local sem rede
     ocr_out = tmp_path / "offline_ocr.pdf"
     res_ocr = OCREngine.generate_searchable_pdf(
         input_path=str(test_pdf),

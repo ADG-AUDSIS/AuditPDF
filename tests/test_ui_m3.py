@@ -6,17 +6,16 @@ Testes automatizados do Marco 3 (Milestone 3):
 - R6: Redimensionamento e Centralização do Menu de Configurações Locais
 """
 import pytest
-from pathlib import Path
-from PySide6.QtWidgets import QApplication, QVBoxLayout, QScrollArea, QRadioButton
+from PySide6.QtWidgets import QScrollArea, QRadioButton
 from PySide6.QtCore import Qt, QSize
 
 from src.db.schema import initialize_database
 from src.db.seed import seed_database
 from src.config.settings import settings
-from main import load_cgm_fonts, load_stylesheet
+from main import load_stylesheet
+from src.ui.theme import load_application_fonts
 from src.ui.components.progress_modal import ProgressModal
 from src.ui.drawers.drawer_manager import DrawerManager
-from src.ui.drawers.drawer_details import DrawerDetails
 from src.ui.drawers.drawer_library import DrawerLibrary, LibraryItemCard
 from src.ui.drawers.tool_options import OCROptionsWidget, AIOptionsWidget
 from src.ui.components.center_workspace import CenterWorkspace
@@ -29,7 +28,7 @@ from src.core.job_controller import JobController
 def _setup_env(qapp):
     initialize_database()
     seed_database()
-    load_cgm_fonts()
+    load_application_fonts()
     qapp.setStyleSheet(load_stylesheet())
     yield
 
@@ -93,17 +92,17 @@ def test_drawer_manager_width_and_no_clipping(qapp):
 
         # Verifica empilhamento vertical do seletor de engine no OCR
         ocr_widget = OCROptionsWidget()
-        assert hasattr(ocr_widget, "rb_ocr_engine_local")
-        assert hasattr(ocr_widget, "rb_ocr_engine_api")
-
-        # Verifica empilhamento vertical no AIOptionsWidget
         ai_widget = AIOptionsWidget()
-        assert hasattr(ai_widget, "rb_engine_local")
-        assert hasattr(ai_widget, "rb_engine_api")
-
-        # Verifica segmented control do OCR cabe no drawer
-        assert hasattr(ocr_widget, "seg_mode")
-        assert ocr_widget.seg_mode.get_active() == "hybrid"
+        try:
+            assert hasattr(ocr_widget, "rb_ocr_engine_local")
+            assert hasattr(ocr_widget, "rb_ocr_engine_api")
+            assert hasattr(ai_widget, "rb_engine_local")
+            assert hasattr(ai_widget, "rb_engine_api")
+            assert hasattr(ocr_widget, "seg_mode")
+            assert ocr_widget.seg_mode.get_active() == "hybrid"
+        finally:
+            ocr_widget.close()
+            ai_widget.close()
     finally:
         drawer.close()
 
@@ -138,8 +137,8 @@ def test_tool_options_within_drawer_viewport(qapp):
 
 def test_center_workspace_dropzone_centered_no_visible_history(qapp):
     """
-    R5: Valida que a tela inicial vazia não exibe a tabela de histórico recente,
-    que a dropzone está centralizada e que a propriedade history_card existe para compatibilidade.
+    R5: Valida que a tela inicial vazia não possui tabela de histórico recente
+    e que a dropzone está centralizada.
     """
     cw = CenterWorkspace()
     try:
@@ -148,12 +147,9 @@ def test_center_workspace_dropzone_centered_no_visible_history(qapp):
         cw.show()
         qapp.processEvents()
 
-        # Dropzone deve estar visível
+        # Dropzone deve estar visível e sem history_card legado
         assert cw.dropzone_card.isVisible()
-
-        # history_card deve estar oculto / não visível no empty_stage
-        assert hasattr(cw, "history_card")
-        assert not cw.history_card.isVisible()
+        assert not hasattr(cw, "history_card")
 
         # Dropzone deve estar aproximadamente centralizada verticalmente
         dz_geom = cw.dropzone_card.geometry()
@@ -174,6 +170,7 @@ def test_drawer_library_panel(qapp, tmp_path):
     f2 = tmp_path / "processo_2.pdf"
     f2.write_bytes(b"%PDF-1.4 mock")
 
+    orig_recent = list(settings.recent_files)
     settings.recent_files = [str(f1), str(f2)]
 
     lib = DrawerLibrary()
@@ -208,6 +205,7 @@ def test_drawer_library_panel(qapp, tmp_path):
         assert len(selected_docs) == 1
         assert selected_docs[0] == str(f1)
     finally:
+        settings.recent_files = orig_recent
         lib.close()
 
 
@@ -221,6 +219,7 @@ def test_drawer_library_long_filename_no_clipping(qapp, tmp_path):
     f = tmp_path / long_filename
     f.write_bytes(b"%PDF-1.4 mock")
 
+    orig_recent = list(settings.recent_files)
     settings.recent_files = [str(f)]
 
     lib = DrawerLibrary()
@@ -247,6 +246,7 @@ def test_drawer_library_long_filename_no_clipping(qapp, tmp_path):
         assert "…" in card.lbl_name.text()
         assert card.lbl_name.toolTip() == str(f)
     finally:
+        settings.recent_files = orig_recent
         lib.close()
 
 
@@ -299,7 +299,7 @@ def test_main_window_library_routing(qapp, tmp_path):
         qapp.processEvents()
         cards = dm.drawer_library.findChildren(LibraryItemCard)
         assert len(cards) >= 1
-        assert hasattr(win, "open_pdf_document")
+        assert hasattr(win, "load_pdf_file")
     finally:
         JobController.shutdown(wait_ms=1000)
         win.close()
@@ -358,10 +358,10 @@ def test_ui_compliance_labels_descriptions_and_hidden_queue(qapp):
         win.show()
         qapp.processEvents()
 
-        # Sidebar esquerda: Ajuda, Biblioteca e Fila oculta
+        # Sidebar esquerda: Ajuda, Biblioteca e sem botão legado de Fila
         assert win.left_sidebar.btn_guidelines.text().strip() == "Ajuda"
         assert win.left_sidebar.btn_library.text().strip() == "Biblioteca"
-        assert not win.left_sidebar.btn_queue.isVisible()
+        assert not hasattr(win.left_sidebar, "btn_queue")
 
         # Rodapé institucional
         assert win.footer.right_label.text() == "AuditPDF • Processamento 100% Offline"
@@ -484,10 +484,13 @@ def test_markdown_viewer_load_search_and_tool_guard(qapp, tmp_path, monkeypatch)
         assert win.center_workspace.lbl_search_matches.isVisible()
         assert win.center_workspace.lbl_search_matches.text() == "1 / 2"
 
-        # Proteção ao tentar executar ferramenta PDF sobre arquivo Markdown
+        # Proteção ao tentar executar ferramenta PDF sobre arquivo Markdown via sinal real da gaveta
         info_calls = []
         monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: info_calls.append(args))
-        win._execute_tool_task("ocr", {})
+        win.drawer_manager.open_tool("ocr")
+        qapp.processEvents()
+        win.drawer_manager.details.btn_execute.click()
+        qapp.processEvents()
         assert len(info_calls) == 1
         assert "Markdown" in info_calls[0][1]
     finally:
@@ -706,8 +709,13 @@ def test_main_window_global_search_debounce_on_large_pdf(qapp, tmp_path, monkeyp
         assert win._search_debounce_timer.isActive()
         assert search_calls == []
 
-        # Dispara timeout do timer
-        win._perform_debounced_pdf_search()
+        # Aguarda disparo real do QTimer de debounce e conclui worker assíncrono em >20 páginas
+        from PySide6.QtTest import QTest
+        from src.core.thread_pool import CentralThreadPool
+
+        QTest.qWait(260)
+        CentralThreadPool.get_instance().waitForDone(2000)
+        qapp.processEvents()
         assert search_calls == ["empenho"]
         assert len(win._pdf_search_matches) == 1
     finally:

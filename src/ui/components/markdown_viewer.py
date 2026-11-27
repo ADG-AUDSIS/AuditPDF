@@ -3,11 +3,10 @@ Visualizador integrado de documentos Markdown (.md) com suporte a zoom, cópia e
 AuditPDF - CGM-Rio.
 Opera 100% offline via QTextBrowser nativo do Qt6.
 """
-from pathlib import Path
 import re
 from typing import List, Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import (
     QFont,
     QKeySequence,
@@ -17,6 +16,16 @@ from PySide6.QtGui import (
     QTextDocument,
 )
 from PySide6.QtWidgets import QApplication, QFrame, QTextBrowser, QVBoxLayout, QWidget
+
+
+class _OfflineMarkdownBrowser(QTextBrowser):
+    """QTextBrowser isolado que bloqueia o carregamento de qualquer recurso externo remoto."""
+
+    def loadResource(self, resource_type: int, name: QUrl):  # type: ignore[override]
+        scheme = (name.scheme() or "").lower()
+        if scheme in ("http", "https", "ftp", "ws", "wss"):
+            return None
+        return super().loadResource(resource_type, name)
 
 
 class MarkdownDocumentViewer(QFrame):
@@ -44,7 +53,7 @@ class MarkdownDocumentViewer(QFrame):
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(0)
 
-        self.browser = QTextBrowser(self)
+        self.browser = _OfflineMarkdownBrowser(self)
         self.browser.setObjectName("MarkdownTextBrowser")
         self.browser.setReadOnly(True)
         self.browser.setOpenExternalLinks(False)
@@ -54,7 +63,9 @@ class MarkdownDocumentViewer(QFrame):
         layout.addWidget(self.browser)
 
         self._copy_shortcut = QShortcut(QKeySequence.StandardKey.Copy, self, self.copy_selected_text)
+        self._copy_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self._select_all_shortcut = QShortcut(QKeySequence.StandardKey.SelectAll, self, self.select_all_text)
+        self._select_all_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
 
     def _apply_zoom_font(self) -> None:
         font = QFont("Barlow Semi Condensed")
@@ -66,6 +77,14 @@ class MarkdownDocumentViewer(QFrame):
     @staticmethod
     def _is_horizontal_rule(line_stripped: str) -> bool:
         return bool(re.match(r"^([-*_])\s*\1\s*\1[\s\-*_]*$", line_stripped))
+
+    @staticmethod
+    def _is_heading(line_stripped: str) -> bool:
+        return bool(re.match(r"^#{1,6}\s", line_stripped))
+
+    @staticmethod
+    def _is_list_or_quote(line_stripped: str) -> bool:
+        return bool(re.match(r"^(?:[-*+]\s+|\d+[.)]\s+|>\s?)", line_stripped))
 
     @classmethod
     def _format_markdown_for_display(cls, content: str) -> str:
@@ -109,7 +128,7 @@ class MarkdownDocumentViewer(QFrame):
             if in_fence or not s:
                 formatted.append(line)
                 continue
-            if s.startswith("#") or cls._is_horizontal_rule(s):
+            if cls._is_heading(s) or cls._is_horizontal_rule(s) or cls._is_list_or_quote(s):
                 formatted.append(line)
                 continue
             if s.startswith("|") or s.endswith("|"):
@@ -120,10 +139,11 @@ class MarkdownDocumentViewer(QFrame):
                 next_s = expanded_lines[i + 1].strip()
                 if (
                     next_s
-                    and not next_s.startswith("#")
+                    and not cls._is_heading(next_s)
                     and not next_s.startswith("```")
                     and not next_s.startswith("~~~")
                     and not cls._is_horizontal_rule(next_s)
+                    and not cls._is_list_or_quote(next_s)
                     and not (next_s.startswith("|") or next_s.endswith("|"))
                 ):
                     if not line.endswith("  ") and not line.endswith("\\"):
@@ -177,7 +197,14 @@ class MarkdownDocumentViewer(QFrame):
 
     def set_zoom(self, zoom: float) -> None:
         """Ajusta o fator de zoom (0.5x a 3.0x) do texto Markdown."""
-        new_zoom = round(max(0.5, min(zoom, 3.0)), 2)
+        import math
+        try:
+            z_val = float(zoom)
+        except (TypeError, ValueError):
+            return
+        if not math.isfinite(z_val):
+            return
+        new_zoom = round(max(0.5, min(z_val, 3.0)), 2)
         if new_zoom != self._current_zoom:
             self._current_zoom = new_zoom
             self._apply_zoom_font()
@@ -193,9 +220,9 @@ class MarkdownDocumentViewer(QFrame):
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             delta = event.angleDelta().y()
             if delta > 0:
-                self.set_zoom(self._current_zoom + 0.1)
+                self.set_zoom(self._current_zoom + 0.15)
             elif delta < 0:
-                self.set_zoom(self._current_zoom - 0.1)
+                self.set_zoom(self._current_zoom - 0.15)
             event.accept()
             return
         super().wheelEvent(event)

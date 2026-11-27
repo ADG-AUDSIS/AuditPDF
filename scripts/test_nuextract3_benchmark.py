@@ -5,7 +5,6 @@ Avalia dinamicamente os modelos GGUF com projetor multimodal disponíveis na pas
 
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
-import os
 import sys
 import time
 import json
@@ -25,8 +24,6 @@ from src.config.constants import get_available_vlm_models
 from src.core.memory_governor import MemoryGovernor
 from src.engines.local_ai_engine import (
     VLMSession,
-    strip_thinking_content,
-    strip_markdown_fences,
     resolve_mmproj_path,
 )
 
@@ -120,14 +117,14 @@ def run_benchmark_configuration(
     """Executa a inferência e coleta métricas de desempenho e acurácia para uma configuração."""
     logger.info(f"--- Iniciando teste: {name} ---")
 
-    m_file = Path(model_path)
-    p_file = Path(mmproj_path)
-    if not m_file.is_file() or not p_file.is_file():
+    m_file = Path(model_path) if model_path else None
+    p_file = Path(mmproj_path) if mmproj_path else None
+    if m_file is None or p_file is None or not m_file.is_file() or not p_file.is_file():
         logger.warning(f"Arquivos do modelo ausentes para {name}: {m_file} ou {p_file}")
         return {
             "name": name,
             "status": "SKIP",
-            "reason": f"Arquivos GGUF ausentes: {m_file.name} / {p_file.name}",
+            "reason": f"Arquivos GGUF ausentes: {m_file.name if m_file else None} / {p_file.name if p_file else None}",
         }
 
     rss_init = MemoryGovernor.get_current_rss_mb()
@@ -204,7 +201,11 @@ def run_all_benchmarks() -> List[Dict[str, Any]]:
 
     configs: List[Dict[str, Any]] = []
     for label, rel_path in discovered:
-        mmproj = str(resolve_mmproj_path(rel_path))
+        resolved_mmproj = resolve_mmproj_path(rel_path)
+        if resolved_mmproj is None:
+            logger.warning(f"Projetor mmproj não localizado para {rel_path}; pulando configuração.")
+            continue
+        mmproj = str(resolved_mmproj)
         configs.append(
             {
                 "name": f"{label} (Non-Thinking)",
@@ -284,10 +285,11 @@ def main():
             print(r.get("transcription", ""))
             print("-" * 50)
 
-    # Grava relatório JSON
+    # Grava relatório JSON atomicamente
+    from src.utils.atomic_io import write_text_atomic
     out_file = ROOT_DIR / "scripts" / "benchmark_results.json"
     out_file.parent.mkdir(parents=True, exist_ok=True)
-    out_file.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
+    write_text_atomic(out_file, json.dumps(results, indent=2, ensure_ascii=False))
     logger.info(f"Resultados completos salvos em: {out_file}")
 
 

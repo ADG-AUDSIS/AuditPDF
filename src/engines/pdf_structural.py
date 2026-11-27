@@ -6,6 +6,7 @@ em alta performance para os componentes de visualização e workers de IA.
 AuditPDF - CGM-Rio.
 """
 import io
+import math
 import os
 import threading
 import pymupdf as fitz
@@ -14,10 +15,11 @@ from collections import OrderedDict
 from enum import Enum
 from typing import Dict, Optional, Any, List, Tuple
 from pathlib import Path
-from PySide6.QtGui import QPixmap, QImage
+from PySide6.QtGui import QImage
 
-from src.utils.image_helpers import pixmap_to_qpixmap, pixmap_to_qimage
-from src.config.constants import DEFAULT_THUMBNAIL_DPI, MAX_RENDER_PIXELS, is_image_file
+from src.utils.image_helpers import pixmap_to_qimage
+from src.config.constants import BATCH_SIZE, DEFAULT_THUMBNAIL_DPI, MAX_RENDER_PIXELS, is_image_file
+from src.core.memory_governor import MemoryGovernor
 
 logger = logging.getLogger("AuditPDF.PDFStructural")
 
@@ -35,16 +37,18 @@ class PDFStructuralEngine:
     """Operações estruturais de alta performance na árvore de objetos de documentos PDF."""
 
     _SESSION_PASSWORDS: Dict[str, str] = {}
+    _SESSION_PASSWORDS_LOCK = threading.RLock()
     _IMAGE_PDF_CACHE: "OrderedDict[Tuple[str, int, int], bytes]" = OrderedDict()
     _IMAGE_PDF_CACHE_MAX = 4
+    _IMAGE_PDF_CACHE_MAX_BYTES = 64 * 1024 * 1024
     _IMAGE_PDF_CACHE_LOCK = threading.Lock()
 
     @staticmethod
     def _normalize_path_key(file_path: str) -> str:
         try:
-            return str(Path(file_path).resolve())
+            return os.path.normcase(str(Path(file_path).resolve()))
         except Exception:
-            return str(file_path)
+            return os.path.normcase(str(file_path))
 
     @classmethod
     def register_session_password(cls, file_path: str, password: Optional[str]) -> None:
@@ -52,22 +56,23 @@ class PDFStructuralEngine:
         if not file_path:
             return
         key = cls._normalize_path_key(file_path)
-        if password:
-            cls._SESSION_PASSWORDS[key] = password
-        else:
-            cls._SESSION_PASSWORDS.pop(key, None)
+        with cls._SESSION_PASSWORDS_LOCK:
+            if password:
+                cls._SESSION_PASSWORDS[key] = password
+            else:
+                cls._SESSION_PASSWORDS.pop(key, None)
 
     @classmethod
     def clear_session_passwords(cls) -> None:
         """Limpa todas as senhas de sessão armazenadas em memória."""
-        cls._SESSION_PASSWORDS.clear()
+        with cls._SESSION_PASSWORDS_LOCK:
+            cls._SESSION_PASSWORDS.clear()
 
-    @staticmethod
-    def _atomic_save_closed_source(tmp_path: Path, final_path: Path) -> str:
-        """Substitui atomicamente o arquivo de destino após fechamento dos descritores MuPDF."""
-        final_path.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(str(tmp_path), str(final_path))
-        return str(final_path)
+    @classmethod
+    def clear_image_cache(cls) -> None:
+        """Limpa o cache LRU de imagens convertidas em PDF."""
+        with cls._IMAGE_PDF_CACHE_LOCK:
+            cls._IMAGE_PDF_CACHE.clear()
 
     @staticmethod
     def _build_pdf_bytes_with_pillow(file_path: Path) -> bytes:
@@ -80,9 +85,13 @@ class PDFStructuralEngine:
         Image.MAX_IMAGE_PIXELS = 50_000_000
 
         pdf_doc = fitz.open()
+        max_frames = 500
         try:
             with Image.open(file_path) as img:
-                for frame in ImageSequence.Iterator(img):
+                for idx, frame in enumerate(ImageSequence.Iterator(img)):
+                    if idx >= max_frames:
+                        logger.warning(f"Imagem multipágina excedeu {max_frames} quadros; truncando leitura.")
+                        break
                     frame_copy = frame.copy()
                     frame_norm = ImageOps.exif_transpose(frame_copy)
 
@@ -110,17 +119,20 @@ class PDFStructuralEngine:
                         rgb_img = rgb_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
 
                     dpi_info = frame.info.get("dpi")
-                    if (
-                        isinstance(dpi_info, tuple)
-                        and len(dpi_info) == 2
-                        and dpi_info[0]
-                        and dpi_info[1]
-                        and float(dpi_info[0]) >= 36.0
-                        and float(dpi_info[1]) >= 36.0
-                    ):
-                        dpi_x, dpi_y = float(dpi_info[0]), float(dpi_info[1])
-                    else:
-                        dpi_x, dpi_y = 96.0, 96.0
+                    dpi_x, dpi_y = 96.0, 96.0
+                    if isinstance(dpi_info, (tuple, list)) and len(dpi_info) >= 2:
+                        try:
+                            cand_x = float(dpi_info[0])
+                            cand_y = float(dpi_info[1])
+                            if (
+                                math.isfinite(cand_x)
+                                and math.isfinite(cand_y)
+                                and 36.0 <= cand_x <= 2400.0
+                                and 36.0 <= cand_y <= 2400.0
+                            ):
+                                dpi_x, dpi_y = cand_x, cand_y
+                        except (TypeError, ValueError, ZeroDivisionError):
+                            pass
 
                     w_pt = max(1.0, rgb_img.width * 72.0 / dpi_x)
                     h_pt = max(1.0, rgb_img.height * 72.0 / dpi_y)
@@ -159,7 +171,7 @@ class PDFStructuralEngine:
         Image.MAX_IMAGE_PIXELS = 50_000_000
 
         with Image.open(file_path) as img:
-            img.load()
+            img_w, img_h = img.size
             exif = img.getexif()
             orientation = exif.get(274, 1) if exif else 1
             is_webp = (
@@ -167,7 +179,8 @@ class PDFStructuralEngine:
                 or str(getattr(img, "format", "")).upper() == "WEBP"
             )
 
-        if is_webp or orientation != 1:
+        oversized_px = (img_w * img_h) > MAX_RENDER_PIXELS
+        if is_webp or orientation != 1 or oversized_px:
             pdf_bytes = cls._build_pdf_bytes_with_pillow(file_path)
         else:
             try:
@@ -181,12 +194,17 @@ class PDFStructuralEngine:
                 )
                 pdf_bytes = cls._build_pdf_bytes_with_pillow(file_path)
 
-        if cache_key is not None and pdf_bytes:
+        if cache_key is not None and pdf_bytes and len(pdf_bytes) <= cls._IMAGE_PDF_CACHE_MAX_BYTES:
             with cls._IMAGE_PDF_CACHE_LOCK:
                 cls._IMAGE_PDF_CACHE[cache_key] = pdf_bytes
                 cls._IMAGE_PDF_CACHE.move_to_end(cache_key)
-                while len(cls._IMAGE_PDF_CACHE) > cls._IMAGE_PDF_CACHE_MAX:
-                    cls._IMAGE_PDF_CACHE.popitem(last=False)
+                total_bytes = sum(len(v) for v in cls._IMAGE_PDF_CACHE.values())
+                while (
+                    len(cls._IMAGE_PDF_CACHE) > cls._IMAGE_PDF_CACHE_MAX
+                    or total_bytes > cls._IMAGE_PDF_CACHE_MAX_BYTES
+                ) and cls._IMAGE_PDF_CACHE:
+                    _, popped = cls._IMAGE_PDF_CACHE.popitem(last=False)
+                    total_bytes -= len(popped)
 
         return pdf_bytes
 
@@ -206,6 +224,10 @@ class PDFStructuralEngine:
         doc = fitz.open(str(file_path))
         if not doc.is_pdf:
             try:
+                if len(doc) > 200:
+                    raise ValueError(
+                        f"Documento não-PDF excede limite seguro de conversão ({len(doc)} > 200 páginas)."
+                    )
                 pdf_bytes = doc.convert_to_pdf()
             finally:
                 doc.close()
@@ -214,19 +236,18 @@ class PDFStructuralEngine:
         if doc.needs_pass:
             effective_pwd = password
             if effective_pwd is None:
-                effective_pwd = cls._SESSION_PASSWORDS.get(cls._normalize_path_key(file_path))
-            if effective_pwd:
-                doc.authenticate(effective_pwd)
+                with cls._SESSION_PASSWORDS_LOCK:
+                    effective_pwd = cls._SESSION_PASSWORDS.get(cls._normalize_path_key(file_path))
+            if not effective_pwd or doc.authenticate(effective_pwd) <= 0:
+                doc.close()
+                raise PermissionError("Documento protegido por senha.")
         return doc
 
     @staticmethod
-    def validate_pdf_access(
-        file_path: str, password: Optional[str] = None
-    ) -> Tuple[PdfAccessStatus, Dict[str, Any]]:
-        """
-        Valida a integridade física, encriptação e permissões de acesso ao PDF ou imagem via MuPDF.
-        Levanta FileNotFoundError se o caminho não existir fisicamente.
-        """
+    def _inspect_pdf_document(
+        file_path: str, password: Optional[str] = None, keep_open: bool = False
+    ) -> Tuple[PdfAccessStatus, Dict[str, Any], Optional[fitz.Document]]:
+        """Valida integridade/permissões em abertura única, mantendo doc aberto se keep_open=True."""
         p = Path(file_path)
         if not p.is_file():
             raise FileNotFoundError(f"Arquivo não encontrado: {file_path}")
@@ -239,67 +260,92 @@ class PDFStructuralEngine:
                 else fitz.open(str(p))
             )
         except Exception as e:
-            return (PdfAccessStatus.CORRUPTED, {"error": str(e)})
+            return (PdfAccessStatus.CORRUPTED, {"error": str(e)}, None)
 
+        close_doc = True
         try:
-            # 1. Checagem de proteção por senha
+            was_encrypted = bool(getattr(doc, "is_encrypted", False) or doc.needs_pass)
             if doc.needs_pass:
-                if password:
-                    auth_result = doc.authenticate(password)
+                effective_pwd = password
+                if effective_pwd is None:
+                    with PDFStructuralEngine._SESSION_PASSWORDS_LOCK:
+                        effective_pwd = PDFStructuralEngine._SESSION_PASSWORDS.get(
+                            PDFStructuralEngine._normalize_path_key(str(p))
+                        )
+                if effective_pwd:
+                    auth_result = doc.authenticate(effective_pwd)
                     if auth_result <= 0:
                         return (
                             PdfAccessStatus.PASSWORD_REQUIRED,
                             {"needs_auth": True, "auth_failed": True},
+                            None,
                         )
                 else:
                     return (
                         PdfAccessStatus.PASSWORD_REQUIRED,
                         {"needs_auth": True},
+                        None,
                     )
 
-            # 2. Checagem de documento sem páginas
             if len(doc) == 0:
-                return (PdfAccessStatus.EMPTY_DOCUMENT, {"page_count": 0})
+                return (PdfAccessStatus.EMPTY_DOCUMENT, {"page_count": 0}, None)
 
-            # 3. Checagem de encriptação / restrições de permissões
-            if doc.is_encrypted:
+            if was_encrypted or doc.is_encrypted:
+                perms = int(getattr(doc, "permissions", 0) or 0)
+                required_mask = getattr(fitz, "PDF_PERM_COPY", 0) | getattr(fitz, "PDF_PERM_PRINT", 0)
+                is_restricted = (perms & required_mask) == 0 if required_mask else (perms == 0)
                 status = (
                     PdfAccessStatus.RESTRICTED_PERMISSIONS
-                    if not doc.permissions
+                    if is_restricted
                     else PdfAccessStatus.OK
                 )
-                return (
-                    status,
-                    {
-                        "is_encrypted": True,
-                        "permissions": doc.permissions,
-                        "page_count": len(doc),
-                        "is_repaired": getattr(doc, "is_repaired", False),
-                        "is_image": is_img,
-                    },
-                )
-
-            # 4. Documento íntegro e desbloqueado
-            return (
-                PdfAccessStatus.OK,
-                {
+                details = {
+                    "is_encrypted": True,
+                    "permissions": perms,
                     "page_count": len(doc),
                     "is_repaired": getattr(doc, "is_repaired", False),
                     "is_image": is_img,
-                },
-            )
+                }
+            else:
+                status = PdfAccessStatus.OK
+                details = {
+                    "page_count": len(doc),
+                    "is_repaired": getattr(doc, "is_repaired", False),
+                    "is_image": is_img,
+                }
+
+            if keep_open:
+                close_doc = False
+                return (status, details, doc)
+            return (status, details, None)
         except Exception as e:
-            return (PdfAccessStatus.CORRUPTED, {"error": str(e)})
+            return (PdfAccessStatus.CORRUPTED, {"error": str(e)}, None)
         finally:
-            try:
-                doc.close()
-            except Exception:
-                pass
+            if close_doc:
+                try:
+                    doc.close()
+                except Exception:
+                    pass
+
+    @staticmethod
+    def validate_pdf_access(
+        file_path: str, password: Optional[str] = None
+    ) -> Tuple[PdfAccessStatus, Dict[str, Any]]:
+        """
+        Valida a integridade física, encriptação e permissões de acesso ao PDF ou imagem via MuPDF.
+        Levanta FileNotFoundError se o caminho não existir fisicamente.
+        """
+        status, details, _ = PDFStructuralEngine._inspect_pdf_document(
+            file_path, password=password, keep_open=False
+        )
+        return status, details
 
     @staticmethod
     def get_document_info(file_path: str, password: Optional[str] = None) -> Dict[str, Any]:
-        """Extrai metadados essenciais de um documento PDF ou imagem validando previamente seu acesso."""
-        status, details = PDFStructuralEngine.validate_pdf_access(file_path, password=password)
+        """Extrai metadados essenciais de um documento PDF ou imagem em abertura única."""
+        status, details, doc = PDFStructuralEngine._inspect_pdf_document(
+            file_path, password=password, keep_open=True
+        )
         if status == PdfAccessStatus.CORRUPTED:
             raise ValueError(f"Documento corrompido ou ilegível: {details.get('error', 'desconhecido')}")
         if status == PdfAccessStatus.PASSWORD_REQUIRED:
@@ -308,25 +354,35 @@ class PDFStructuralEngine:
             raise ValueError("Documento PDF está vazio (0 páginas).")
 
         p = Path(file_path)
-        with PDFStructuralEngine.open_document_as_pdf(str(p), password=password) as doc:
+        size_bytes = p.stat().st_size
+        assert doc is not None
+        try:
             return {
                 "file_name": p.name,
                 "file_path": str(p),
                 "page_count": len(doc),
-                "file_size_bytes": p.stat().st_size,
-                "file_size_mb": round(p.stat().st_size / (1024 * 1024), 2),
-                "is_encrypted": doc.is_encrypted,
+                "file_size_bytes": size_bytes,
+                "file_size_mb": round(size_bytes / (1024 * 1024), 2),
+                "is_encrypted": bool(doc.is_encrypted or details.get("is_encrypted", False)),
                 "access_status": status.value,
                 "metadata": doc.metadata or {},
             }
+        finally:
+            try:
+                doc.close()
+            except Exception:
+                pass
 
     @staticmethod
     def _safe_zoom_matrix(page: fitz.Page, zoom: float) -> fitz.Matrix:
         """Limita o fator de zoom para impedir estouro de RAM em folhas de dimensões gigantes."""
-        import math
         from src.engines.ocr.preprocess import MAX_RENDER_PIXELS, clamp_safe_dpi
 
-        req_zoom = max(0.1, float(zoom))
+        try:
+            raw_z = float(zoom)
+        except (TypeError, ValueError):
+            raw_z = 1.0
+        req_zoom = max(0.1, raw_z) if math.isfinite(raw_z) else 1.0
         req_dpi = max(1, int(round(req_zoom * 72.0)))
         safe_dpi = clamp_safe_dpi(page.rect, req_dpi)
         eff_zoom = min(req_zoom, safe_dpi / 72.0)
@@ -340,14 +396,12 @@ class PDFStructuralEngine:
     @staticmethod
     def render_thumbnail_from_doc(doc: fitz.Document, page_number: int, dpi: int = DEFAULT_THUMBNAIL_DPI) -> QImage:
         """Renderiza miniatura de página a partir de documento pré-aberto (alta performance em loops)."""
-        from src.engines.ocr.preprocess import clamp_safe_dpi
-
         idx = page_number - 1
         if idx < 0 or idx >= len(doc):
             raise IndexError(f"Página {page_number} fora do intervalo (1 a {len(doc)})")
         page = doc[idx]
-        safe_dpi = clamp_safe_dpi(page.rect, dpi)
-        pix = page.get_pixmap(dpi=safe_dpi, colorspace=fitz.csRGB, alpha=False)
+        mat = PDFStructuralEngine._safe_zoom_matrix(page, float(dpi) / 72.0)
+        pix = page.get_pixmap(matrix=mat, colorspace=fitz.csRGB, alpha=False)
         return pixmap_to_qimage(pix)
 
     @staticmethod
@@ -355,12 +409,6 @@ class PDFStructuralEngine:
         """Renderiza miniatura de página em 72 DPI como QImage (100% thread-safe para workers)."""
         with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
             return PDFStructuralEngine.render_thumbnail_from_doc(doc, page_number, dpi=dpi)
-
-    @staticmethod
-    def render_thumbnail(file_path: str, page_number: int, dpi: int = DEFAULT_THUMBNAIL_DPI) -> QPixmap:
-        """Renderiza miniatura de página em 72 DPI para o grid."""
-        qimg = PDFStructuralEngine.render_thumbnail_qimage(file_path, page_number, dpi=dpi)
-        return QPixmap.fromImage(qimg)
 
     @staticmethod
     def render_page_qimage_from_doc(doc: fitz.Document, page_number: int, zoom: float = 1.0) -> QImage:
@@ -380,19 +428,18 @@ class PDFStructuralEngine:
             return PDFStructuralEngine.render_page_qimage_from_doc(doc, page_number, zoom=zoom)
 
     @staticmethod
-    def render_page(file_path: str, page_number: int, zoom: float = 1.0) -> QPixmap:
-        """Renderiza página para o palco A4 central com fator de zoom."""
-        qimg = PDFStructuralEngine.render_page_qimage(file_path, page_number, zoom=zoom)
-        return QPixmap.fromImage(qimg)
-
-    @staticmethod
     def extract_text(file_path: str, page_number: Optional[int] = None) -> str:
         """Extrai texto bruto da página selecionada ou do documento integral."""
         with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
             if page_number is not None:
                 idx = page_number - 1
                 return doc[idx].get_text() if 0 <= idx < len(doc) else ""
-            return "\n--- PÁGINA ---\n".join([page.get_text() for page in doc])
+            chunks: List[str] = []
+            for idx, page in enumerate(doc, start=1):
+                chunks.append(page.get_text())
+                if idx % BATCH_SIZE == 0:
+                    MemoryGovernor.enforce_clean_cycle()
+            return "\n--- PÁGINA ---\n".join(chunks)
 
     @staticmethod
     def extract_page_words_from_doc(doc: fitz.Document, page_number: int) -> List[Dict[str, Any]]:
@@ -434,18 +481,25 @@ class PDFStructuralEngine:
             ]
 
     @staticmethod
-    def search_document_text(file_path: str, query: str) -> List[Dict[str, Any]]:
+    def search_document_text(
+        file_path: str, query: str, max_results: Optional[int] = 5000
+    ) -> List[Dict[str, Any]]:
         """Busca ocorrências de texto em todo o documento, retornando página e bounding box de cada uma."""
         if not query or not query.strip():
             return []
         results: List[Dict[str, Any]] = []
+        term = query.strip()
         with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
             for idx, page in enumerate(doc):
-                rects = page.search_for(query.strip())
+                rects = page.search_for(term)
                 for r in rects:
                     if r.width > 0 and r.height > 0:
                         results.append({
                             "page_number": idx + 1,
                             "bbox": (float(r.x0), float(r.y0), float(r.x1), float(r.y1)),
                         })
+                        if max_results is not None and len(results) >= max_results:
+                            return results
+                if (idx + 1) % BATCH_SIZE == 0:
+                    MemoryGovernor.enforce_clean_cycle()
         return results

@@ -14,10 +14,10 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
-import cv2
 import numpy as np
 
-from src.engines.ocr.models import BBox, OcrBlock
+from src.engines.ocr.models import OcrBlock
+from src.engines.ocr.preprocess import has_meaningful_ink
 from src.utils.formatters import unwrap_markdown_fences
 
 logger = logging.getLogger("AuditPDF.OCR.Guards")
@@ -46,13 +46,15 @@ def truncate_repetition_loops(text: str, max_repeats: int = 4) -> Tuple[str, boo
     """
     Identifica e elimina laços de repetição degenerados comuns em saídas de modelos VLM pequenos:
     - Trunca repetições consecutivas de um mesmo caractere excedentes a 12 ocorrências.
-    - Trunca sequências consecutivas repetidas de n-gramas de 1 a 5 tokens excedentes a max_repeats.
+    - Trunca sequências consecutivas repetidas de n-gramas de 1 a 12 tokens excedentes a max_repeats,
+      preservando quebras de linha.
 
     Retorna uma tupla contendo (texto_higienizado, foi_truncado).
     """
     if not text:
         return ("", False)
 
+    eff_max_repeats = max(1, int(max_repeats))
     was_truncated = False
 
     # 1. Trunca repetições degeneradas de um mesmo caractere (> 12 ocorrências seguidas)
@@ -63,48 +65,54 @@ def truncate_repetition_loops(text: str, max_repeats: int = 4) -> Tuple[str, boo
 
     cleaned = re.sub(r"(.)\1{12,}", _char_sub, text)
 
-    # 2. Trunca laços de repetição de n-gramas de palavras (comprimentos de 5 descendo até 1)
-    tokens = cleaned.split()
-    if len(tokens) <= max_repeats:
-        return (cleaned, was_truncated)
-
-    tokens_modified = False
-    for L in (5, 4, 3, 2, 1):
-        i = 0
-        while i + L <= len(tokens):
-            pattern = tokens[i : i + L]
-            pattern_lower = [t.lower() for t in pattern]
-
-            # Contabiliza ocorrências consecutivas do mesmo padrão L-grama
-            repeats = 1
-            while i + (repeats + 1) * L <= len(tokens):
-                candidate = tokens[i + repeats * L : i + (repeats + 1) * L]
-                if [t.lower() for t in candidate] == pattern_lower:
-                    repeats += 1
+    def _dedup_seq(items: list[str]) -> list[str]:
+        nonlocal was_truncated
+        if len(items) <= eff_max_repeats:
+            return items
+        seq = list(items)
+        for L in range(min(12, len(seq) // 2), 0, -1):
+            i = 0
+            while i + L <= len(seq):
+                pattern_lower = [t.lower() for t in seq[i : i + L]]
+                repeats = 1
+                while i + (repeats + 1) * L <= len(seq):
+                    candidate = seq[i + repeats * L : i + (repeats + 1) * L]
+                    if [t.lower() for t in candidate] == pattern_lower:
+                        repeats += 1
+                    else:
+                        break
+                if repeats > eff_max_repeats:
+                    keep_end = i + eff_max_repeats * L
+                    discard_end = i + repeats * L
+                    seq = seq[:keep_end] + seq[discard_end:]
+                    was_truncated = True
+                    i = keep_end
                 else:
-                    break
+                    i += 1
+        return seq
 
-            if repeats > max_repeats:
-                # Mantém no máximo max_repeats ocorrências do bloco e elimina o excesso
-                keep_end = i + max_repeats * L
-                discard_end = i + repeats * L
-                tokens = tokens[:keep_end] + tokens[discard_end:]
-                tokens_modified = True
-                was_truncated = True
-                i = keep_end
-            else:
-                i += 1
+    # 2. Trunca laços por linha preservando quebras de linha, e depois linhas inteiras repetidas
+    lines = cleaned.splitlines()
+    had_trailing_nl = cleaned.endswith("\n")
+    out_lines: list[str] = []
+    for ln in lines:
+        toks = ln.split()
+        deduped_toks = _dedup_seq(toks)
+        out_lines.append(" ".join(deduped_toks))
 
-    if tokens_modified:
-        cleaned = " ".join(tokens)
+    if len(out_lines) > eff_max_repeats:
+        out_lines = _dedup_seq(out_lines)
 
-    return (cleaned, was_truncated)
+    cleaned_out = "\n".join(out_lines)
+    if had_trailing_nl and cleaned_out:
+        cleaned_out += "\n"
+    return (cleaned_out, was_truncated)
 
 
 def compute_text_similarity(text_a: str, text_b: str) -> float:
     """
     Calcula a similaridade difflib normalizada entre duas strings:
-    - Aplica normalização NFKC, caixa baixa e colapso de espaços múltiplos.
+    - Remove acentos diacríticos (NFKD), aplica caixa baixa e colapsa espaços.
     - Retorna a métrica de proximidade textual no intervalo [0.0, 1.0].
     """
     if not text_a and not text_b:
@@ -112,8 +120,13 @@ def compute_text_similarity(text_a: str, text_b: str) -> float:
     if not text_a or not text_b:
         return 0.0
 
-    norm_a = " ".join(unicodedata.normalize("NFKC", text_a).lower().split())
-    norm_b = " ".join(unicodedata.normalize("NFKC", text_b).lower().split())
+    def _norm(s: str) -> str:
+        nfkd = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", s))
+        no_acc = "".join(ch for ch in nfkd if unicodedata.category(ch) != "Mn")
+        return " ".join(no_acc.lower().split())
+
+    norm_a = _norm(text_a)
+    norm_b = _norm(text_b)
 
     if norm_a == norm_b:
         return 1.0
@@ -134,8 +147,6 @@ def validate_orphan_region_ink(
         return (False, 0.0, "empty_image_crop")
 
     try:
-        from src.engines.ocr.preprocess import has_meaningful_ink
-
         is_valid, ink_ratio = has_meaningful_ink(crop_bgr, min_ink_ratio=min_ink_ratio)
         if is_valid:
             return (True, ink_ratio, "valid_ink")
@@ -145,15 +156,20 @@ def validate_orphan_region_ink(
         return (False, 0.0, f"error_processing_ink: {e}")
 
 
-def evaluate_vlm_block_transcription(block: OcrBlock, vlm_text: str) -> GuardResult:
+def evaluate_vlm_block_transcription(
+    block: OcrBlock,
+    vlm_text: str,
+    trust_vlm: bool = False,
+) -> GuardResult:
     """
     Audita a saída transcrita pelo VLM contra o bloco de OCR original:
     1. Higieniza blocos e cercas markdown. Se o texto resultante for vazio ou
-       declarar explicitamente '[ilegível]' enquanto o Tesseract possuía leitura prévia
-       com confiança >= 60.0, rejeita a substituição mantendo o texto do Tesseract.
-    2. Aplica truncamento determinístico de laços repetitivos degenerados.
-    3. Se o bloco for órfão (is_orphan ou sem palavras no Tesseract), aceita a saída higienizada.
-    4. Para blocos com texto Tesseract prévio:
+       declarar explicitamente '[ilegível]' (independentemente da confiança do Tesseract),
+       rejeita incondicionalmente a substituição mantendo o texto do Tesseract.
+    2. Rejeita recusas conversacionais do VLM e aplica truncamento determinístico de laços repetitivos.
+    3. Se o bloco for órfão, manuscrito/assinatura ou se trust_vlm=True (modo ACCURATE),
+       aceita a saída higienizada sem deixar rascunhos ruidosos do Tesseract vetarem o VLM.
+    4. Para blocos impressos/carimbos padrão no modo HYBRID com texto Tesseract prévio:
        - Guarda de comprimento: se tess_len >= 10, razão de comprimento fora de [0.4, 2.5]
          e confiança do Tesseract >= 55.0, rejeita (rejected_length_ratio).
        - Guarda de divergência: se bloco impresso com confiança >= 70.0 e similaridade < 0.35,
@@ -165,18 +181,18 @@ def evaluate_vlm_block_transcription(block: OcrBlock, vlm_text: str) -> GuardRes
 
     tess_text = block.text.strip() if getattr(block, "text", None) else ""
     mean_conf = float(getattr(block, "mean_confidence", 0.0))
+    label = getattr(block, "label", "impresso")
+    is_handwritten = label in ("manuscrito", "assinatura", "handwriting", "signature")
     is_orphan = bool(
         getattr(block, "is_orphan", False)
         or not getattr(block, "words", None)
-        or (
-            getattr(block, "label", "impresso") in ("manuscrito", "assinatura")
-            and mean_conf < 65.0
-        )
+        or is_handwritten
     )
 
+    norm_illegible = re.sub(r"[\[\]\(\)\.\!\s,:;\-_/]+", "", cleaned_vlm.lower())
     is_illegible_or_empty = (
         not cleaned_vlm
-        or cleaned_vlm.lower() in {"[ilegível]", "[ilegivel]", "ilegível", "ilegivel", "[illegible]", "illegible"}
+        or norm_illegible in {"ilegivel", "ilegível", "illegible", "indecifravel", "indecifrável"}
     )
 
     # Rejeição imediata e incondicional se o VLM produziu saída vazia ou declarou '[ilegível]',
@@ -190,23 +206,64 @@ def evaluate_vlm_block_transcription(block: OcrBlock, vlm_text: str) -> GuardRes
             length_ratio=0.0,
         )
 
+    lower_vlm = cleaned_vlm.lower()
+    _refusal_phrases = (
+        "não consigo ler",
+        "nao consigo ler",
+        "não é possível ler",
+        "nao e possivel ler",
+        "não é possível transcrever",
+        "nao e possivel transcrever",
+        "i cannot transcribe",
+        "cannot read this",
+        "unable to transcribe",
+        "como modelo de ia",
+        "as an ai",
+        "desculpe, não",
+        "desculpe, nao",
+        "i'm sorry",
+    )
+    if len(cleaned_vlm) <= 220 and any(ph in lower_vlm for ph in _refusal_phrases):
+        return GuardResult(
+            accepted=False,
+            final_text=tess_text,
+            reason="rejected_conversational_refusal",
+            similarity=0.0,
+            length_ratio=0.0,
+        )
+
     # 2. Poda de laços repetitivos degenerados
     cleaned_vlm, was_truncated = truncate_repetition_loops(cleaned_vlm)
 
-    # 3. Tratamento de blocos órfãos (manuscritos, carimbos sem palavras do Tesseract)
-    if is_orphan:
-        reason = "accepted_orphan_truncated" if was_truncated else "accepted_orphan"
+    # 3. Tratamento de blocos órfãos, manuscritos/assinaturas ou modo de prioridade ao VLM
+    if is_orphan or trust_vlm:
+        length_ratio = len(cleaned_vlm) / float(max(1, len(tess_text))) if tess_text else 1.0
+        similarity = compute_text_similarity(tess_text, cleaned_vlm) if tess_text else 1.0
+        if is_orphan:
+            reason = "accepted_orphan_truncated" if was_truncated else "accepted_orphan"
+        else:
+            reason = "truncated_repetition_loop" if was_truncated else "accepted_trust_vlm"
         return GuardResult(
             accepted=True,
             final_text=cleaned_vlm,
             reason=reason,
-            similarity=1.0,
-            length_ratio=1.0,
+            similarity=similarity,
+            length_ratio=length_ratio,
         )
 
     # 4. Avaliação contra leitura prévia do Tesseract
     length_ratio = len(cleaned_vlm) / float(max(1, len(tess_text)))
     similarity = compute_text_similarity(tess_text, cleaned_vlm)
+
+    # Guarda contra alucinação longa em bloco curto confiável (< 10 chars)
+    if len(tess_text) < 10 and mean_conf >= 75.0 and len(cleaned_vlm) > max(24, 4 * len(tess_text)) and similarity < 0.20:
+        return GuardResult(
+            accepted=False,
+            final_text=tess_text,
+            reason="rejected_short_block_expansion",
+            similarity=similarity,
+            length_ratio=length_ratio,
+        )
 
     # Guarda de comprimento desproporcional
     if (
@@ -222,9 +279,11 @@ def evaluate_vlm_block_transcription(block: OcrBlock, vlm_text: str) -> GuardRes
             length_ratio=length_ratio,
         )
 
-    # Guarda de divergência semântica em bloco impresso de alta confiança
+    # Guarda de divergência semântica em bloco impresso ou carimbo de alta confiança
     label = getattr(block, "label", "impresso")
-    if label == "impresso" and mean_conf >= 70.0 and similarity < 0.35:
+    if (label == "impresso" and mean_conf >= 70.0 and similarity < 0.35) or (
+        label == "carimbo" and mean_conf >= 75.0 and similarity < 0.25
+    ):
         return GuardResult(
             accepted=False,
             final_text=tess_text,

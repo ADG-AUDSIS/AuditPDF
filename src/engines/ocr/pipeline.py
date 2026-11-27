@@ -7,8 +7,11 @@ AuditPDF - Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
 from __future__ import annotations
 
+import hashlib
+import inspect
 import logging
 import os
+import re
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
@@ -27,25 +30,21 @@ from src.db.repository import get_active_prompt_rules
 from src.utils.atomic_io import write_text_atomic
 from src.utils.hasher import compute_file_sha256
 from src.engines.ocr.aligner import (
-    align_vlm_to_tesseract_block,
-    layout_orphan_block_lines,
+    align_full_page_vlm_with_anchors,
     validate_and_align,
 )
-from src.engines.ocr.guards import evaluate_vlm_block_transcription
 from src.engines.ocr.models import (
-    BBox,
     OcrBlock,
     OcrMode,
     PageResult,
     VlmProtocol,
     VlmRegion,
 )
-from src.engines.ocr.preprocess import detect_unmapped_ink_regions, prepare_page
-from src.engines.ocr.region_router import (
-    merge_vlm_regions_with_tesseract_blocks,
-    select_blocks_for_vlm,
-    should_route_block_to_vlm,
+from src.engines.ocr.preprocess import (
+    detect_unmapped_ink_regions,
+    prepare_page,
 )
+from src.engines.ocr.region_router import merge_vlm_regions_with_tesseract_blocks
 from src.engines.ocr.tesseract_layout import extract_tesseract_layout
 from src.engines.ocr.text_layer import (
     apply_pdfa2b_metadata,
@@ -55,6 +54,89 @@ from src.engines.ocr.text_layer import (
 )
 
 logger = logging.getLogger("AuditPDF.OCR.Pipeline")
+
+# Regras voltadas exclusivamente à transcrição documental em Markdown (local-ai),
+# omitidas no OCR pesquisável para jamais suprimir cabeçalhos/linhas nem alterar hierarquia.
+OCR_EXCLUDED_RULE_CODES = frozenset({"STRIP_HEADERS", "CONSOLIDATE_MD"})
+
+
+def _should_transcribe_full_page_with_vlm(
+    blocks: List[OcrBlock],
+    active_mode: OcrMode,
+) -> bool:
+    """
+    Determina se no modo Preciso (ACCURATE) a folha possui baixa cobertura confiável
+    do Tesseract (ex.: página manuscrita ou severamente degradada) e deve ser enviada
+    integralmente ao VLM em passada única, evitando fragmentação de recortes.
+    """
+    if active_mode != OcrMode.ACCURATE:
+        return False
+    if not blocks:
+        return True
+
+    all_words = [w for b in blocks for w in getattr(b, "words", [])]
+    if not all_words:
+        return True
+
+    solid_words = sum(
+        1
+        for w in all_words
+        if float(getattr(w, "confidence", 0.0)) >= 85.0
+        and len(re.sub(r"\W+", "", str(getattr(w, "text", "")))) >= 3
+    )
+    mean_page_conf = sum(float(getattr(w, "confidence", 0.0)) for w in all_words) / float(len(all_words))
+    return solid_words < 25 or mean_page_conf < 80.0
+
+
+def _merge_contiguous_handwriting_regions(regions: List[VlmRegion], dpi: int = 300) -> List[VlmRegion]:
+    """
+    Funde regiões de manuscrito/assinatura sobrepostas ou verticalmente contíguas na mesma
+    coluna para que parágrafos manuscritos sejam enviados inteiros ao VLM sem cortes de linha.
+    """
+    if len(regions) <= 1:
+        return list(regions)
+
+    dpi_scale = max(0.5, min(2.0, float(dpi) / 300.0))
+    max_v_gap = 42.0 * dpi_scale
+    merged = list(regions)
+    changed = True
+
+    while changed:
+        changed = False
+        for i in range(len(merged)):
+            r1 = merged[i]
+            if r1.label not in ("manuscrito", "assinatura"):
+                continue
+            for j in range(i + 1, len(merged)):
+                r2 = merged[j]
+                if r2.label not in ("manuscrito", "assinatura"):
+                    continue
+                iou = r1.bbox.iou(r2.bbox)
+                ix0 = max(r1.bbox.x0, r2.bbox.x0)
+                ix1 = min(r1.bbox.x1, r2.bbox.x1)
+                h_overlap = max(0.0, ix1 - ix0)
+                min_w = max(1.0, min(r1.bbox.width, r2.bbox.width))
+                v_gap = max(0.0, max(r1.bbox.y0, r2.bbox.y0) - min(r1.bbox.y1, r2.bbox.y1))
+
+                if iou > 0.05 or (h_overlap / min_w >= 0.35 and v_gap <= max_v_gap):
+                    new_lbl = "manuscrito" if "manuscrito" in (r1.label, r2.label) else r1.label
+                    merged[i] = VlmRegion(bbox=r1.bbox.union(r2.bbox), label=new_lbl)
+                    merged.pop(j)
+                    changed = True
+                    break
+            if changed:
+                break
+
+    return merged
+
+
+def _sanitize_err(exc: BaseException) -> str:
+    """Mascara credenciais e URLs sensíveis em mensagens de erro do VLM."""
+    try:
+        from src.engines.providers.api_provider import sanitize_error_message
+        return sanitize_error_message(str(exc))
+    except Exception:
+        return str(exc)
 
 
 class HybridOcrPipeline:
@@ -105,7 +187,7 @@ class HybridOcrPipeline:
         :param export_only_selected_pages: Se True, exporta no PDF final apenas as páginas selecionadas.
         """
         if isinstance(mode, str):
-            self.mode = OcrMode(mode.lower())
+            self.mode = OcrMode(mode.strip().lower())
         else:
             self.mode = mode
 
@@ -120,7 +202,8 @@ class HybridOcrPipeline:
         self.export_markdown = export_markdown
         self.acceleration = acceleration
         self.dpi = dpi
-        self.checkpoint_frequency = checkpoint_frequency or CHECKPOINT_FREQUENCY
+        raw_freq = CHECKPOINT_FREQUENCY if checkpoint_frequency is None else checkpoint_frequency
+        self.checkpoint_frequency = max(1, int(raw_freq))
         self.pages = pages
         self.export_only_selected_pages = export_only_selected_pages
         self.model_path = model_path
@@ -129,6 +212,7 @@ class HybridOcrPipeline:
         # Rastreabilidade de contingência e fallback de hardware
         self.fallback_triggered: bool = False
         self.fallback_reason: str = ""
+        self.effective_mode: OcrMode = self.mode
         self._progress_current: int = 0
         self._progress_total: int = 0
 
@@ -139,6 +223,7 @@ class HybridOcrPipeline:
         active_vlm: Optional[VlmProtocol],
         rules_prompt: str = "",
         worker=None,
+        effective_mode: Optional[OcrMode] = None,
     ) -> PageResult:
         """
         Processa individualmente uma única folha do documento PDF:
@@ -158,16 +243,36 @@ class HybridOcrPipeline:
         :param worker: Objeto de controle assíncrono para pausas e cancelamentos.
         :return: Resultado estruturado `PageResult`.
         """
+        active_mode = (
+            effective_mode
+            if effective_mode is not None
+            else (getattr(self, "_active_run_mode", None) or self.mode)
+        )
         # 1. Verificação de texto digital preexistente na folha
         raw_existing_text = page.get_text().strip()
         has_substantial_text = len(raw_existing_text) > 50
+        visible_native_rects: List[fitz.Rect] = []
 
         if self.force_ocr:
             # Remoção cirúrgica e estritamente lossless de camadas OCR invisíveis prévias
             strip_existing_invisible_ocr_text(page)
         else:
+            has_dominant_image = False
+            try:
+                page_area = max(1.0, float(page.rect.get_area()))
+                for img in page.get_images(full=True):
+                    for r in page.get_image_rects(img[0]):
+                        if (float(r.get_area()) / page_area) >= 0.25:
+                            has_dominant_image = True
+                            break
+                    if has_dominant_image:
+                        break
+            except Exception:
+                has_dominant_image = False
+
             # Se não estamos forçando novo OCR e a página já possui texto digital vetorial nativo
-            if has_substantial_text:
+            # (sem imagem escaneada dominante subjacente ou já amplamente transcrita)
+            if has_substantial_text and (not has_dominant_image or len(raw_existing_text) >= 400):
                 logger.info(
                     f"Folha {page_number}: Ignorada por já conter texto nativo vetorial "
                     f"({len(raw_existing_text)} caracteres)."
@@ -177,6 +282,22 @@ class HybridOcrPipeline:
                     skipped_existing_text=True,
                     markdown_text=raw_existing_text,
                 )
+            if raw_existing_text:
+                try:
+                    text_dict = page.get_text("dict")
+                    for blk in text_dict.get("blocks", []):
+                        for ln in blk.get("lines", []):
+                            for sp in ln.get("spans", []):
+                                if int(sp.get("flags", 0)) & 0:  # preserve check clarity
+                                    pass
+                                # Render mode 3 não aparece em dict flags em todas versões; usa palavras visíveis como referência
+                                bbox = sp.get("bbox")
+                                if bbox and len(bbox) == 4 and str(sp.get("text", "")).strip():
+                                    r = fitz.Rect(bbox)
+                                    if r.width > 0 and r.height > 0:
+                                        visible_native_rects.append(r)
+                except Exception:
+                    pass
 
         # 2. Renderização em alta definição e retificação geométrica (OSD e Deskew)
         prep = prepare_page(
@@ -185,6 +306,12 @@ class HybridOcrPipeline:
             auto_deskew=self.auto_deskew,
             enable_osd=self.enable_osd,
         )
+        if worker and worker.is_cancelled:
+            return PageResult(
+                page_number=page_number,
+                osd_rotation_deg=prep.osd_rotation_deg,
+                deskew_angle_deg=prep.deskew_angle_deg,
+            )
 
         # 3. Diagnóstico de folha em branco
         if prep.is_blank:
@@ -197,139 +324,295 @@ class HybridOcrPipeline:
             )
 
         # 4. Extração de layout e hierarquia geométrica de blocos via Tesseract 5
-        blocks: List[OcrBlock] = extract_tesseract_layout(prep.rgb, lang=self.lang)
+        # Desativa resgate CLAHE (--psm 6) quando o VLM está ativo para impedir fragmentação espúria de manuscritos
+        use_tess_rescue = active_vlm is None or active_mode == OcrMode.FAST
+        try:
+            tess_sig = inspect.signature(extract_tesseract_layout)
+            tess_params = tess_sig.parameters
+            supports_rescue_kw = (
+                "enable_rescue" in tess_params
+                or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in tess_params.values())
+            )
+            if supports_rescue_kw:
+                blocks: List[OcrBlock] = extract_tesseract_layout(
+                    prep.rgb, lang=self.lang, enable_rescue=use_tess_rescue
+                )
+            else:
+                blocks = extract_tesseract_layout(prep.rgb, lang=self.lang)
+        except TypeError:
+            blocks = extract_tesseract_layout(prep.rgb, lang=self.lang)
 
-        # 5. Roteamento inteligente e transcrição multimodal com VLM local
-        if active_vlm is not None and self.mode in (OcrMode.HYBRID, OcrMode.ACCURATE):
-            vlm_regions: List[VlmRegion] = []
-            if self.detect_handwriting:
-                if worker and worker.is_cancelled:
-                    return PageResult(
-                        page_number=page_number,
-                        osd_rotation_deg=prep.osd_rotation_deg,
-                        deskew_angle_deg=prep.deskew_angle_deg,
-                    )
-                if worker and hasattr(worker, "emit_progress"):
-                    worker.emit_progress(
-                        self._progress_current,
-                        max(1, self._progress_total or page_number),
-                        f"Folha {page_number}: analisando regiões visuais e manuscritos (VLM)...",
-                    )
-                try:
-                    vlm_regions = active_vlm.locate_regions(prep.rgb)
-                except Exception as exc_locate:
-                    logger.warning(
-                        f"Folha {page_number}: Erro ao localizar regiões via VLM ({exc_locate}). "
-                        "Prosseguindo apenas com os blocos mapeados pelo Tesseract."
-                    )
-                    vlm_regions = []
-
-                if worker and worker.is_cancelled:
-                    return PageResult(
-                        page_number=page_number,
-                        osd_rotation_deg=prep.osd_rotation_deg,
-                        deskew_angle_deg=prep.deskew_angle_deg,
-                    )
-
-                # Detecção morfológica de tinta não mapeada (manuscritos negligenciados pelo Tesseract)
-                try:
-                    ink_regions = detect_unmapped_ink_regions(prep.bgr, blocks)
-                    for ir in ink_regions:
-                        if not any(ir.bbox.iou(vr.bbox) >= 0.50 for vr in vlm_regions):
-                            vlm_regions.append(ir)
-                except Exception as exc_ink:
-                    logger.warning(
-                        f"Folha {page_number}: Erro na detecção morfológica de tinta ({exc_ink})."
-                    )
-
-            # Fusão de regiões visuais com blocos do Tesseract e decisão de roteamento
-            blocks = merge_vlm_regions_with_tesseract_blocks(
-                tess_blocks=blocks,
-                vlm_regions=vlm_regions,
-                page_bgr=prep.cv_bgr,
-                mode=self.mode,
+        if worker and worker.is_cancelled:
+            return PageResult(
+                page_number=page_number,
+                osd_rotation_deg=prep.osd_rotation_deg,
+                deskew_angle_deg=prep.deskew_angle_deg,
             )
 
-            # Transcreve apenas os blocos elegíveis selecionados pelo roteador
-            vlm_blocks = select_blocks_for_vlm(blocks, mode=self.mode)
-            total_vlm_blocks = len(vlm_blocks)
-            for idx_b, b in enumerate(vlm_blocks, start=1):
+        # 5. Roteamento inteligente e transcrição multimodal com VLM local
+        if active_vlm is not None and active_mode in (OcrMode.HYBRID, OcrMode.ACCURATE):
+            try:
+                tc_sig = inspect.signature(active_vlm.transcribe_crop)
+                tc_params = tc_sig.parameters
+                accepts_kwargs = any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in tc_params.values()
+                )
+                supports_thinking = accepts_kwargs or ("thinking_mode" in tc_params)
+                supports_lang = accepts_kwargs or ("lang" in tc_params)
+            except Exception:
+                supports_thinking = True
+                supports_lang = True
+
+            # 5.A Modo Preciso (ACCURATE) em folhas manuscritas/degradadas: envia a página inteira direto ao VLM
+            full_page_succeeded = False
+            if _should_transcribe_full_page_with_vlm(blocks, active_mode):
                 if worker:
                     worker.check_pause()
                     if worker.is_cancelled:
-                        break
+                        return PageResult(
+                            page_number=page_number,
+                            osd_rotation_deg=prep.osd_rotation_deg,
+                            deskew_angle_deg=prep.deskew_angle_deg,
+                        )
                     if hasattr(worker, "emit_progress"):
                         worker.emit_progress(
                             self._progress_current,
                             max(1, self._progress_total or page_number),
-                            f"Folha {page_number}: transcrevendo bloco {idx_b}/{total_vlm_blocks} via VLM...",
+                            f"Folha {page_number}: transcrevendo página inteira via VLM (modo Preciso)...",
                         )
-
-                # Expansão suave da bounding box com margem de 8 pixels para contexto
-                exp_bbox = b.bbox.expand(8.0, prep.width_px, prep.height_px)
-                y0, y1 = int(round(exp_bbox.y0)), int(round(exp_bbox.y1))
-                x0, x1 = int(round(exp_bbox.x0)), int(round(exp_bbox.x1))
-
-                crop_rgb = prep.rgb[y0:y1, x0:x1]
-                crop_bgr = prep.cv_bgr[y0:y1, x0:x1]
-
-                if crop_rgb.size == 0:
-                    continue
-
-                # Transcrição visual via VLM local com dicas do Tesseract e regras de conformidade
                 try:
-                    try:
-                        vlm_txt = active_vlm.transcribe_crop(
-                            crop_rgb=crop_rgb,
-                            tesseract_hint=b.text,
-                            label=b.label,
-                            rules_prompt=rules_prompt,
-                            thinking_mode=self.thinking_mode,
-                            lang=self.lang,
-                        )
-                    except TypeError:
-                        try:
-                            vlm_txt = active_vlm.transcribe_crop(
-                                crop_rgb=crop_rgb,
-                                tesseract_hint=b.text,
-                                label=b.label,
-                                rules_prompt=rules_prompt,
-                                thinking_mode=self.thinking_mode,
-                            )
-                        except TypeError:
-                            vlm_txt = active_vlm.transcribe_crop(
-                                crop_rgb=crop_rgb,
-                                tesseract_hint=b.text,
-                                label=b.label,
-                                rules_prompt=rules_prompt,
-                            )
-                except Exception as exc_trans:
+                    fp_kwargs: Dict[str, Any] = {
+                        "crop_rgb": prep.rgb,
+                        "tesseract_hint": "",
+                        "label": "manuscrito",
+                        "rules_prompt": rules_prompt,
+                    }
+                    if supports_thinking:
+                        fp_kwargs["thinking_mode"] = self.thinking_mode
+                    if supports_lang:
+                        fp_kwargs["lang"] = self.lang
+                    fp_vlm_txt = active_vlm.transcribe_crop(**fp_kwargs)
+                except Exception as exc_fp:
                     logger.warning(
-                        f"Folha {page_number}, bloco {b.block_id}: Falha ao transcrever com VLM ({exc_trans}). "
-                        "Mantendo texto original do Tesseract."
+                        f"Folha {page_number}: Falha na transcrição VLM de página inteira ({_sanitize_err(exc_fp)}). "
+                        "Recorrendo ao roteamento por blocos."
                     )
-                    vlm_txt = ""
+                    fp_vlm_txt = ""
 
-                b.vlm_raw_text = vlm_txt
+                if worker and worker.is_cancelled:
+                    return PageResult(
+                        page_number=page_number,
+                        osd_rotation_deg=prep.osd_rotation_deg,
+                        deskew_angle_deg=prep.deskew_angle_deg,
+                    )
 
-                # Auditoria anti-alucinação e alinhamento geométrico de palavras
-                by0 = max(0, min(prep.height_px, int(round(b.bbox.y0))))
-                by1 = max(0, min(prep.height_px, int(round(b.bbox.y1))))
-                bx0 = max(0, min(prep.width_px, int(round(b.bbox.x0))))
-                bx1 = max(0, min(prep.width_px, int(round(b.bbox.x1))))
-                block_crop_bgr = prep.cv_bgr[by0:by1, bx0:bx1]
+                if fp_vlm_txt and fp_vlm_txt.strip():
+                    accepted_fp, fp_blocks, fp_decision = align_full_page_vlm_with_anchors(
+                        page_bgr=prep.cv_bgr,
+                        tess_blocks=blocks,
+                        vlm_text=fp_vlm_txt,
+                        dpi=prep.dpi,
+                    )
+                    if accepted_fp and fp_blocks:
+                        blocks = fp_blocks
+                        full_page_succeeded = True
+                        total_fp_lines = sum(len(getattr(b, "lines", [])) for b in fp_blocks)
+                        logger.info(
+                            f"Folha {page_number}: Transcrita integralmente via VLM em modo Preciso "
+                            f"({len(fp_blocks)} bloco(s), {total_fp_lines} linhas, decisão={fp_decision})."
+                        )
 
-                accepted, new_lines, decision = validate_and_align(
-                    block=b,
-                    vlm_text=vlm_txt,
-                    crop_bgr=block_crop_bgr if block_crop_bgr.size > 0 else crop_bgr,
+            # 5.B Fluxo híbrido por macro-regiões e blocos (ou contingência caso 5.A não se aplique)
+            if not full_page_succeeded:
+                vlm_regions: List[VlmRegion] = []
+                if self.detect_handwriting:
+                    if worker and worker.is_cancelled:
+                        return PageResult(
+                            page_number=page_number,
+                            osd_rotation_deg=prep.osd_rotation_deg,
+                            deskew_angle_deg=prep.deskew_angle_deg,
+                        )
+                    if worker and hasattr(worker, "emit_progress"):
+                        worker.emit_progress(
+                            self._progress_current,
+                            max(1, self._progress_total or page_number),
+                            f"Folha {page_number}: analisando regiões visuais e manuscritos (VLM)...",
+                        )
+                    try:
+                        vlm_regions = active_vlm.locate_regions(prep.rgb)
+                    except Exception as exc_locate:
+                        logger.warning(
+                            f"Folha {page_number}: Erro ao localizar regiões via VLM ({_sanitize_err(exc_locate)}). "
+                            "Prosseguindo apenas com os blocos mapeados pelo Tesseract."
+                        )
+                        vlm_regions = []
+
+                    if worker and worker.is_cancelled:
+                        return PageResult(
+                            page_number=page_number,
+                            osd_rotation_deg=prep.osd_rotation_deg,
+                            deskew_angle_deg=prep.deskew_angle_deg,
+                        )
+
+                    # Detecção morfológica de tinta não mapeada preservando macro-regiões completas
+                    try:
+                        ink_regions = detect_unmapped_ink_regions(prep.bgr, blocks, dpi=prep.dpi)
+                        for ir in ink_regions:
+                            ir_area = max(1e-6, ir.bbox.area)
+                            already_covered = False
+                            remaining_vlm: List[VlmRegion] = []
+                            unified_ir_bbox = ir.bbox
+
+                            for vr in vlm_regions:
+                                vr_area = max(1e-6, vr.bbox.area)
+                                ix0 = max(ir.bbox.x0, vr.bbox.x0)
+                                iy0 = max(ir.bbox.y0, vr.bbox.y0)
+                                ix1 = min(ir.bbox.x1, vr.bbox.x1)
+                                iy1 = min(ir.bbox.y1, vr.bbox.y1)
+                                inter = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
+                                iou = ir.bbox.iou(vr.bbox)
+
+                                if iou >= 0.50 or (inter / ir_area) >= 0.70:
+                                    vr.bbox = vr.bbox.union(ir.bbox)
+                                    already_covered = True
+                                    remaining_vlm.append(vr)
+                                elif (
+                                    vr.label in ("manuscrito", "assinatura")
+                                    and (inter / vr_area) >= 0.55
+                                    and ir_area > vr_area
+                                ):
+                                    # Sub-caixa menor do VLM contida dentro da mancha manuscrita maior:
+                                    # unifica na macro-região ir em vez de suprimir o restante do manuscrito
+                                    unified_ir_bbox = unified_ir_bbox.union(vr.bbox)
+                                else:
+                                    remaining_vlm.append(vr)
+
+                            vlm_regions = remaining_vlm
+                            if not already_covered:
+                                ir.bbox = unified_ir_bbox
+                                vlm_regions.append(ir)
+                    except Exception as exc_ink:
+                        logger.warning(
+                            f"Folha {page_number}: Erro na detecção morfológica de tinta ({exc_ink})."
+                        )
+
+                    vlm_regions = _merge_contiguous_handwriting_regions(vlm_regions, dpi=prep.dpi)
+
+                # Fusão de regiões visuais com blocos do Tesseract e decisão de roteamento
+                blocks = merge_vlm_regions_with_tesseract_blocks(
+                    tess_blocks=blocks,
+                    vlm_regions=vlm_regions,
+                    page_bgr=prep.cv_bgr,
+                    mode=active_mode,
                 )
-                b.guard_decision = decision
-                if accepted:
-                    b.lines = new_lines
+
+                # Transcreve apenas os blocos elegíveis marcados pelo roteador no merge
+                vlm_blocks = [b for b in blocks if getattr(b, "routed_to_vlm", False)]
+                total_vlm_blocks = len(vlm_blocks)
+                dpi_scale = max(0.5, min(2.0, float(prep.dpi) / 300.0))
+
+                for idx_b, b in enumerate(vlm_blocks, start=1):
+                    if worker:
+                        worker.check_pause()
+                        if worker.is_cancelled:
+                            break
+                        if hasattr(worker, "emit_progress"):
+                            worker.emit_progress(
+                                self._progress_current,
+                                max(1, self._progress_total or page_number),
+                                f"Folha {page_number}: transcrevendo bloco {idx_b}/{total_vlm_blocks} via VLM...",
+                            )
+
+                    # Expansão proporcional ao DPI (margem generosa para manuscritos/assinaturas evitando corte de borda)
+                    base_pad = 24.0 if b.label in ("manuscrito", "assinatura") else 14.0
+                    crop_pad = max(8.0, round(base_pad * dpi_scale, 1))
+                    exp_bbox = b.bbox.expand(crop_pad, prep.width_px, prep.height_px)
+                    y0, y1 = int(round(exp_bbox.y0)), int(round(exp_bbox.y1))
+                    x0, x1 = int(round(exp_bbox.x0)), int(round(exp_bbox.x1))
+
+                    crop_rgb = prep.rgb[y0:y1, x0:x1]
+                    crop_bgr = prep.cv_bgr[y0:y1, x0:x1]
+
+                    if crop_rgb.size == 0:
+                        continue
+
+                    # Transcrição visual via VLM local com dicas do Tesseract e regras de conformidade
+                    try:
+                        tc_kwargs = {
+                            "crop_rgb": crop_rgb,
+                            "tesseract_hint": b.text,
+                            "label": b.label,
+                            "rules_prompt": rules_prompt,
+                        }
+                        if supports_thinking:
+                            tc_kwargs["thinking_mode"] = self.thinking_mode
+                        if supports_lang:
+                            tc_kwargs["lang"] = self.lang
+                        vlm_txt = active_vlm.transcribe_crop(**tc_kwargs)
+                    except Exception as exc_trans:
+                        logger.warning(
+                            f"Folha {page_number}, bloco {b.block_id}: Falha ao transcrever com VLM ({_sanitize_err(exc_trans)}). "
+                            "Mantendo texto original do Tesseract."
+                        )
+                        vlm_txt = ""
+
+                    if worker and worker.is_cancelled:
+                        break
+
+                    b.vlm_raw_text = vlm_txt
+
+                    # Auditoria anti-alucinação e alinhamento geométrico de palavras
+                    by0 = max(0, min(prep.height_px, int(round(b.bbox.y0))))
+                    by1 = max(0, min(prep.height_px, int(round(b.bbox.y1))))
+                    bx0 = max(0, min(prep.width_px, int(round(b.bbox.x0))))
+                    bx1 = max(0, min(prep.width_px, int(round(b.bbox.x1))))
+                    block_crop_bgr = prep.cv_bgr[by0:by1, bx0:bx1]
+
+                    accepted, new_lines, decision = validate_and_align(
+                        block=b,
+                        vlm_text=vlm_txt,
+                        crop_bgr=block_crop_bgr if block_crop_bgr.size > 0 else crop_bgr,
+                        trust_vlm=(active_mode == OcrMode.ACCURATE),
+                    )
+                    b.guard_decision = decision
+                    if accepted:
+                        b.lines = new_lines
+                    else:
+                        backup_lines = getattr(b, "_pre_vlm_lines_backup", None)
+                        if backup_lines:
+                            b.lines = backup_lines
+                            b.is_orphan = False
+                        else:
+                            absorbed = getattr(b, "_absorbed_blocks", None)
+                            if absorbed and b in blocks:
+                                idx_rep = blocks.index(b)
+                                blocks[idx_rep : idx_rep + 1] = absorbed
+
+        if worker and worker.is_cancelled:
+            return PageResult(
+                page_number=page_number,
+                osd_rotation_deg=prep.osd_rotation_deg,
+                deskew_angle_deg=prep.deskew_angle_deg,
+            )
 
         # 6. Mapeamento matemático das palavras para coordenadas tipográficas PDF (72 DPI)
         placed_words = build_placed_words(page, prep, blocks)
+        if visible_native_rects and placed_words:
+            filtered_words = []
+            for pw in placed_words:
+                pr = fitz.Rect(pw.rect_pdf)
+                cx = (pr.x0 + pr.x1) / 2.0
+                cy = (pr.y0 + pr.y1) / 2.0
+                overlaps_native = any(
+                    vr.contains(fitz.Point(cx, cy))
+                    or (
+                        (pr & vr).get_area() / max(1e-6, min(pr.get_area(), vr.get_area())) >= 0.45
+                    )
+                    for vr in visible_native_rects
+                )
+                if not overlaps_native:
+                    filtered_words.append(pw)
+            placed_words = filtered_words
 
         # 7. Injeção da camada de texto invisível (render_mode=3) com fonte GlyphLessFont
         write_invisible_text_layer(page, placed_words)
@@ -371,34 +654,48 @@ class HybridOcrPipeline:
         effective_pages = pages if pages is not None else self.pages
         only_selected = export_only_selected_pages if export_only_selected_pages is not None else self.export_only_selected_pages
 
-        # Identificação unívoca do documento para persistência de checkpoint por job
-        doc_hash = ""
-        try:
-            doc_hash = compute_file_sha256(input_path)
-        except Exception:
-            doc_hash = Path(input_path).name
-
-        job_dir = CheckpointManager.get_job_dir(doc_hash)
-        partial_pdf_path = job_dir / "partial.pdf"
+        if worker and worker.is_cancelled:
+            worker.emit_finished(False, "")
+            return ""
 
         # Carrega regras ativas de conformidade documental cadastradas no banco local
+        # (omitindo STRIP_HEADERS e CONSOLIDATE_MD, exclusivas da ferramenta de Transcrição IA)
         rules_prompt = ""
         try:
             active_rules = get_active_prompt_rules()
             if active_rules:
+                filtered_rules = [
+                    r
+                    for r in active_rules
+                    if not (
+                        isinstance(r, dict)
+                        and str(r.get("code", "")).strip().upper() in OCR_EXCLUDED_RULE_CODES
+                    )
+                ]
                 rules_prompt = "\n".join(
                     r if isinstance(r, str) else f"- {r.get('title', '')}: {r.get('system_prompt', '')}"
-                    for r in active_rules
+                    for r in filtered_rules
                 )
         except Exception as exc_rules:
             logger.debug(f"Não foi possível carregar regras de prompt ativas: {exc_rules}")
 
-        # Gerenciamento de ciclo de vida do modelo VLM local sob demanda
+        # Gerenciamento de ciclo de vida do modelo VLM local sob demanda (lazy-init na primeira página elegível)
         from src.engines.local_ai_engine import VLMSession, VLMUnavailableError
+        from src.engines.pdf_structural import PDFStructuralEngine
+
         vlm_session_managed: Optional[VLMSession] = None
         active_vlm: Optional[VlmProtocol] = self.vlm
+        effective_mode: OcrMode = self.mode
+        self.effective_mode = self.mode
+        self.fallback_triggered = False
+        self.fallback_reason = ""
+        vlm_init_attempted = False
 
-        if active_vlm is None and self.mode in (OcrMode.HYBRID, OcrMode.ACCURATE):
+        def _ensure_vlm_ready() -> None:
+            nonlocal vlm_session_managed, active_vlm, effective_mode, vlm_init_attempted
+            if vlm_init_attempted or active_vlm is not None or effective_mode not in (OcrMode.HYBRID, OcrMode.ACCURATE):
+                return
+            vlm_init_attempted = True
             if worker and hasattr(worker, "emit_progress"):
                 worker.emit_progress(0, 1, "Inicializando modelo de IA local (VLM)...")
             try:
@@ -410,12 +707,14 @@ class HybridOcrPipeline:
                 active_vlm = vlm_session_managed
                 logger.info("Sessão VLM local inicializada com sucesso para o pipeline.")
             except (VLMUnavailableError, Exception) as exc_vlm:
+                safe_exc_vlm = _sanitize_err(exc_vlm)
                 logger.warning(
-                    f"VLM indisponível ({exc_vlm}). Ativando fallback automático para modo FAST (Tesseract puro)."
+                    f"VLM indisponível ({safe_exc_vlm}). Ativando fallback automático para modo FAST (Tesseract puro)."
                 )
                 self.fallback_triggered = True
-                self.fallback_reason = str(exc_vlm)
-                self.mode = OcrMode.FAST
+                self.fallback_reason = safe_exc_vlm
+                effective_mode = OcrMode.FAST
+                self.effective_mode = OcrMode.FAST
                 active_vlm = None
                 if vlm_session_managed is not None:
                     try:
@@ -424,122 +723,128 @@ class HybridOcrPipeline:
                         pass
                     vlm_session_managed = None
 
-        from src.engines.pdf_structural import PDFStructuralEngine
-
-        src_doc = PDFStructuralEngine.open_document_as_pdf(input_path)
-        total_pages = len(src_doc)
-        if effective_pages is not None:
-            selected_set = {p for p in effective_pages if 1 <= p <= total_pages}
-        else:
-            selected_set = set(range(1, total_pages + 1))
-        total_to_ocr = max(1, len(selected_set))
-
-        # Recuperação de estado anterior se retomado
-        completed_pages_list: List[int] = []
-        inserted_pages_list: List[int] = []
+        src_doc: Optional[fitz.Document] = None
+        output_doc: Optional[fitz.Document] = None
+        cancelled = False
         all_md_pages: List[str] = []
-        output_doc = fitz.open()
-
-        expected_sig = {
-            "pages": sorted(selected_set),
-            "export_only_selected_pages": only_selected,
-            "remove_blank": self.remove_blank,
-            "force_ocr": self.force_ocr,
-        }
-
-        if resume_state and partial_pdf_path.is_file() and partial_pdf_path.stat().st_size > 0:
-            try:
-                saved_opts = resume_state.get("options") or {}
-                saved_sig = {
-                    "pages": saved_opts.get("pages"),
-                    "export_only_selected_pages": saved_opts.get("export_only_selected_pages"),
-                    "remove_blank": saved_opts.get("remove_blank"),
-                    "force_ocr": saved_opts.get("force_ocr"),
-                }
-                if any(v is not None for v in saved_sig.values()) and saved_sig != expected_sig:
-                    raise ValueError("Opções do checkpoint incompatíveis com a execução atual.")
-
-                # Carrega para um documento novo em memória e fecha partial_pdf_path imediatamente,
-                # evitando lock de arquivo (PermissionError) no os.replace() dos checkpoints no Windows.
-                with fitz.open(str(partial_pdf_path)) as prev_doc:
-                    completed_pages_list = list(resume_state.get("completed_pages", []))
-                    inserted_pages_list = list(resume_state.get("inserted_pages", completed_pages_list))
-                    if len(prev_doc) != len(inserted_pages_list):
-                        raise ValueError(
-                            f"Contagem divergente no checkpoint ({len(prev_doc)} != {len(inserted_pages_list)})."
-                        )
-                    output_doc.insert_pdf(prev_doc)
-                all_md_pages = list(resume_state.get("markdown_pages", []))
-                logger.info(
-                    f"Retomando OCR: {len(completed_pages_list)} páginas reaproveitadas de checkpoint anterior."
-                )
-            except Exception as e:
-                logger.warning(f"Falha ao reabrir PDF parcial de checkpoint, iniciando novo: {e}")
-                try:
-                    output_doc.close()
-                except Exception:
-                    pass
-                output_doc = fitz.open()
-                completed_pages_list = []
-                inserted_pages_list = []
-                all_md_pages = []
-
-        completed_set = set(completed_pages_list)
-        inserted_set = set(inserted_pages_list)
-        completed_pages = len(completed_pages_list)
-
-        logger.info(
-            f"Pipeline OCR ({self.mode.value.upper()}): {total_to_ocr} páginas (de {total_pages}) em {input_path}"
-        )
-
-        def _persist_partial_checkpoint(is_final: bool = False):
-            """Grava incrementalmente o PDF parcial e o estado em disco."""
-            tmp_part: Optional[Path] = None
-            try:
-                if len(output_doc) > 0 and not is_final:
-                    tmp_part = partial_pdf_path.with_name(
-                        f"{partial_pdf_path.stem}.{uuid.uuid4().hex[:8]}.tmp"
-                    )
-                    output_doc.save(str(tmp_part), deflate=True)
-                    with open(tmp_part, "r+b") as _fp:
-                        _fp.flush()
-                        os.fsync(_fp.fileno())
-                    os.replace(str(tmp_part), str(partial_pdf_path))
-                    tmp_part = None
-
-                CheckpointManager.save_job_state(
-                    input_path=input_path,
-                    input_hash=doc_hash,
-                    output_path=output_path,
-                    total_pages=total_to_ocr,
-                    completed_pages=completed_pages_list,
-                    partial_pdf_path=str(partial_pdf_path),
-                    options={
-                        "mode": self.mode.value,
-                        "lang": self.lang,
-                        **expected_sig,
-                    },
-                    inserted_pages=inserted_pages_list,
-                    markdown_pages=all_md_pages,
-                )
-                # Mantém legado para testes unitários
-                CheckpointManager.save_checkpoint(
-                    job_id=0,
-                    session_hash=doc_hash,
-                    total_pages=total_to_ocr,
-                    last_completed_page=completed_pages,
-                    batch_size=BATCH_SIZE,
-                    output_partial_file=str(out_file),
-                )
-            except Exception as ex_p:
-                if tmp_part is not None and tmp_part.exists():
-                    try:
-                        tmp_part.unlink()
-                    except OSError:
-                        pass
-                logger.warning(f"Falha ao persistir checkpoint parcial em disco: {ex_p}")
-
+        doc_hash = ""
+        self._active_run_mode = effective_mode
         try:
+            src_doc = PDFStructuralEngine.open_document_as_pdf(input_path)
+            total_pages = len(src_doc)
+
+            try:
+                doc_hash = compute_file_sha256(input_path)
+            except Exception:
+                doc_hash = hashlib.sha256(
+                    str(Path(input_path).resolve()).encode("utf-8", errors="replace")
+                ).hexdigest()
+
+            job_dir = CheckpointManager.get_job_dir(doc_hash)
+            partial_pdf_path = job_dir / "partial.pdf"
+            if effective_pages is not None:
+                selected_set = {p for p in effective_pages if 1 <= p <= total_pages}
+            else:
+                selected_set = set(range(1, total_pages + 1))
+            total_to_ocr = max(1, len(selected_set))
+
+            # Recuperação de estado anterior se retomado
+            completed_pages_list: List[int] = []
+            inserted_pages_list: List[int] = []
+            output_doc = fitz.open()
+
+            expected_sig = {
+                "pages": sorted(selected_set),
+                "export_only_selected_pages": only_selected,
+                "remove_blank": self.remove_blank,
+                "force_ocr": self.force_ocr,
+            }
+
+            if resume_state and partial_pdf_path.is_file() and partial_pdf_path.stat().st_size > 0:
+                try:
+                    saved_opts = resume_state.get("options") or {}
+                    saved_sig = {
+                        "pages": saved_opts.get("pages"),
+                        "export_only_selected_pages": saved_opts.get("export_only_selected_pages"),
+                        "remove_blank": saved_opts.get("remove_blank"),
+                        "force_ocr": saved_opts.get("force_ocr"),
+                    }
+                    if any(v is not None for v in saved_sig.values()) and saved_sig != expected_sig:
+                        raise ValueError("Opções do checkpoint incompatíveis com a execução atual.")
+
+                    # Carrega para um documento novo em memória e fecha partial_pdf_path imediatamente,
+                    # evitando lock de arquivo (PermissionError) no os.replace() dos checkpoints no Windows.
+                    with fitz.open(str(partial_pdf_path)) as prev_doc:
+                        completed_pages_list = list(resume_state.get("completed_pages", []))
+                        inserted_pages_list = list(resume_state.get("inserted_pages", completed_pages_list))
+                        if len(prev_doc) != len(inserted_pages_list):
+                            raise ValueError(
+                                f"Contagem divergente no checkpoint ({len(prev_doc)} != {len(inserted_pages_list)})."
+                            )
+                        output_doc.insert_pdf(prev_doc)
+                    all_md_pages = list(resume_state.get("markdown_pages", []))
+                    logger.info(
+                        f"Retomando OCR: {len(completed_pages_list)} páginas reaproveitadas de checkpoint anterior."
+                    )
+                except Exception as e:
+                    logger.warning(f"Falha ao reabrir PDF parcial de checkpoint, iniciando novo: {e}")
+                    try:
+                        output_doc.close()
+                    except Exception:
+                        pass
+                    output_doc = fitz.open()
+                    completed_pages_list = []
+                    inserted_pages_list = []
+                    all_md_pages = []
+
+            completed_set = set(completed_pages_list)
+            inserted_set = set(inserted_pages_list)
+            completed_pages = len(completed_pages_list)
+
+            logger.info(
+                f"Pipeline OCR ({self.mode.value.upper()}): {total_to_ocr} páginas (de {total_pages}) em {input_path}"
+            )
+
+            def _persist_partial_checkpoint(is_final: bool = False):
+                """Grava incrementalmente o PDF parcial e o estado em disco."""
+                tmp_part: Optional[Path] = None
+                try:
+                    if output_doc is not None and len(output_doc) > 0 and not is_final:
+                        tmp_part = partial_pdf_path.with_name(
+                            f"{partial_pdf_path.stem}.{uuid.uuid4().hex[:8]}.tmp"
+                        )
+                        output_doc.save(str(tmp_part), deflate=True)
+                        with open(tmp_part, "r+b") as _fp:
+                            _fp.flush()
+                            os.fsync(_fp.fileno())
+                        os.replace(str(tmp_part), str(partial_pdf_path))
+                        tmp_part = None
+
+                    saved_ok = CheckpointManager.save_job_state(
+                        input_path=input_path,
+                        input_hash=doc_hash,
+                        output_path=output_path,
+                        total_pages=total_to_ocr,
+                        completed_pages=completed_pages_list,
+                        partial_pdf_path=str(partial_pdf_path),
+                        options={
+                            "mode": self.mode.value,
+                            "lang": self.lang,
+                            **expected_sig,
+                        },
+                        inserted_pages=inserted_pages_list,
+                        markdown_pages=all_md_pages,
+                    )
+                    if saved_ok is False:
+                        logger.warning("Checkpoint v2 não pôde ser persistido em disco.")
+                except Exception as ex_p:
+                    if tmp_part is not None and tmp_part.exists():
+                        try:
+                            tmp_part.unlink()
+                        except OSError:
+                            pass
+                    logger.warning(f"Falha ao persistir checkpoint parcial em disco: {ex_p}")
+
             for chunk in ChunkStreamer.get_chunks(total_pages, batch_size=BATCH_SIZE):
                 if worker and worker.is_cancelled:
                     logger.info("Cancelamento detectado antes do início do lote.")
@@ -572,6 +877,29 @@ class HybridOcrPipeline:
                     inserted_pages_list.append(page_num)
                     inserted_set.add(page_num)
                     target_page = output_doc[-1]
+
+                    # Inicialização tardia do VLM sob demanda quando a folha realmente requer OCR
+                    if (
+                        active_vlm is None
+                        and not vlm_init_attempted
+                        and effective_mode in (OcrMode.HYBRID, OcrMode.ACCURATE)
+                    ):
+                        raw_txt_chk = target_page.get_text().strip()
+                        has_img_chk = False
+                        if len(raw_txt_chk) > 50 and not self.force_ocr:
+                            try:
+                                p_area = max(1.0, float(target_page.rect.get_area()))
+                                has_img_chk = any(
+                                    (float(r.get_area()) / p_area) >= 0.25
+                                    for im in target_page.get_images(full=True)
+                                    for r in target_page.get_image_rects(im[0])
+                                )
+                            except Exception:
+                                has_img_chk = False
+                        needs_ocr_chk = self.force_ocr or len(raw_txt_chk) <= 50 or (has_img_chk and len(raw_txt_chk) < 400)
+                        if needs_ocr_chk:
+                            _ensure_vlm_ready()
+                            self._active_run_mode = effective_mode
 
                     # Executa o processamento e a injeção da camada de texto na folha
                     self._progress_current = completed_pages
@@ -652,8 +980,17 @@ class HybridOcrPipeline:
                     os.fsync(_fp_out.fileno())
 
         finally:
-            src_doc.close()
-            output_doc.close()
+            self._active_run_mode = None
+            if src_doc is not None:
+                try:
+                    src_doc.close()
+                except Exception:
+                    pass
+            if output_doc is not None:
+                try:
+                    output_doc.close()
+                except Exception:
+                    pass
             if vlm_session_managed is not None:
                 try:
                     vlm_session_managed.close()
@@ -678,9 +1015,9 @@ class HybridOcrPipeline:
                 write_text_atomic(md_path, "\n\n---\n\n".join(all_md_pages))
                 logger.info(f"Transcrição Markdown consolidada gerada em: {md_path}")
 
-            # Limpa checkpoint e pasta do job apenas após substituição atômica bem-sucedida
-            CheckpointManager.clear_job(doc_hash)
-            CheckpointManager.clear_checkpoint()
+            # Limpa pasta do job apenas após substituição atômica bem-sucedida
+            if doc_hash:
+                CheckpointManager.clear_job(doc_hash)
             logger.info(f"Processamento de OCR concluído com sucesso: {output_path}")
         elif tmp_file.exists():
             tmp_file.unlink(missing_ok=True)

@@ -7,7 +7,7 @@ import threading
 import time
 import traceback
 from typing import Callable, Any, Optional, Set
-from PySide6.QtCore import QObject, Signal, QRunnable, Slot, QThreadPool
+from PySide6.QtCore import QObject, Signal, QRunnable, QThreadPool
 
 from src.core.thread_pool import CentralThreadPool
 from src.core.memory_governor import MemoryGovernor
@@ -38,35 +38,61 @@ class JobWorker(QRunnable):
         self.is_cancelled = False
         self.is_paused = False
         self.is_running = False
+        self.is_background_probe = False
         self._started: bool = False
         self._finished_emitted = False
         self._error_emitted = False
         self._finished_args: Optional[tuple[bool, str]] = None
         self._error_args: Optional[tuple[str, str]] = None
-        self.start_time = time.time()
+        self._pause_cond = threading.Condition()
+        self._paused_total_sec: float = 0.0
+        self._pause_started_at: Optional[float] = None
+        self.start_time = time.monotonic()
         self.processed_count = 0
 
     def cancel(self) -> None:
         """Sinaliza cancelamento cooperativo seguro."""
-        self.is_cancelled = True
-        self.is_paused = False
+        with self._pause_cond:
+            self.is_cancelled = True
+            if self.is_paused and self._pause_started_at is not None:
+                self._paused_total_sec += max(0.0, time.monotonic() - self._pause_started_at)
+                self._pause_started_at = None
+            self.is_paused = False
+            self._pause_cond.notify_all()
         logger.info("Cancelamento solicitado para o worker ativo.")
 
     def toggle_pause(self) -> bool:
-        """Alterna entre pausado e em execução."""
-        self.is_paused = not self.is_paused
-        self.signals.paused.emit(self.is_paused)
-        return self.is_paused
+        """Alterna entre pausado e em execução apenas quando ativo."""
+        with self._pause_cond:
+            if not self.is_running or self.is_cancelled:
+                return self.is_paused
+            new_state = not self.is_paused
+            if new_state:
+                self._pause_started_at = time.monotonic()
+            else:
+                if self._pause_started_at is not None:
+                    self._paused_total_sec += max(0.0, time.monotonic() - self._pause_started_at)
+                    self._pause_started_at = None
+            self.is_paused = new_state
+            self._pause_cond.notify_all()
+        self.signals.paused.emit(new_state)
+        return new_state
 
     def check_pause(self) -> None:
         """Bloqueia a thread temporariamente enquanto estiver pausada."""
-        while self.is_paused and not self.is_cancelled:
-            time.sleep(0.15)
+        with self._pause_cond:
+            while self.is_paused and not self.is_cancelled:
+                self._pause_cond.wait(timeout=0.5)
 
     def emit_progress(self, current: int, total: int, message: str = "") -> None:
-        """Calcula telemetria (páginas/min, RAM, ETA) e emite para a interface."""
+        """Calcula telemetria (páginas/min, RAM, ETA) descontando o tempo pausado."""
         self.processed_count = current
-        elapsed_sec = max(0.1, time.time() - self.start_time)
+        now = time.monotonic()
+        with self._pause_cond:
+            paused_sec = self._paused_total_sec
+            if self.is_paused and self._pause_started_at is not None:
+                paused_sec += max(0.0, now - self._pause_started_at)
+        elapsed_sec = max(0.1, (now - self.start_time) - paused_sec)
         pages_per_min = round((current / elapsed_sec) * 60.0, 1) if current > 0 else 0.0
 
         # Cálculo de ETA
@@ -97,12 +123,16 @@ class JobWorker(QRunnable):
             self._finished_args = (success, output_msg)
             self.signals.finished.emit(success, output_msg)
 
-    @Slot()
     def run(self) -> None:
         self._started = True
         self.is_running = True
-        self.start_time = time.time()
+        self._paused_total_sec = 0.0
+        self._pause_started_at = None
+        self.start_time = time.monotonic()
         try:
+            if self.is_cancelled:
+                self.emit_finished(False, "Operação cancelada pelo usuário.")
+                return
             result = self.task_fn(self, *self.args, **self.kwargs)
             if not self._finished_emitted:
                 out_str = str(result) if isinstance(result, str) else ""
@@ -119,6 +149,12 @@ class JobWorker(QRunnable):
             self.emit_finished(False, safe_err)
         finally:
             self.is_running = False
+            try:
+                from src.db.connection import close_connection
+                close_connection()
+            except Exception:
+                pass
+            JobController._release_worker(self)
 
 class JobController:
     """Orquestrador mestre para submissão e monitoramento thread-safe de tarefas."""
@@ -154,18 +190,28 @@ class JobController:
     @classmethod
     def start_worker(cls, worker: JobWorker) -> None:
         """Inicia um JobWorker previamente criado no QThreadPool global."""
-        if not worker._started and not worker._finished_emitted:
-            worker._started = True
-            cls._track_worker(worker)
-            cls._current_worker = worker
+        should_start = False
+        with cls._lock:
+            if not worker._started and not worker._finished_emitted:
+                worker._started = True
+                already_tracked = worker in cls._active_workers
+                if not already_tracked:
+                    cls._active_workers.add(worker)
+                cls._current_worker = worker
+                should_start = True
+            else:
+                already_tracked = True
+        if should_start:
+            if not already_tracked:
+                def _release(_ok: bool, _msg: str, w: JobWorker = worker) -> None:
+                    cls._release_worker(w)
+                worker.signals.finished.connect(_release)
             cls.get_pool().start(worker)
 
     @classmethod
     def submit_task(cls, task_fn: Callable[..., Any], *args, start_immediately: bool = True, **kwargs) -> JobWorker:
         """Cria e submete uma tarefa para o QThreadPool global."""
         worker = JobWorker(task_fn, *args, **kwargs)
-        cls._track_worker(worker)
-        cls._current_worker = worker
         if start_immediately:
             cls.start_worker(worker)
         return worker
@@ -174,26 +220,32 @@ class JobController:
     def is_running(cls) -> bool:
         """Indica se há um worker ativo em execução."""
         with cls._lock:
-            if cls._current_worker is not None and cls._current_worker.is_running:
+            if (
+                cls._current_worker is not None
+                and cls._current_worker.is_running
+                and not cls._current_worker.is_background_probe
+            ):
                 return True
-            return any(w.is_running for w in cls._active_workers)
+            return any(w.is_running and not w.is_background_probe for w in cls._active_workers)
 
     @classmethod
     def cancel_current_task(cls) -> None:
-        """Cancela a tarefa atualmente em execução se houver."""
+        """Cancela a tarefa atualmente em execução ou enfileirada se houver."""
         with cls._lock:
             workers = list(cls._active_workers)
             if cls._current_worker is not None and cls._current_worker not in workers:
                 workers.append(cls._current_worker)
         for w in workers:
-            if w.is_running:
+            if not w._finished_emitted:
                 w.cancel()
 
     @classmethod
     def toggle_pause_current_task(cls) -> bool:
         """Pausa ou retoma a tarefa atual."""
-        if cls._current_worker is not None:
-            return cls._current_worker.toggle_pause()
+        with cls._lock:
+            worker = cls._current_worker
+        if worker is not None:
+            return worker.toggle_pause()
         return False
 
     @classmethod
@@ -202,10 +254,19 @@ class JobController:
         cls.cancel_current_task()
         pool = CentralThreadPool.get_instance()
         pool.clear()
-        pool.waitForDone(wait_ms)
+        done = pool.waitForDone(wait_ms)
         with cls._lock:
-            cls._active_workers.clear()
-            cls._current_worker = None
+            if done:
+                cls._active_workers.clear()
+                cls._current_worker = None
+            else:
+                logger.error(
+                    "Timeout (%d ms) ao aguardar workers no shutdown; mantendo referências ativas.",
+                    wait_ms,
+                )
+                cls._active_workers = {w for w in cls._active_workers if w.is_running}
+                if cls._current_worker is not None and not cls._current_worker.is_running:
+                    cls._current_worker = None
 
 
 def run_in_background_responsive(
@@ -217,8 +278,11 @@ def run_in_background_responsive(
     Executa uma operação bloqueante (ex.: sondagem HTTP/teste de conexão) em thread
     do QThreadPool mantendo o loop de eventos da UI 100% responsivo (sem congelar a janela).
     """
-    from PySide6.QtCore import QEventLoop, Qt
+    from PySide6.QtCore import QCoreApplication, QEventLoop, Qt
     from PySide6.QtWidgets import QApplication
+
+    if QCoreApplication.instance() is None:
+        return fn()
 
     holder: dict = {"result": None, "error": None, "done": False}
     loop = QEventLoop()
@@ -246,19 +310,36 @@ def run_in_background_responsive(
 
     worker = JobWorker(_task)
     JobController._track_worker(worker)
-    worker.signals.finished.connect(lambda _ok, _msg: loop.quit())
+    parent_destroyed = False
+
+    def _on_finished(_ok: bool, _msg: str) -> None:
+        loop.quit()
+
+    def _on_parent_destroyed() -> None:
+        nonlocal parent_destroyed
+        parent_destroyed = True
+        worker.cancel()
+        loop.quit()
+
+    worker.signals.finished.connect(_on_finished)
     if parent is not None and hasattr(parent, "destroyed"):
         try:
-            parent.destroyed.connect(loop.quit)
+            parent.destroyed.connect(_on_parent_destroyed)
         except Exception:
             pass
 
     try:
-        worker._started = True
+        with JobController._lock:
+            worker._started = True
         JobController.get_pool().start(worker)
         if not worker._finished_emitted and not holder["done"]:
             loop.exec()
     finally:
+        if parent is not None and hasattr(parent, "destroyed"):
+            try:
+                parent.destroyed.disconnect(_on_parent_destroyed)
+            except Exception:
+                pass
         if app is not None:
             try:
                 QApplication.restoreOverrideCursor()
@@ -272,4 +353,7 @@ def run_in_background_responsive(
 
     if holder["error"] is not None:
         raise holder["error"]
+    if not holder["done"] or parent_destroyed:
+        worker.cancel()
+        raise InterruptedError("Operação interrompida antes da conclusão.")
     return holder["result"]

@@ -6,6 +6,7 @@ e resultados estruturados de páginas processadas.
 
 AuditPDF - CGM-Rio.
 """
+import math
 from enum import Enum
 from dataclasses import dataclass, field
 from typing import List, Tuple, Optional, Any, Protocol, runtime_checkable
@@ -94,13 +95,18 @@ class BBox:
         Expande as margens da caixa com um valor constante (padding),
         respeitando os limites físicos [0, max_w] e [0, max_h] da imagem.
         """
-        nx0 = max(0.0, self.x0 - margin)
-        ny0 = max(0.0, self.y0 - margin)
-        nx1 = min(float(max_w), self.x1 + margin)
-        ny1 = min(float(max_h), self.y1 + margin)
-        # Garante consistência geométrica onde x1 >= x0 e y1 >= y0
-        nx1 = max(nx0, nx1)
-        ny1 = max(ny0, ny1)
+        mw = max(0.0, float(max_w)) if math.isfinite(float(max_w)) else 0.0
+        mh = max(0.0, float(max_h)) if math.isfinite(float(max_h)) else 0.0
+        m = float(margin) if math.isfinite(float(margin)) else 0.0
+        x0 = float(self.x0) if math.isfinite(float(self.x0)) else 0.0
+        y0 = float(self.y0) if math.isfinite(float(self.y0)) else 0.0
+        x1 = float(self.x1) if math.isfinite(float(self.x1)) else 0.0
+        y1 = float(self.y1) if math.isfinite(float(self.y1)) else 0.0
+
+        nx0 = max(0.0, min(mw, x0 - m))
+        ny0 = max(0.0, min(mh, y0 - m))
+        nx1 = max(nx0, min(mw, x1 + m))
+        ny1 = max(ny0, min(mh, y1 + m))
         return BBox(x0=nx0, y0=ny0, x1=nx1, y1=ny1)
 
 
@@ -133,7 +139,7 @@ class OcrLine:
 
     @property
     def mean_confidence(self) -> float:
-        """Confiança média ponderada das palavras contidas nesta linha."""
+        """Confiança média aritmética das palavras contidas nesta linha."""
         if not self.words:
             return 0.0
         return float(sum(w.confidence for w in self.words) / len(self.words))
@@ -205,6 +211,7 @@ class PlacedWord:
     text: str
     rect_pdf: Tuple[float, float, float, float]  # (x0, y0, x1, y1) em pontos PDF (72 dpi)
     skew_angle_deg: float = 0.0  # Rotação residual da palavra em graus para renderização correta
+    osd_rotation_deg: int = 0  # Rotação ortogonal OSD da página em graus (0, 90, 180, 270)
     confidence: float = 100.0  # Nível de confiança da palavra posicionada
     source: str = "tesseract"  # Origem do posicionamento e transcrição
 

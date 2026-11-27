@@ -4,6 +4,7 @@ AuditPDF - CGM-Rio.
 """
 import sqlite3
 import threading
+from pathlib import Path
 from typing import Generator
 from contextlib import contextmanager
 
@@ -11,66 +12,128 @@ from src.config.constants import DB_PATH
 
 _thread_local = threading.local()
 _schema_lock = threading.Lock()
+_conn_lock = threading.Lock()
+_all_connections: set[sqlite3.Connection] = set()
 _initialized_db_paths = set()
 
 def configure_pragmas(conn: sqlite3.Connection) -> None:
     """Configura PRAGMAs de alto rendimento para concorrência e integridade sem locks."""
+    cache_kb = -32000 if threading.current_thread() is threading.main_thread() else -4000
     cursor = conn.cursor()
     cursor.execute("PRAGMA journal_mode = WAL;")
     cursor.execute("PRAGMA synchronous = NORMAL;")
     cursor.execute("PRAGMA foreign_keys = ON;")
     cursor.execute("PRAGMA temp_store = MEMORY;")
-    cursor.execute("PRAGMA cache_size = -32000;")  # 32 MB de cache em RAM
+    cursor.execute(f"PRAGMA cache_size = {cache_kb};")
     cursor.execute("PRAGMA busy_timeout = 30000;") # 30 segundos antes de timeout
     cursor.close()
 
-def _ensure_schema_initialized(conn: sqlite3.Connection, db_path_str: str) -> None:
-    """Garante criação idempotente do esquema DDL na primeira conexão ao banco."""
-    if db_path_str in _initialized_db_paths:
+def _ensure_schema_initialized(conn: sqlite3.Connection, db_path_str: str, force: bool = False) -> None:
+    """Garante criação idempotente do esquema DDL e migrações na primeira conexão ao banco."""
+    if not force and db_path_str != ":memory:" and db_path_str in _initialized_db_paths:
         return
     with _schema_lock:
-        if db_path_str in _initialized_db_paths:
+        if not force and db_path_str != ":memory:" and db_path_str in _initialized_db_paths:
             return
-        from src.db.schema import SCHEMA_SQL
-        conn.executescript(SCHEMA_SQL)
-        conn.commit()
-        _initialized_db_paths.add(db_path_str)
+        from src.db.schema import apply_schema_and_migrations
+        apply_schema_and_migrations(conn)
+        if db_path_str != ":memory:":
+            _initialized_db_paths.add(db_path_str)
+
 
 def get_connection() -> sqlite3.Connection:
     """Retorna ou cria uma conexão SQLite dedicada à thread atual."""
-    if not hasattr(_thread_local, "connection") or _thread_local.connection is None:
-        db_str = str(DB_PATH)
+    db_str = str(DB_PATH)
+    existing = getattr(_thread_local, "connection", None)
+    cached_path = getattr(_thread_local, "db_path", None)
+    db_missing = db_str != ":memory:" and not Path(db_str).is_file()
+
+    if existing is not None and (cached_path != db_str or db_missing):
+        close_connection()
+        existing = None
+
+    if existing is None:
+        existed_before = db_str != ":memory:" and Path(db_str).is_file()
+        if db_str != ":memory:":
+            Path(db_str).parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(
             db_str,
             timeout=30.0,
-            check_same_thread=False
         )
-        conn.row_factory = sqlite3.Row
-        configure_pragmas(conn)
-        _ensure_schema_initialized(conn, db_str)
+        try:
+            conn.row_factory = sqlite3.Row
+            configure_pragmas(conn)
+            _ensure_schema_initialized(conn, db_str, force=(not existed_before or db_str == ":memory:"))
+        except Exception:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            raise
+        with _conn_lock:
+            _all_connections.add(conn)
         _thread_local.connection = conn
+        _thread_local.db_path = db_str
+        _thread_local.tx_depth = 0
     return _thread_local.connection
+
 
 @contextmanager
 def get_db_cursor() -> Generator[sqlite3.Cursor, None, None]:
-    """Context manager para operações transacionais seguras."""
+    """Context manager para operações transacionais seguras (com suporte a aninhamento via SAVEPOINT)."""
     conn = get_connection()
+    depth = int(getattr(_thread_local, "tx_depth", 0))
     cursor = conn.cursor()
+    sp_name = f"sp_{depth}" if depth > 0 else None
+    if sp_name is not None:
+        cursor.execute(f"SAVEPOINT {sp_name};")
+    _thread_local.tx_depth = depth + 1
     try:
         yield cursor
-        conn.commit()
+        if sp_name is not None:
+            cursor.execute(f"RELEASE SAVEPOINT {sp_name};")
+        else:
+            conn.commit()
     except Exception:
-        conn.rollback()
+        if sp_name is not None:
+            try:
+                cursor.execute(f"ROLLBACK TO SAVEPOINT {sp_name};")
+                cursor.execute(f"RELEASE SAVEPOINT {sp_name};")
+            except Exception:
+                pass
+        else:
+            conn.rollback()
         raise
     finally:
+        _thread_local.tx_depth = depth
         cursor.close()
+
 
 def close_connection() -> None:
     """Encerra a conexão SQLite associada à thread atual de forma limpa."""
     conn = getattr(_thread_local, "connection", None)
     if conn is not None:
+        with _conn_lock:
+            _all_connections.discard(conn)
         try:
             conn.close()
         except Exception:
             pass
         _thread_local.connection = None
+        _thread_local.db_path = None
+        _thread_local.tx_depth = 0
+
+
+def close_all_connections() -> None:
+    """Encerra todas as conexões SQLite rastreadas (ex.: ao encerrar a aplicação)."""
+    with _conn_lock:
+        conns = list(_all_connections)
+        _all_connections.clear()
+    for conn in conns:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    _thread_local.connection = None
+    _thread_local.db_path = None
+    _thread_local.tx_depth = 0

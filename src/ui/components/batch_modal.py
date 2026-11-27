@@ -1,6 +1,6 @@
 """
 Modal de Configuração e Execução de Processamento em Lote (BatchModal).
-Suporta execução em lote para as 4 ferramentas do AuditPDF com seletor de pasta de saída.
+Suporta execução em lote para as 3 ferramentas do AuditPDF com seletor de pasta de saída.
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
 import html
@@ -14,12 +14,11 @@ from PySide6.QtWidgets import (
     QRadioButton, QButtonGroup, QLineEdit, QTableWidget, QTableWidgetItem,
     QProgressBar, QFileDialog, QMessageBox, QFrame, QHeaderView
 )
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
 from src.core.batch_processor import BatchProcessor, scan_pdf_folder
-from src.core.job_controller import JobWorker, JobController
-from src.ui.components.icon_provider import IconProvider
+from src.core.job_controller import JobWorker, JobController, run_in_background_responsive
 from src.config.constants import TOOLS_CATALOG
 from src.config.settings import settings
 from src.config.secrets import get_api_key
@@ -34,7 +33,7 @@ class BatchModal(QDialog):
     def __init__(self, folder_path: str, parent=None):
         super().__init__(parent)
         self.folder_path = folder_path
-        self.pdf_files: List[Path] = scan_pdf_folder(folder_path, include_subfolders=True)
+        self.pdf_files: List[Path] = []
         self.is_running = False
         self._was_cancelled = False
         self.current_worker: Optional[JobWorker] = None
@@ -43,6 +42,13 @@ class BatchModal(QDialog):
         self.setMinimumSize(780, 560)
         self.setModal(True)
 
+        try:
+            self.pdf_files = run_in_background_responsive(
+                lambda: scan_pdf_folder(folder_path, include_subfolders=True),
+                parent=self,
+            ) or []
+        except InterruptedError:
+            self.pdf_files = []
         self._init_ui()
 
     def _init_ui(self) -> None:
@@ -123,6 +129,7 @@ class BatchModal(QDialog):
         btn_browse = QPushButton(" Escolher Pasta...", cfg_box)
         btn_browse.setCursor(Qt.PointingHandCursor)
         btn_browse.setEnabled(False)
+        self.btn_browse_dest = btn_browse
         self.rb_dest_custom.toggled.connect(btn_browse.setEnabled)
         btn_browse.clicked.connect(self._browse_custom_dest)
 
@@ -181,6 +188,9 @@ class BatchModal(QDialog):
             self.txt_dest_custom.setText(folder)
 
     def _start_batch_processing(self) -> None:
+        if self.is_running or JobController.is_running():
+            QMessageBox.warning(self, "Processamento Ativo", "Aguarde a conclusão da tarefa em andamento.")
+            return
         if not self.pdf_files:
             QMessageBox.information(self, "Aviso", "Não há arquivos PDF ou imagens na pasta selecionada.")
             return
@@ -239,9 +249,13 @@ class BatchModal(QDialog):
         self.ai_engine_box.setEnabled(False)
         self.rb_dest_same.setEnabled(False)
         self.rb_dest_custom.setEnabled(False)
+        self.txt_dest_custom.setEnabled(False)
+        if hasattr(self, "btn_browse_dest"):
+            self.btn_browse_dest.setEnabled(False)
 
         def batch_task(worker: JobWorker):
             total = len(self.pdf_files)
+            root_dir = Path(self.folder_path)
             for idx, pdf_file in enumerate(self.pdf_files):
                 if worker.is_cancelled:
                     break
@@ -251,6 +265,7 @@ class BatchModal(QDialog):
                     tool_id=tool_id,
                     destination_mode=dest_mode,
                     custom_folder=custom_dir,
+                    root_folder=root_dir,
                 )
 
                 worker.signals.progress.emit(idx, total, f"Processando: {pdf_file.name}")
@@ -309,6 +324,10 @@ class BatchModal(QDialog):
                 status_item.setText("⏹️ Cancelado")
                 status_item.setForeground(QColor("#64748b"))
                 details_item.setText(details)
+            elif status == "SKIPPED":
+                status_item.setText("⏭️ Ignorado")
+                status_item.setForeground(QColor("#64748b"))
+                details_item.setText(details)
             else:
                 status_item.setText("⚠️ Erro")
                 status_item.setForeground(QColor("#dc2626"))
@@ -326,6 +345,10 @@ class BatchModal(QDialog):
         self.ai_engine_box.setEnabled(True)
         self.rb_dest_same.setEnabled(True)
         self.rb_dest_custom.setEnabled(True)
+        is_custom_dest = self.rb_dest_custom.isChecked()
+        self.txt_dest_custom.setEnabled(is_custom_dest)
+        if hasattr(self, "btn_browse_dest"):
+            self.btn_browse_dest.setEnabled(is_custom_dest)
         if cancelled:
             QMessageBox.information(
                 self,

@@ -2,7 +2,6 @@
 Testes unitários automatizados para o BatchProcessor e processamento em lote das 4 ferramentas.
 Verifica ordenação natural, resolução de destinos e resiliência a erros.
 """
-import pytest
 import pymupdf as fitz
 from pathlib import Path
 
@@ -37,8 +36,8 @@ def test_resolve_output_filepath(tmp_path):
     out_ocr = BatchProcessor.resolve_output_filepath(p, "ocr", "same_folder")
     assert out_ocr == tmp_path / "processo_pesquisavel.pdf"
 
-    out_tables = BatchProcessor.resolve_output_filepath(p, "tables", "same_folder")
-    assert out_tables == tmp_path / "processo_tabelas.xlsx"
+    out_ner = BatchProcessor.resolve_output_filepath(p, "auditner", "same_folder")
+    assert out_ner == tmp_path / "processo_entidades_lgpd.xlsx"
 
     # 2. Pasta customizada
     out_custom = BatchProcessor.resolve_output_filepath(p, "ocr", "custom_folder", str(custom_dir))
@@ -80,7 +79,6 @@ def test_scan_pdf_folder_includes_images_and_ignores_hidden(tmp_path):
 
 def test_batch_process_single_image_ocr_and_duration_format(tmp_path, monkeypatch):
     from PIL import Image, ImageDraw
-    from src.engines.ocr_engine import OCREngine
     from src.utils.hasher import compute_file_sha256
 
     img_path = tmp_path / "comprovante.png"
@@ -92,7 +90,6 @@ def test_batch_process_single_image_ocr_and_duration_format(tmp_path, monkeypatc
     out_pdf = BatchProcessor.resolve_output_filepath(img_path, "ocr", "same_folder")
     assert out_pdf == tmp_path / "comprovante_pesquisavel.pdf"
 
-    monkeypatch.setattr("src.engines.ocr.text_layer.GLYPHLESS_FONT_PATH", Path("nonexistent_font.ttf"))
     monkeypatch.setattr(
         "src.engines.ocr.pipeline.extract_tesseract_layout",
         lambda rgb, lang="por": [],
@@ -147,3 +144,47 @@ def test_batch_process_auditner_exports_xlsx(tmp_path):
     assert any("123.***.***-09" in str(v) for v in values)
     assert not any("123.456.789-09" in str(v) for v in values)
     assert any("1.250,00" in str(v) for v in values)
+
+
+def test_batch_custom_folder_collision_and_local_ai_tool(tmp_path, monkeypatch):
+    """Cobre desambiguação de colisões em custom_folder e execução em lote para local-ai."""
+    root = tmp_path / "lote"
+    sub_a = root / "sub_a"
+    sub_b = root / "sub_b"
+    out_dir = tmp_path / "saida_custom"
+    sub_a.mkdir(parents=True)
+    sub_b.mkdir(parents=True)
+    out_dir.mkdir(parents=True)
+
+    f1 = sub_a / "processo.pdf"
+    f2 = sub_b / "processo.pdf"
+
+    d1 = fitz.open()
+    p = d1.new_page(width=595, height=842)
+    p.insert_text((60, 120), "Despacho administrativo CGM-Rio", fontsize=10)
+    d1.save(str(f1))
+    d1.save(str(f2))
+    d1.close()
+
+    # 1. Espelhamento de subpastas evita sobrescrita em custom_folder
+    out1 = BatchProcessor.resolve_output_filepath(f1, "auditner", "custom_folder", custom_folder=str(out_dir), root_folder=str(root))
+    out2 = BatchProcessor.resolve_output_filepath(f2, "auditner", "custom_folder", custom_folder=str(out_dir), root_folder=str(root))
+    assert out1 != out2
+
+    # 2. Execução em lote de local-ai
+    def fake_transcribe_doc(**kw):
+        text = "## Página 1\n\nTexto transcrito."
+        out_p = kw.get("output_md_path")
+        if out_p:
+            Path(out_p).write_text(text, encoding="utf-8")
+        return text
+
+    monkeypatch.setattr(
+        "src.engines.local_ai_engine.LocalAIEngine.transcribe_document",
+        classmethod(lambda cls, **kw: fake_transcribe_doc(**kw)),
+    )
+    out_md = BatchProcessor.resolve_output_filepath(f1, "local-ai", "same_folder")
+    res_ai = BatchProcessor.process_single_file(f1, "local-ai", out_md, options={"ai_engine": "local"})
+    assert res_ai["status"] == "OK"
+    assert out_md.is_file()
+    assert "Texto transcrito." in out_md.read_text(encoding="utf-8")

@@ -26,7 +26,7 @@ from src.engines.ocr.models import (
     VlmProtocol,
     VlmRegion,
 )
-from src.engines.ocr.preprocess import PreparedPage, detect_unmapped_ink_regions
+from src.engines.ocr.preprocess import detect_unmapped_ink_regions
 from src.engines.ocr.region_router import (
     merge_vlm_regions_with_tesseract_blocks,
     select_blocks_for_vlm,
@@ -257,9 +257,10 @@ class TestHardwareFallbackToFastMode:
         pipeline = HybridOcrPipeline(mode="hybrid", vlm=None, auto_deskew=False)
         result_path = pipeline.run(str(in_pdf), str(out_pdf))
 
-        # Validações estritas de estado de contingência
+        # Validações estritas de estado de contingência sem mutar self.mode configurado
         assert pipeline.fallback_triggered is True, "O sinalizador fallback_triggered deve estar ativo."
-        assert pipeline.mode == OcrMode.FAST, "O modo do pipeline deve ter sido rebaixado para FAST."
+        assert pipeline.mode == OcrMode.HYBRID, "O modo configurado do pipeline deve permanecer preservado."
+        assert pipeline._active_run_mode is None
         assert "RAM insuficiente" in pipeline.fallback_reason
 
         # Valida que o PDF de saída foi gerado com sucesso pelo Tesseract
@@ -587,7 +588,7 @@ class TestOcrHandwritingInkAndRouting:
         with fitz.open(str(jpg_out)) as pdf_doc:
             assert pdf_doc.is_pdf
             rect = pdf_doc[0].rect
-            # Após transposição EXIF de 400x200 (90 deg), largura < altura
+            # Após transposição EXIF de 600x300 (90 deg), largura < altura
             assert rect.height > rect.width
 
 
@@ -616,14 +617,14 @@ def test_local_ai_provider_locate_regions_and_transcribe_page_rgb_bytes(monkeypa
             captured["locate_input"] = image_rgb
             return [VlmRegion(bbox=BBox(10.0, 20.0, 110.0, 60.0), label="manuscrito")]
 
-        def transcribe_crop(self, crop_rgb, rules_prompt="", thinking_mode=False, lang="por"):
+        def create_chat_completion(self, messages, max_tokens=2048, temperature=0.0, thinking_mode=False):
             captured["transcribe_kwargs"] = {
-                "crop_rgb": crop_rgb,
-                "rules_prompt": rules_prompt,
+                "messages": messages,
+                "max_tokens": max_tokens,
+                "temperature": temperature,
                 "thinking_mode": thinking_mode,
-                "lang": lang,
             }
-            return "Despacho transcrito"
+            return {"choices": [{"message": {"content": "Despacho transcrito"}, "finish_reason": "stop"}]}
 
     monkeypatch.setattr("src.engines.local_ai_engine.VLMSession", DummyVLMSession)
 
@@ -632,7 +633,11 @@ def test_local_ai_provider_locate_regions_and_transcribe_page_rgb_bytes(monkeypa
         acceleration="cpu",
         thinking_mode=False,
     )
-    sample_bytes = b"\x89PNG\r\n\x1a\nfake"
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (10, 10), color="white").save(buf, format="PNG")
+    sample_bytes = buf.getvalue()
 
     regions = provider.locate_regions(sample_bytes)
     assert captured["locate_input"] is sample_bytes
@@ -651,10 +656,10 @@ def test_local_ai_provider_locate_regions_and_transcribe_page_rgb_bytes(monkeypa
         lang="eng",
     )
     assert txt == "Despacho transcrito"
-    assert captured["transcribe_kwargs"]["crop_rgb"] is sample_bytes
-    assert captured["transcribe_kwargs"]["rules_prompt"] == "Preservar valores"
     assert captured["transcribe_kwargs"]["thinking_mode"] is True
-    assert captured["transcribe_kwargs"]["lang"] == "eng"
+    sys_msg = captured["transcribe_kwargs"]["messages"][0]["content"]
+    assert "Preservar valores" in sys_msg
+    assert "English" in sys_msg
 
 
 def test_detect_skew_angle_handles_n_by_4_hough_shape(monkeypatch, caplog):
@@ -726,5 +731,326 @@ def test_hybrid_pipeline_cancel_mid_page_does_not_mark_page_completed(tmp_path, 
     assert not out_pdf.exists()
     assert worker.finished_args == (False, "")
     assert saved_checkpoints == []
+
+
+class TestOcrHandwritingMaintenanceFixes:
+    """Testes de regressão para priorização de extração VLM em manuscritos e modo página inteira."""
+
+    def test_handwriting_region_absorbs_medium_conf_tesseract_fragments_preserving_solid_header(self):
+        """Fragmentos ruidosos do Tesseract (65-80% conf) sob manuscrito são absorvidos, preservando cabeçalho sólido."""
+        # Cabeçalho impresso sólido: 6 palavras >= 3 chars com 92% de confiança
+        header_words = [
+            OcrWord(
+                text=tok,
+                bbox=BBox(float(40 + idx * 90), 20.0, float(120 + idx * 90), 45.0),
+                confidence=92.0,
+                line_index=0,
+                word_index=idx,
+            )
+            for idx, tok in enumerate(["PREFEITURA", "MUNICIPAL", "CONTROLADORIA", "GERAL", "AUDITORIA", "FISCAL"])
+        ]
+        header_block = OcrBlock(
+            block_id=1,
+            lines=[OcrLine(words=header_words, bbox=BBox(40.0, 20.0, 580.0, 45.0))],
+            bbox=BBox(40.0, 20.0, 580.0, 45.0),
+            label="impresso",
+        )
+
+        # Fragmentos espúrios do Tesseract sobre manuscrito (confiança 72% e 74% — antes sobreviviam ao teto < 65%)
+        frag1 = OcrBlock(
+            block_id=2,
+            lines=[
+                OcrLine(
+                    words=[OcrWord(text="paio", bbox=BBox(60.0, 120.0, 130.0, 145.0), confidence=74.0)],
+                    bbox=BBox(60.0, 120.0, 130.0, 145.0),
+                )
+            ],
+            bbox=BBox(60.0, 120.0, 130.0, 145.0),
+            label="impresso",
+        )
+        frag2_words = [
+            OcrWord(text=t, bbox=BBox(float(60 + i * 50), 160.0, float(105 + i * 50), 185.0), confidence=72.0)
+            for i, t in enumerate(["maior", "risco", "envolve", "o", "s"])
+        ]
+        frag2 = OcrBlock(
+            block_id=3,
+            lines=[OcrLine(words=frag2_words, bbox=BBox(60.0, 160.0, 310.0, 185.0))],
+            bbox=BBox(60.0, 160.0, 310.0, 185.0),
+            label="impresso",
+        )
+
+        page_bgr = np.full((500, 650, 3), 255, dtype=np.uint8)
+        for y in range(130, 350, 30):
+            page_bgr[y : y + 4, 60:550] = 0
+
+        vlm_macro = VlmRegion(bbox=BBox(40.0, 100.0, 600.0, 400.0), label="manuscrito")
+        merged = merge_vlm_regions_with_tesseract_blocks(
+            [header_block, frag1, frag2], [vlm_macro], page_bgr, mode=OcrMode.HYBRID
+        )
+
+        assert len(merged) == 2
+        assert merged[0].block_id == 1
+        assert merged[0].text.startswith("PREFEITURA MUNICIPAL")
+        assert merged[1].label == "manuscrito"
+        assert merged[1].is_orphan is True
+
+    def test_partial_vlm_box_does_not_suppress_larger_morphological_ink_region(self, tmp_path, monkeypatch):
+        """Caixa parcial retornada por locate_regions dentro de macro-região morfológica é unificada sem descartar o restante."""
+        in_pdf = tmp_path / "hand_partial.pdf"
+        out_pdf = tmp_path / "hand_partial_out.pdf"
+
+        doc = fitz.open()
+        page = doc.new_page(width=600, height=800)
+        # Simula várias linhas de manuscrito ocupando grande área vertical
+        for y in range(100, 420, 32):
+            page.draw_line((60, y), (520, y + 4), color=(0, 0, 0), width=2.5)
+        pix = page.get_pixmap(dpi=150)
+        doc.close()
+
+        scan_doc = fitz.open()
+        sp = scan_doc.new_page(width=600, height=800)
+        sp.insert_image(sp.rect, pixmap=pix)
+        scan_doc.save(str(in_pdf))
+        scan_doc.close()
+
+        # VLM locate_regions devolve apenas um pedaço pequeno no canto superior esquerdo
+        small_partial = VlmRegion(bbox=BBox(120.0, 210.0, 260.0, 260.0), label="manuscrito")
+        large_ink = VlmRegion(bbox=BBox(100.0, 180.0, 1080.0, 860.0), label="manuscrito")
+
+        fake_vlm = DeterministicFakeVLM(
+            mock_regions=[small_partial],
+            mock_transcription="Texto manuscrito completo preservado integralmente.",
+        )
+
+        rescue_flags = []
+
+        def spy_tesseract(rgb_img, lang="por", enable_rescue=True):
+            rescue_flags.append(enable_rescue)
+            return []
+
+        monkeypatch.setattr("src.engines.ocr.pipeline.extract_tesseract_layout", spy_tesseract)
+        monkeypatch.setattr("src.engines.ocr.pipeline.detect_unmapped_ink_regions", lambda *a, **kw: [large_ink])
+
+        pipeline = HybridOcrPipeline(mode=OcrMode.HYBRID, vlm=fake_vlm, dpi=150)
+        pipeline.run(str(in_pdf), str(out_pdf))
+
+        assert rescue_flags == [False]
+        assert fake_vlm.transcribe_calls == 1
+        crop_h, crop_w = fake_vlm.transcribed_crops_shapes[0][:2]
+        # O recorte enviado ao VLM deve cobrir a macro-região grande (~680x980), nunca só a caixinha 50x140
+        assert crop_w >= 900
+        assert crop_h >= 600
+
+        # Verifica que no modo FAST o resgate CLAHE permanece habilitado (enable_rescue=True)
+        rescue_flags.clear()
+        fast_out = tmp_path / "fast_out.pdf"
+        HybridOcrPipeline(mode=OcrMode.FAST, dpi=150).run(str(in_pdf), str(fast_out))
+        assert rescue_flags == [True]
+
+    def test_accurate_mode_sends_full_page_directly_to_vlm_and_omits_markdown_rules(self, tmp_path, monkeypatch):
+        """No modo ACCURATE com baixa cobertura Tesseract, envia a página inteira ao VLM e omite STRIP_HEADERS/CONSOLIDATE_MD."""
+        in_pdf = tmp_path / "nuextract_handwriting.pdf"
+        out_pdf = tmp_path / "nuextract_handwriting_out.pdf"
+
+        doc = fitz.open()
+        page = doc.new_page(width=595, height=842)
+        for y in range(120, 520, 35):
+            page.draw_line((70, y), (510, y + 3), color=(0, 0, 0), width=2.0)
+        pix = page.get_pixmap(dpi=150)
+        doc.close()
+
+        scan_doc = fitz.open()
+        sp = scan_doc.new_page(width=595, height=842)
+        sp.insert_image(sp.rect, pixmap=pix)
+        scan_doc.save(str(in_pdf))
+        scan_doc.close()
+
+        expected_text = (
+            "Maior risco envolve o SIAM por dificuldades de manutenção e atualização;\n"
+            "Compendário de divórcios e IPTU, com riscos em 50%(aproximadamente) do total - 2/3 (1ºe irregular)."
+        )
+        received_rules: List[str] = []
+
+        class FullPageSpyVLM(DeterministicFakeVLM):
+            def transcribe_crop(self, crop_rgb, tesseract_hint="", rules_prompt="", label="impresso", lang="por"):
+                received_rules.append(rules_prompt)
+                return super().transcribe_crop(
+                    crop_rgb=crop_rgb,
+                    tesseract_hint=tesseract_hint,
+                    rules_prompt=rules_prompt,
+                    label=label,
+                )
+
+        spy_vlm = FullPageSpyVLM(mock_regions=[], mock_transcription=expected_text)
+
+        # Tesseract retorna apenas lixo esparso típico de manuscrito
+        noisy_block = OcrBlock(
+            block_id=1,
+            lines=[
+                OcrLine(
+                    words=[
+                        OcrWord(text="paio", bbox=BBox(80.0, 120.0, 140.0, 145.0), confidence=68.0),
+                        OcrWord(text="dados", bbox=BBox(160.0, 120.0, 230.0, 145.0), confidence=71.0),
+                    ],
+                    bbox=BBox(80.0, 120.0, 230.0, 145.0),
+                )
+            ],
+            bbox=BBox(80.0, 120.0, 230.0, 145.0),
+            label="impresso",
+        )
+        monkeypatch.setattr("src.engines.ocr.pipeline.extract_tesseract_layout", lambda *a, **kw: [noisy_block])
+        monkeypatch.setattr(
+            "src.engines.ocr.pipeline.get_active_prompt_rules",
+            lambda: [
+                {"code": "STRIP_HEADERS", "title": "Remover Cabeçalhos", "system_prompt": "Ignore rodapés"},
+                {"code": "CONSOLIDATE_MD", "title": "Consolidar MD", "system_prompt": "Formate em Markdown"},
+                {"code": "TRANSCRIBE_HAND", "title": "Manuscritos", "system_prompt": "Transcreva manuscritos"},
+            ],
+        )
+
+        pipeline = HybridOcrPipeline(mode=OcrMode.ACCURATE, vlm=spy_vlm, dpi=150)
+        res_path = pipeline.run(str(in_pdf), str(out_pdf))
+
+        assert Path(res_path).exists()
+        # Enviou a página inteira diretamente ao VLM sem chamar locate_regions
+        assert spy_vlm.locate_calls == 0
+        assert spy_vlm.transcribe_calls == 1
+        crop_h, crop_w = spy_vlm.transcribed_crops_shapes[0][:2]
+        assert crop_w > 1100 and crop_h > 1600
+
+        # Omitiu STRIP_HEADERS e CONSOLIDATE_MD do OCR, preservando TRANSCRIBE_HAND
+        assert len(received_rules) == 1
+        assert "TRANSCRIBE_HAND" not in received_rules[0] or "Manuscritos" in received_rules[0]
+        assert "Manuscritos" in received_rules[0]
+        assert "Remover Cabeçalhos" not in received_rules[0]
+        assert "Consolidar MD" not in received_rules[0]
+
+        # Valida que o PDF pesquisável final contém o texto do VLM e NÃO o lixo do Tesseract
+        with fitz.open(str(out_pdf)) as out_doc:
+            extracted = out_doc[0].get_text("text")
+        assert "SIAM" in extracted
+        assert "50%(aproximadamente)" in extracted
+        assert "2/3" in extracted
+        assert "paio" not in extracted
+
+    def test_accurate_full_page_preserves_printed_anchors_and_aligns_handwriting_gap(self, tmp_path, monkeypatch):
+        """Em página mista no modo ACCURATE, preserva caixas exatas do Tesseract no topo impresso e alinha manuscrito abaixo."""
+        in_pdf = tmp_path / "mixed_ata.pdf"
+        out_pdf = tmp_path / "mixed_ata_out.pdf"
+
+        # Gera imagem 1240x1754 (~150 DPI A4) com topo impresso + base manuscrita pautada
+        img = np.full((1754, 1240, 3), 255, dtype=np.uint8)
+        # Blocos simulando 2 linhas impressas no topo
+        img[180:215, 180:760] = 0
+        img[260:295, 180:520] = 0
+        # 3 linhas pautadas finas + traços de escrita cursiva na metade inferior (y=750..1080)
+        for ry in (780, 890, 1000, 1120):
+            img[ry : ry + 2, 160:1080] = 0
+        img[752:782, 200:960] = 0
+        img[862:892, 200:980] = 0
+        img[972:1002, 200:600] = 0
+
+        pil_img = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+        buf = io.BytesIO()
+        pil_img.save(buf, format="PNG")
+        scan_doc = fitz.open()
+        sp = scan_doc.new_page(width=595, height=842)
+        sp.insert_image(sp.rect, stream=buf.getvalue())
+        scan_doc.save(str(in_pdf))
+        scan_doc.close()
+
+        # Tesseract reconhece bem os 2 blocos impressos do topo, mas gera lixo de baixa conf na base
+        printed_b1 = OcrBlock(
+            block_id=1,
+            lines=[
+                OcrLine(
+                    words=[
+                        OcrWord(text="Orgao:", bbox=BBox(180.0, 180.0, 270.0, 215.0), confidence=92.0, line_index=0, word_index=0),
+                        OcrWord(text="Secretaria", bbox=BBox(280.0, 180.0, 420.0, 215.0), confidence=95.0, line_index=0, word_index=1),
+                        OcrWord(text="Municipal", bbox=BBox(430.0, 180.0, 560.0, 215.0), confidence=94.0, line_index=0, word_index=2),
+                        OcrWord(text="Fazenda", bbox=BBox(570.0, 180.0, 760.0, 215.0), confidence=93.0, line_index=0, word_index=3),
+                    ],
+                    bbox=BBox(180.0, 180.0, 760.0, 215.0),
+                    line_index=0,
+                )
+            ],
+            bbox=BBox(180.0, 180.0, 760.0, 215.0),
+            label="impresso",
+        )
+        printed_b2 = OcrBlock(
+            block_id=2,
+            lines=[
+                OcrLine(
+                    words=[
+                        OcrWord(text="Ordem", bbox=BBox(180.0, 260.0, 270.0, 295.0), confidence=95.0, line_index=0, word_index=0),
+                        OcrWord(text="de", bbox=BBox(280.0, 260.0, 310.0, 295.0), confidence=94.0, line_index=0, word_index=1),
+                        OcrWord(text="servico:", bbox=BBox(320.0, 260.0, 415.0, 295.0), confidence=91.0, line_index=0, word_index=2),
+                        OcrWord(text="163/2024.", bbox=BBox(425.0, 260.0, 520.0, 295.0), confidence=96.0, line_index=0, word_index=3),
+                    ],
+                    bbox=BBox(180.0, 260.0, 520.0, 295.0),
+                    line_index=0,
+                )
+            ],
+            bbox=BBox(180.0, 260.0, 520.0, 295.0),
+            label="impresso",
+        )
+        noisy_hand = OcrBlock(
+            block_id=3,
+            lines=[
+                OcrLine(
+                    words=[
+                        OcrWord(text=t, bbox=BBox(200.0 + i * 60.0, 760.0, 250.0 + i * 60.0, 790.0), confidence=35.0)
+                        for i, t in enumerate(["paio", "nove", "x", "dados", "z", "k", "m", "q"])
+                    ],
+                    bbox=BBox(200.0, 760.0, 680.0, 790.0),
+                )
+            ],
+            bbox=BBox(200.0, 760.0, 680.0, 790.0),
+            label="impresso",
+        )
+
+        vlm_full_text = (
+            "Órgão: Secretaria Municipal Fazenda\n"
+            "Ordem de serviço: 163/2024.\n"
+            "Maior risco envolve o SIAM por dificuldades de manutenção e atualização com 50%(aproximadamente) do cadastro irregular."
+        )
+        spy_vlm = DeterministicFakeVLM(mock_regions=[], mock_transcription=vlm_full_text)
+        monkeypatch.setattr(
+            "src.engines.ocr.pipeline.extract_tesseract_layout",
+            lambda *a, **kw: [printed_b1, printed_b2, noisy_hand],
+        )
+
+        pipeline = HybridOcrPipeline(mode=OcrMode.ACCURATE, vlm=spy_vlm, dpi=150, auto_deskew=False, enable_osd=False)
+        res_path = pipeline.run(str(in_pdf), str(out_pdf))
+
+        assert Path(res_path).exists()
+        assert spy_vlm.locate_calls == 0
+        assert spy_vlm.transcribe_calls == 1
+
+        with fitz.open(str(out_pdf)) as out_doc:
+            p0 = out_doc[0]
+            # 163/2024. preservou a caixa exata do Tesseract (425..520 px @ 150 DPI -> ~204..250 pt), sem esticar para 595 pt!
+            hits_os = p0.search_for("163/2024.")
+            assert len(hits_os) >= 1
+            assert 195.0 <= hits_os[0].x0 <= 215.0
+            assert hits_os[0].x1 <= 265.0
+            assert 115.0 <= hits_os[0].y0 <= 140.0
+
+            # Acento corrigido pelo VLM dentro da caixa exata do Tesseract (180..270 px -> ~86..130 pt)
+            hits_org = p0.search_for("Órgão:")
+            assert len(hits_org) >= 1
+            assert 80.0 <= hits_org[0].x0 <= 95.0
+            assert hits_org[0].x1 <= 145.0
+
+            # Texto manuscrito posicionado estritamente na região inferior (y > 330 pt) e sem invadir margem esquerda
+            hits_siam = p0.search_for("SIAM")
+            hits_pct = p0.search_for("50%(aproximadamente)")
+            assert len(hits_siam) >= 1 and len(hits_pct) >= 1
+            assert hits_siam[0].y0 >= 330.0
+            assert hits_siam[0].x0 >= 80.0
+            assert hits_pct[0].y0 >= 330.0
+            assert "paio" not in p0.get_text("text")
+
+
 
 

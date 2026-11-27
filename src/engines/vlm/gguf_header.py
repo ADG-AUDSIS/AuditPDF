@@ -1,0 +1,160 @@
+"""
+Leitor leve de cabeçalho binário GGUF (v2/v3) para inspeção de metadados sem carregar pesos.
+Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
+"""
+import os
+import struct
+from pathlib import Path
+from typing import Any, Dict, Optional, Union
+
+_GGUF_TYPE_UINT8 = 0
+_GGUF_TYPE_INT8 = 1
+_GGUF_TYPE_UINT16 = 2
+_GGUF_TYPE_INT16 = 3
+_GGUF_TYPE_UINT32 = 4
+_GGUF_TYPE_INT32 = 5
+_GGUF_TYPE_FLOAT32 = 6
+_GGUF_TYPE_BOOL = 7
+_GGUF_TYPE_STRING = 8
+_GGUF_TYPE_ARRAY = 9
+_GGUF_TYPE_UINT64 = 10
+_GGUF_TYPE_INT64 = 11
+_GGUF_TYPE_FLOAT64 = 12
+
+_GGUF_SCALAR_SIZES: Dict[int, int] = {
+    _GGUF_TYPE_UINT8: 1,
+    _GGUF_TYPE_INT8: 1,
+    _GGUF_TYPE_BOOL: 1,
+    _GGUF_TYPE_UINT16: 2,
+    _GGUF_TYPE_INT16: 2,
+    _GGUF_TYPE_UINT32: 4,
+    _GGUF_TYPE_INT32: 4,
+    _GGUF_TYPE_FLOAT32: 4,
+    _GGUF_TYPE_UINT64: 8,
+    _GGUF_TYPE_INT64: 8,
+    _GGUF_TYPE_FLOAT64: 8,
+}
+
+
+def _skip_gguf_value(fh: Any, val_type: int) -> bool:
+    """Avança o cursor do arquivo sobre um valor GGUF de tipo arbitrário sem alocá-lo em memória."""
+    scalar_sz = _GGUF_SCALAR_SIZES.get(val_type)
+    if scalar_sz is not None:
+        fh.seek(scalar_sz, os.SEEK_CUR)
+        return True
+    if val_type == _GGUF_TYPE_STRING:
+        raw_len = fh.read(8)
+        if len(raw_len) < 8:
+            return False
+        str_len = struct.unpack("<Q", raw_len)[0]
+        fh.seek(str_len, os.SEEK_CUR)
+        return True
+    if val_type == _GGUF_TYPE_ARRAY:
+        raw_hdr = fh.read(12)
+        if len(raw_hdr) < 12:
+            return False
+        elem_type, arr_len = struct.unpack("<IQ", raw_hdr)
+        elem_scalar_sz = _GGUF_SCALAR_SIZES.get(elem_type)
+        if elem_scalar_sz is not None:
+            fh.seek(elem_scalar_sz * arr_len, os.SEEK_CUR)
+            return True
+        for _ in range(arr_len):
+            if not _skip_gguf_value(fh, elem_type):
+                return False
+        return True
+    return False
+
+
+def _read_gguf_int_value(fh: Any, val_type: int) -> Optional[int]:
+    """Lê um inteiro positivo de metadado GGUF (u32, i32, u64 ou i64)."""
+    if val_type == _GGUF_TYPE_UINT32:
+        raw = fh.read(4)
+        return struct.unpack("<I", raw)[0] if len(raw) == 4 else None
+    if val_type == _GGUF_TYPE_INT32:
+        raw = fh.read(4)
+        return struct.unpack("<i", raw)[0] if len(raw) == 4 else None
+    if val_type == _GGUF_TYPE_UINT64:
+        raw = fh.read(8)
+        return struct.unpack("<Q", raw)[0] if len(raw) == 8 else None
+    if val_type == _GGUF_TYPE_INT64:
+        raw = fh.read(8)
+        return struct.unpack("<q", raw)[0] if len(raw) == 8 else None
+    return None
+
+
+def read_gguf_layer_count(model_path: Union[str, Path]) -> Optional[int]:
+    """
+    Lê a quantidade de camadas/blocos (<arch>.block_count) diretamente do cabeçalho
+    binário de qualquer arquivo GGUF (v2/v3) percorrendo a tabela KV com seek O(1)
+    sobre arrays/strings longos, sem carregar pesos na memória.
+    """
+    try:
+        path = Path(model_path)
+        file_size = path.stat().st_size if path.is_file() else 0
+        if file_size < 24:
+            return None
+
+        # 1. Parsing estrutural conforme especificação GGUF v2/v3
+        with open(path, "rb") as f:
+            hdr = f.read(24)
+            if len(hdr) < 24 or hdr[:4] != b"GGUF":
+                return None
+            version, _tensor_count, kv_count = struct.unpack("<IQQ", hdr[4:24])
+            if version in (2, 3) and 1 <= kv_count <= 4096:
+                parsed_ok = True
+                for _ in range(kv_count):
+                    raw_klen = f.read(8)
+                    if len(raw_klen) < 8:
+                        parsed_ok = False
+                        break
+                    klen = struct.unpack("<Q", raw_klen)[0]
+                    if klen == 0 or klen > 512:
+                        parsed_ok = False
+                        break
+                    key_bytes = f.read(klen)
+                    if len(key_bytes) < klen:
+                        parsed_ok = False
+                        break
+                    raw_vtype = f.read(4)
+                    if len(raw_vtype) < 4:
+                        parsed_ok = False
+                        break
+                    vtype = struct.unpack("<I", raw_vtype)[0]
+                    if key_bytes.endswith(b".block_count"):
+                        is_aux_modality = (b".vision." in key_bytes) or (b".audio." in key_bytes)
+                        if not is_aux_modality and vtype in (
+                            _GGUF_TYPE_UINT32,
+                            _GGUF_TYPE_INT32,
+                            _GGUF_TYPE_UINT64,
+                            _GGUF_TYPE_INT64,
+                        ):
+                            val = _read_gguf_int_value(f, vtype)
+                            if val is not None and 1 <= val <= 512:
+                                return int(val)
+                            continue
+                    if not _skip_gguf_value(f, vtype):
+                        parsed_ok = False
+                        break
+                if parsed_ok:
+                    return None
+
+        # 2. Fallback tolerante para cabeçalhos parciais/compactos (ex.: fixtures sintéticos)
+        with open(path, "rb") as f:
+            head = f.read(min(file_size, 131072))
+        marker = b".block_count"
+        idx = head.find(marker)
+        if idx == -1:
+            return None
+        pos = idx + len(marker)
+        if pos + 8 > len(head):
+            return None
+        val_type, val = struct.unpack_from("<II", head, pos)
+        if val_type in (_GGUF_TYPE_UINT32, _GGUF_TYPE_INT32) and 1 <= val <= 512:
+            return int(val)
+        if val_type in (_GGUF_TYPE_UINT64, _GGUF_TYPE_INT64) and pos + 12 <= len(head):
+            val64 = struct.unpack_from("<Q", head, pos + 4)[0]
+            if 1 <= val64 <= 512:
+                return int(val64)
+        return None
+    except Exception:
+        return None

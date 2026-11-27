@@ -1,9 +1,8 @@
 """
 Teste de integração de ponta a ponta (E2E) de todo o pipeline do AuditPDF.
-Novo escopo estrito: OCR Híbrido, Tabelas para Excel e Rastreamento AuditNER.
+Escopo oficial: OCR Híbrido, Transcrição com IA e Rastreamento AuditNER & LGPD.
 AuditPDF - CGM-Rio.
 """
-import os
 import pymupdf as fitz
 import openpyxl
 import pytest
@@ -11,8 +10,6 @@ from pathlib import Path
 
 from src.engines.pdf_structural import PDFStructuralEngine
 from src.engines.ocr_engine import OCREngine
-from src.engines.table_extractor import TableExtractor
-from src.engines.excel_exporter import ExcelExporter
 from src.engines.audit_ner import AuditNER
 from src.core.checkpoint_manager import CheckpointManager
 from src.db.repository import create_session, record_audit_log, get_recent_audit_logs
@@ -23,7 +20,7 @@ from src.core.job_controller import JobController, JobWorker
 from src.core.thread_pool import CentralThreadPool
 from src.ui.main_window import MainWindow
 from src.ui.components.progress_modal import ProgressModal
-from src.ui.drawers.tool_options import OCROptionsWidget, NEROptionsWidget
+from src.ui.drawers.tool_options import NEROptionsWidget
 
 
 class TestFullPipeline:
@@ -44,12 +41,24 @@ class TestFullPipeline:
         p1.insert_text((50, 180), "Data da Homologação: 09/10/2026", fontsize=10)
         p1.insert_text((50, 200), "Valor Total Empenhado: R$ 63.700,50", fontsize=10)
 
-        # Folha 2: Demonstrativo de Despesas
+        # Folha 2: Demonstrativo de Despesas com grade vetorial determinística (Lattice)
         p2 = doc.new_page(width=595, height=842)
         p2.insert_text((50, 70), "DEMONSTRATIVO DE LIQUIDAÇÃO DE DESPESA", fontsize=12)
-        p2.insert_text((50, 100), "Item | Descrição | Valor", fontsize=10)
-        p2.insert_text((50, 120), "01 | Consultoria em Governança | R$ 45.200,00", fontsize=10)
-        p2.insert_text((50, 140), "02 | Treinamento de Servidores | R$ 18.500,50", fontsize=10)
+        col_xs = [50, 110, 380, 520]
+        row_ys = [90, 120, 150, 180]
+        for x in col_xs:
+            p2.draw_line((x, row_ys[0]), (x, row_ys[-1]), color=(0, 0, 0), width=1)
+        for y in row_ys:
+            p2.draw_line((col_xs[0], y), (col_xs[-1], y), color=(0, 0, 0), width=1)
+        p2.insert_text((58, 110), "Item", fontsize=10)
+        p2.insert_text((118, 110), "Descrição", fontsize=10)
+        p2.insert_text((390, 110), "Valor", fontsize=10)
+        p2.insert_text((58, 140), "01", fontsize=10)
+        p2.insert_text((118, 140), "Consultoria em Governança", fontsize=10)
+        p2.insert_text((390, 140), "R$ 45.200,00", fontsize=10)
+        p2.insert_text((58, 170), "02", fontsize=10)
+        p2.insert_text((118, 170), "Treinamento de Servidores", fontsize=10)
+        p2.insert_text((390, 170), "R$ 18.500,50", fontsize=10)
 
         doc.save(doc_path)
         doc.close()
@@ -66,11 +75,11 @@ class TestFullPipeline:
         sess_id = create_session(test_document, file_hash, 2, info["file_size_bytes"])
         assert sess_id > 0
 
-        # 3. Renderização de Miniaturas e Página
-        pix_thumb = PDFStructuralEngine.render_thumbnail(test_document, 1)
-        assert pix_thumb.width() > 0
-        pix_page = PDFStructuralEngine.render_page(test_document, 1, zoom=1.0)
-        assert pix_page.width() > 0
+        # 3. Renderização de Miniaturas e Página (APIs QImage thread-safe)
+        img_thumb = PDFStructuralEngine.render_thumbnail_qimage(test_document, 1)
+        assert img_thumb.width() > 0
+        img_page = PDFStructuralEngine.render_page_qimage(test_document, 1, zoom=1.0)
+        assert img_page.width() > 0
 
         # 4. AuditNER e Validação Módulo 11
         entities = AuditNER.scan_document(test_document)
@@ -86,16 +95,15 @@ class TestFullPipeline:
         assert cnpj_ent.is_valid_mod11 is True
         assert "42.498.600/0001-71" in cnpj_ent.raw_value
 
-        # 5. Extração de Tabelas e Exportação para Excel
-        out_xlsx = str(tmp_path / "empenho.xlsx")
-        with fitz.open(test_document) as doc:
-            grids = TableExtractor.detect_lattice_tables(doc[1], page_number=2)
-            if grids:
-                ExcelExporter.export_grids_to_excel(grids, out_xlsx, add_total_sum_row=True)
-                assert Path(out_xlsx).exists()
-                wb = openpyxl.load_workbook(out_xlsx)
-                assert len(wb.sheetnames) >= 1
-                wb.close()
+        # 5. Exportação do inventário AuditNER para Excel (com máscara LGPD)
+        out_xlsx = str(tmp_path / "entidades_ner.xlsx")
+        AuditNER.export_entities_to_excel(entities, out_xlsx)
+        assert Path(out_xlsx).exists()
+        wb = openpyxl.load_workbook(out_xlsx, data_only=False)
+        assert len(wb.sheetnames) >= 1
+        ws = wb.active
+        assert ws.max_row >= 5
+        wb.close()
 
         # 6. Checkpoint Incremental
         CheckpointManager.save_checkpoint(
@@ -263,12 +271,15 @@ class TestFullPipeline:
     def test_bug9_checkpoint_preserved_on_cancel(
         self, qapp, test_document, tmp_path, monkeypatch
     ):
-        """Preservação de Checkpoint incremental ao cancelar OCREngine.generate_searchable_pdf."""
-        monkeypatch.setattr("src.engines.ocr_engine.CHECKPOINT_FREQUENCY", 1)
-        test_checkpoint_path = tmp_path / "checkpoint.json"
-        monkeypatch.setattr("src.core.checkpoint_manager.CHECKPOINT_PATH", test_checkpoint_path)
+        """Preservação de Checkpoint v2 incremental ao cancelar OCREngine.generate_searchable_pdf."""
+        from src.utils.hasher import compute_file_sha256
 
-        CheckpointManager.clear_checkpoint()
+        monkeypatch.setattr("src.engines.ocr_engine.CHECKPOINT_FREQUENCY", 1)
+        jobs_dir = tmp_path / "jobs"
+        monkeypatch.setattr("src.core.checkpoint_manager.JOBS_DIR", jobs_dir)
+
+        doc_hash = compute_file_sha256(test_document)
+        CheckpointManager.clear_job(doc_hash)
 
         worker1 = JobWorker(lambda w: None)
         worker1.signals.page_completed.connect(
@@ -283,9 +294,9 @@ class TestFullPipeline:
             f"generate_searchable_pdf deveria emitir success=False após cancelamento, mas emitiu: {worker1._finished_args}"
         )
 
-        cp = CheckpointManager.load_checkpoint()
-        assert cp is not None, "Checkpoint foi indevidamente removido ao cancelar generate_searchable_pdf"
+        cp = CheckpointManager.find_resumable_job(test_document, doc_hash)
+        assert cp is not None, "Checkpoint v2 foi indevidamente removido ao cancelar generate_searchable_pdf"
         assert cp["last_completed_page"] == 1, (
             f"last_completed_page deveria ser 1, mas foi {cp.get('last_completed_page')}"
         )
-        CheckpointManager.clear_checkpoint()
+        CheckpointManager.clear_job(doc_hash)

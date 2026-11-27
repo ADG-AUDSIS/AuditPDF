@@ -20,14 +20,12 @@ from PySide6.QtWidgets import (
     QLineEdit, QPushButton, QComboBox, QCheckBox, QFrame, QFileDialog,
     QMessageBox, QScrollArea, QSizePolicy
 )
-from PySide6.QtCore import Qt, Signal, QSize
+from PySide6.QtCore import Qt, Signal
 
 from src.config.constants import (
     APP_NAME,
     APP_VERSION,
     MODELS_DIR,
-    TEMP_DIR,
-    DATA_DIR,
     get_available_vlm_models,
     resolve_tesseract_cmd,
 )
@@ -35,12 +33,15 @@ from src.config.settings import settings
 from src.ui.theme import apply_theme
 from src.ui.components.icon_provider import IconProvider
 from src.core.checkpoint_manager import JOBS_DIR
-from src.config.secrets import get_api_key, set_api_key
+from src.core.job_controller import run_in_background_responsive
+from src.config.secrets import delete_api_key, get_api_key, set_api_key
 from src.engines.providers.api_provider import (
     DEFAULT_ENDPOINTS,
+    DEFAULT_MODELS,
     ExternalAPIProvider,
     normalize_model_name,
     sanitize_error_message,
+    validate_external_url,
 )
 from src.ui.components.external_ai_consent import ExternalAIConsentModal, clear_session_consent
 
@@ -72,11 +73,20 @@ class SettingsWorkspace(QWidget):
         header_layout.setContentsMargins(0, 0, 0, 10)
 
         title_col = QVBoxLayout()
-        title_lbl = QLabel(f"⚙️ Configurações Locais — {APP_NAME} v{APP_VERSION}", header_box)
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(8)
+        self._header_icon_lbl = QLabel(header_box)
+        self._header_icon_lbl.setFixedSize(20, 20)
+        self._header_icon_lbl.setAlignment(Qt.AlignCenter)
+        title_row.addWidget(self._header_icon_lbl)
+        title_lbl = QLabel(f"Configurações Locais — {APP_NAME} v{APP_VERSION}", header_box)
         title_lbl.setObjectName("SettingsTitleLabel")
+        title_row.addWidget(title_lbl)
+        title_row.addStretch()
+        title_col.addLayout(title_row)
         subtitle_lbl = QLabel("Preferências de estação de trabalho, parâmetros de IA e governança de dados", header_box)
         subtitle_lbl.setObjectName("SettingsSubtitleLabel")
-        title_col.addWidget(title_lbl)
         title_col.addWidget(subtitle_lbl)
         header_layout.addLayout(title_col)
         header_layout.addStretch()
@@ -125,6 +135,28 @@ class SettingsWorkspace(QWidget):
 
         scroll.setWidget(content_widget)
         outer_layout.addWidget(scroll)
+        self.update_theme_icons(getattr(settings, "theme", "light"))
+
+    def update_theme_icons(self, theme_name: str = "light") -> None:
+        """Atualiza os ícones vetoriais de cards e botões conforme o tema ativo."""
+        is_dark = str(theme_name or "").strip().lower() == "dark"
+        accent = "#7da2d4" if is_dark else "#3d5a80"
+        fg = "#f1f5f9" if is_dark else "#293241"
+        danger = "#f87171" if is_dark else "#b91c1c"
+        if hasattr(self, "_header_icon_lbl"):
+            self._header_icon_lbl.setPixmap(IconProvider.get_pixmap("sliders", color=accent, size=18))
+        for icon_lbl, icon_name in getattr(self, "_bento_card_icons", []):
+            icon_lbl.setPixmap(IconProvider.get_pixmap(icon_name, color=accent, size=18))
+        if hasattr(self, "btn_reload_models"):
+            self.btn_reload_models.setIcon(IconProvider.get_icon("rotate-cw", color=fg, size=14))
+        if hasattr(self, "btn_open_models_dir"):
+            self.btn_open_models_dir.setIcon(IconProvider.get_icon("folder-open", color=fg, size=14))
+        if hasattr(self, "btn_clear_temp"):
+            self.btn_clear_temp.setIcon(IconProvider.get_icon("trash-2", color=danger, size=14))
+        if hasattr(self, "btn_clear_recents"):
+            self.btn_clear_recents.setIcon(IconProvider.get_icon("trash-2", color=fg, size=14))
+        if hasattr(self, "btn_view_logs"):
+            self.btn_view_logs.setIcon(IconProvider.get_icon("file-text", color=accent, size=14))
 
     def _create_bento_box(self, title: str, icon_name: str) -> tuple[QFrame, QVBoxLayout]:
         """Cria container Bento Card padrão."""
@@ -136,9 +168,15 @@ class SettingsWorkspace(QWidget):
 
         header = QHBoxLayout()
         icon_lbl = QLabel(box)
-        icon_lbl.setPixmap(IconProvider.get_icon(icon_name, color="#3d5a80", size=18).pixmap(18, 18))
-        lbl = QLabel(f"<b>{title}</b>", box)
-        lbl.setStyleSheet("font-size: 14px;")
+        if not hasattr(self, "_bento_card_icons"):
+            self._bento_card_icons: list[tuple[QLabel, str]] = []
+        self._bento_card_icons.append((icon_lbl, icon_name))
+        is_dark = str(getattr(settings, "theme", "light") or "light").strip().lower() == "dark"
+        accent = "#7da2d4" if is_dark else "#3d5a80"
+        icon_lbl.setPixmap(IconProvider.get_pixmap(icon_name, color=accent, size=18))
+        lbl = QLabel(title, box)
+        lbl.setTextFormat(Qt.TextFormat.PlainText)
+        lbl.setProperty("class", "SettingsCardTitle")
         header.addWidget(icon_lbl)
         header.addWidget(lbl)
         header.addStretch()
@@ -336,17 +374,9 @@ class SettingsWorkspace(QWidget):
     def _on_provider_changed(self, index: int) -> None:
         """Atualiza URL, modelo e chave ao alternar o provedor de IA externa."""
         provider = self.combo_api_provider.currentData()
-        endpoints = {
-            "gemini": ("https://generativelanguage.googleapis.com", "gemini-2.5-flash"),
-            "openai": ("https://api.openai.com/v1", "gpt-4o-mini"),
-            "anthropic": ("https://api.anthropic.com/v1", "claude-3-5-sonnet-20241022"),
-            "ollama": ("http://localhost:11434/v1", "llama3.2-vision"),
-            "custom": ("https://api.openai.com/v1", "gpt-4o-mini"),
-        }
-        if provider in endpoints:
-            default_url, default_model = endpoints[provider]
-            self.txt_api_url.setText(default_url)
-            self._populate_api_model_combo([], default_model)
+        if provider in DEFAULT_ENDPOINTS:
+            self.txt_api_url.setText(DEFAULT_ENDPOINTS[provider])
+            self._populate_api_model_combo([], DEFAULT_MODELS.get(provider, ""))
             key = get_api_key(f"api_key_{provider}") or ""
             self.txt_api_key.setText(key)
 
@@ -412,9 +442,12 @@ class SettingsWorkspace(QWidget):
                 getattr(self, "btn_detect_models", None),
                 getattr(self, "btn_test_conn", None),
             ]
-            prov, best, detected = run_in_background_responsive(
+            res_tuple = run_in_background_responsive(
                 _fetch_models, parent=self, disable_widgets=disable_list
             )
+            if not res_tuple:
+                return
+            prov, best, detected = res_tuple
             if best and detected:
                 self._populate_api_model_combo(detected, best)
                 settings.api_provider_type = provider
@@ -482,6 +515,8 @@ class SettingsWorkspace(QWidget):
                     "Nenhum Modelo Detectado",
                     "A API respondeu, mas não retornou modelos compatíveis para listagem automática.",
                 )
+        except InterruptedError:
+            return
         except Exception as ex:
             safe_err = sanitize_error_message(str(ex), key)
             QMessageBox.warning(self, "Falha na Detecção", f"Não foi possível consultar os modelos na API:\n{safe_err}")
@@ -495,30 +530,22 @@ class SettingsWorkspace(QWidget):
         model_layout.addWidget(QLabel("Modelo VLM Padrão:", card))
         self.combo_default_model = QComboBox(card)
         self.combo_default_model.setSizeAdjustPolicy(QComboBox.AdjustToContents)
-        discovered = get_available_vlm_models()
-        if discovered:
-            for lbl, p in discovered:
-                self.combo_default_model.addItem(lbl, p)
-            self.combo_default_model.setEnabled(True)
-        else:
-            self.combo_default_model.addItem("Nenhum modelo GGUF encontrado em models/", "")
-            self.combo_default_model.setEnabled(False)
-        saved_model = (getattr(settings, "selected_model_path", "") or "").strip()
-        if saved_model:
-            for idx in range(self.combo_default_model.count()):
-                item_p = str(self.combo_default_model.itemData(idx) or "")
-                if item_p and (
-                    item_p == saved_model
-                    or Path(item_p).name.lower() == Path(saved_model).name.lower()
-                ):
-                    self.combo_default_model.setCurrentIndex(idx)
-                    break
+        self._populate_default_model_combo(getattr(settings, "selected_model_path", "") or "")
         model_layout.addWidget(self.combo_default_model)
 
-        btn_reload_models = QPushButton(" 🔄 Atualizar Pasta models/", card)
-        btn_reload_models.setCursor(Qt.PointingHandCursor)
-        btn_reload_models.clicked.connect(self._reload_models_list)
-        model_layout.addWidget(btn_reload_models)
+        models_btn_row = QHBoxLayout()
+        models_btn_row.setSpacing(6)
+        self.btn_reload_models = QPushButton(" Atualizar Pasta models/", card)
+        self.btn_reload_models.setCursor(Qt.PointingHandCursor)
+        self.btn_reload_models.clicked.connect(self._reload_models_list)
+        models_btn_row.addWidget(self.btn_reload_models, 1)
+
+        self.btn_open_models_dir = QPushButton(" Abrir Pasta de Modelos", card)
+        self.btn_open_models_dir.setCursor(Qt.PointingHandCursor)
+        self.btn_open_models_dir.setToolTip("Abre a pasta local onde os modelos VLM (.gguf) são armazenados")
+        self.btn_open_models_dir.clicked.connect(self._open_models_directory)
+        models_btn_row.addWidget(self.btn_open_models_dir)
+        model_layout.addLayout(models_btn_row)
         layout.addLayout(model_layout)
 
         # Contexto e Thinking Mode
@@ -555,7 +582,7 @@ class SettingsWorkspace(QWidget):
         accel_row.addStretch()
         param_layout.addLayout(accel_row)
 
-        self.lbl_accel_status = QLabel("", card)
+        self.lbl_accel_status = QLabel("Detectando hardware disponível...", card)
         self.lbl_accel_status.setObjectName("LblAccelStatus")
         self.lbl_accel_status.setProperty("class", "CatalogueSubtitle")
         self.lbl_accel_status.setWordWrap(True)
@@ -592,7 +619,7 @@ class SettingsWorkspace(QWidget):
     def _build_batch_export_card(self) -> QWidget:
         card, layout = self._create_bento_box("Lotes e Destino de Exportação", "folder-open")
 
-        layout.addWidget(QLabel("Onde salvar os arquivos gerados (OCR, Tabelas, Transcrições e NER):", card))
+        layout.addWidget(QLabel("Onde salvar os arquivos gerados (OCR, Transcrições e AuditNER):", card))
 
         self.batch_dest_group = QButtonGroup(card)
         self.rb_dest_same = QRadioButton("Salvar junto do arquivo original (na mesma pasta de cada documento)", card)
@@ -628,10 +655,6 @@ class SettingsWorkspace(QWidget):
         custom_row.addWidget(btn_browse_out)
         layout.addLayout(custom_row)
 
-        self.chk_excel_sum = QCheckBox("Inserir fórmula contábil =SOMA() em tabelas exportadas para Excel", card)
-        self.chk_excel_sum.setChecked(getattr(settings, "excel_auto_sum", True))
-        layout.addWidget(self.chk_excel_sum)
-
         return card
 
     def _build_privacy_card(self) -> QWidget:
@@ -640,84 +663,97 @@ class SettingsWorkspace(QWidget):
         btns_layout = QVBoxLayout()
         btns_layout.setSpacing(8)
 
-        btn_clear_temp = QPushButton(" 🗑️ Limpar Arquivos Temporários e Checkpoints", card)
-        btn_clear_temp.setCursor(Qt.PointingHandCursor)
-        btn_clear_temp.clicked.connect(self._clear_temporary_files)
-        btns_layout.addWidget(btn_clear_temp)
+        self.btn_clear_temp = QPushButton(" Limpar Arquivos Temporários e Checkpoints", card)
+        self.btn_clear_temp.setCursor(Qt.PointingHandCursor)
+        self.btn_clear_temp.clicked.connect(self._clear_temporary_files)
+        btns_layout.addWidget(self.btn_clear_temp)
 
-        btn_clear_recents = QPushButton(" 🧹 Limpar Histórico de Processos", card)
-        btn_clear_recents.setCursor(Qt.PointingHandCursor)
-        btn_clear_recents.clicked.connect(self._clear_recent_files)
-        btns_layout.addWidget(btn_clear_recents)
+        self.btn_clear_recents = QPushButton(" Limpar Histórico de Processos", card)
+        self.btn_clear_recents.setCursor(Qt.PointingHandCursor)
+        self.btn_clear_recents.clicked.connect(self._clear_recent_files)
+        btns_layout.addWidget(self.btn_clear_recents)
 
-        btn_view_logs = QPushButton(" 📜 Ver Trilha de Auditoria SQLite", card)
-        btn_view_logs.setCursor(Qt.PointingHandCursor)
-        btn_view_logs.clicked.connect(self.view_history_requested.emit)
-        btns_layout.addWidget(btn_view_logs)
+        self.btn_view_logs = QPushButton(" Ver Trilha de Auditoria SQLite", card)
+        self.btn_view_logs.setCursor(Qt.PointingHandCursor)
+        self.btn_view_logs.clicked.connect(self.view_history_requested.emit)
+        btns_layout.addWidget(self.btn_view_logs)
 
         layout.addLayout(btns_layout)
         return card
 
     def _update_accel_status_label(self) -> None:
-        """Atualiza o diagnóstico de reconhecimento automático de hardware (GPU vs CPU)."""
+        """Atualiza o diagnóstico de hardware (GPU vs CPU) de forma não bloqueante."""
         if not hasattr(self, "lbl_accel_status"):
             return
         from src.engines.local_ai_engine import VLMSession, format_gpu_backend_label
         selected = str(self.combo_accel.currentData() or "auto")
         selected_ctx = int(self.combo_ctx.currentData() or getattr(settings, "vlm_ctx_size", 8192) or 8192)
+        seq = int(getattr(self, "_accel_probe_seq", 0)) + 1
+        self._accel_probe_seq = seq
+
+        def _render_diag(payload: Dict[str, Any]) -> None:
+            if getattr(self, "_accel_probe_seq", 0) != seq:
+                return
+            diag = payload["diag"]
+            plan = payload["plan"]
+            accel_mode = str(plan["accel_mode"])
+            gpu_ok = bool(plan["gpu_supported"])
+            plan_layers = int(plan["n_gpu_layers"])
+            total_layers = plan.get("total_layers")
+            backend_label = format_gpu_backend_label(diag.get("backend"))
+            gpu_name = str(diag.get("selected_gpu_name") or diag.get("hardware_gpu_name") or "").strip()
+            vram_total = float(diag.get("vram_total_mb", 0.0) or 0.0)
+            vram_free = float(diag.get("vram_free_mb", 0.0) or 0.0)
+            vram_txt = (
+                f" ({vram_free / 1024.0:.1f} / {vram_total / 1024.0:.1f} GB VRAM)"
+                if vram_total > 0 and vram_free > 0
+                else (f" ({vram_total / 1024.0:.1f} GB VRAM)" if vram_total > 0 else "")
+            )
+
+            if gpu_ok:
+                hw_detected = (
+                    f"{gpu_name}{vram_txt} [{backend_label}]"
+                    if gpu_name
+                    else f"GPU com offload disponível [{backend_label}]"
+                )
+            elif diag.get("binary_missing_gpu_support") and gpu_name:
+                hw_detected = (
+                    f"{gpu_name}{vram_txt} detectada, porém llama-cpp-python está somente CPU "
+                    "(reinstale o backend com suporte a GPU)"
+                )
+            else:
+                hw_detected = "Somente CPU (nenhuma GPU compatível detectada)"
+
+            if accel_mode == "cpu":
+                effective_txt = "Executará em CPU (forçado)"
+            elif not gpu_ok or plan_layers == 0:
+                effective_txt = (
+                    "GPU indisponível no binário; fallback para CPU"
+                    if accel_mode == "gpu"
+                    else "Automático selecionou CPU"
+                )
+            elif plan_layers == -1:
+                effective_txt = (
+                    f"GPU offload total ({backend_label})"
+                    if accel_mode == "gpu"
+                    else f"Automático selecionou GPU — offload total ({backend_label})"
+                )
+            else:
+                layers_info = f"{plan_layers}/{total_layers} camadas" if total_layers else f"{plan_layers} camadas"
+                effective_txt = f"GPU offload adaptativo ({layers_info} na GPU via {backend_label})"
+
+            try:
+                self.lbl_accel_status.setText(f"Hardware detectado: {hw_detected} • Em uso: {effective_txt}")
+            except RuntimeError:
+                pass
+
         diag = VLMSession.get_hardware_diagnostics()
         plan = VLMSession.compute_adaptive_gpu_plan(
             n_ctx=selected_ctx,
             acceleration=selected,
             diagnostics=diag,
         )
-        accel_mode = str(plan["accel_mode"])
-        gpu_ok = bool(plan["gpu_supported"])
-        plan_layers = int(plan["n_gpu_layers"])
-        total_layers = plan.get("total_layers")
-        backend_label = format_gpu_backend_label(diag.get("backend"))
-        gpu_name = str(diag.get("selected_gpu_name") or diag.get("hardware_gpu_name") or "").strip()
-        vram_total = float(diag.get("vram_total_mb", 0.0) or 0.0)
-        vram_free = float(diag.get("vram_free_mb", 0.0) or 0.0)
-        vram_txt = (
-            f" ({vram_free / 1024.0:.1f} / {vram_total / 1024.0:.1f} GB VRAM)"
-            if vram_total > 0 and vram_free > 0
-            else (f" ({vram_total / 1024.0:.1f} GB VRAM)" if vram_total > 0 else "")
-        )
-
-        if gpu_ok:
-            hw_detected = (
-                f"{gpu_name}{vram_txt} [{backend_label}]"
-                if gpu_name
-                else f"GPU com offload disponível [{backend_label}]"
-            )
-        elif diag.get("binary_missing_gpu_support") and gpu_name:
-            hw_detected = (
-                f"{gpu_name}{vram_txt} detectada, porém llama-cpp-python está somente CPU "
-                "(reinstale o backend com suporte a GPU)"
-            )
-        else:
-            hw_detected = "Somente CPU (nenhuma GPU compatível detectada)"
-
-        if accel_mode == "cpu":
-            effective_txt = "Executará em CPU (forçado)"
-        elif not gpu_ok or plan_layers == 0:
-            effective_txt = (
-                "GPU indisponível no binário; fallback para CPU"
-                if accel_mode == "gpu"
-                else "Automático selecionou CPU"
-            )
-        elif plan_layers == -1:
-            effective_txt = (
-                f"GPU offload total ({backend_label})"
-                if accel_mode == "gpu"
-                else f"Automático selecionou GPU — offload total ({backend_label})"
-            )
-        else:
-            layers_info = f"{plan_layers}/{total_layers} camadas" if total_layers else f"{plan_layers} camadas"
-            effective_txt = f"GPU offload adaptativo ({layers_info} na GPU via {backend_label})"
-
-        self.lbl_accel_status.setText(f"Hardware detectado: {hw_detected} • Em uso: {effective_txt}")
+        _render_diag({"diag": diag, "plan": plan})
 
     def _on_accel_changed(self, _index: int) -> None:
         """Persiste o modo de aceleração de hardware e atualiza o status exibido."""
@@ -745,7 +781,8 @@ class SettingsWorkspace(QWidget):
         if folder:
             self.txt_custom_out.setText(folder)
 
-    def _reload_models_list(self) -> None:
+    def _populate_default_model_combo(self, preferred_path: str = "") -> list:
+        """Preenche o seletor de modelo VLM local preservando a seleção indicada."""
         self.combo_default_model.clear()
         discovered = get_available_vlm_models()
         if discovered:
@@ -755,9 +792,42 @@ class SettingsWorkspace(QWidget):
         else:
             self.combo_default_model.addItem("Nenhum modelo GGUF encontrado em models/", "")
             self.combo_default_model.setEnabled(False)
+
+        target = (preferred_path or "").strip()
+        if target:
+            target_name = Path(target).name.lower()
+            for idx in range(self.combo_default_model.count()):
+                item_p = str(self.combo_default_model.itemData(idx) or "")
+                if item_p and (item_p == target or Path(item_p).name.lower() == target_name):
+                    self.combo_default_model.setCurrentIndex(idx)
+                    break
+        return discovered
+
+    def _reload_models_list(self) -> None:
+        current_path = str(self.combo_default_model.currentData() or getattr(settings, "selected_model_path", "") or "")
+        discovered = self._populate_default_model_combo(current_path)
         QMessageBox.information(
             self, "Modelos Atualizados", f"{len(discovered)} modelo(s) válido(s) localizado(s) na pasta models/."
         )
+
+    def _open_models_directory(self) -> None:
+        """Abre no Explorador do sistema o diretório de modelos VLM locais."""
+        target_dir = MODELS_DIR
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            from src.config.constants import USER_PROFILE_DIR
+            target_dir = USER_PROFILE_DIR / "models"
+            target_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            if os.name == "nt":
+                os.startfile(str(target_dir))
+            else:
+                from PySide6.QtCore import QUrl
+                from PySide6.QtGui import QDesktopServices
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(target_dir)))
+        except Exception as exc:
+            QMessageBox.warning(self, "Abrir Pasta de Modelos", f"Não foi possível abrir '{target_dir}':\n{exc}")
 
     def _test_api_connection(self) -> None:
         if bool(getattr(settings, "strict_offline_lock", True)) or (
@@ -809,16 +879,20 @@ class SettingsWorkspace(QWidget):
                 getattr(self, "btn_detect_models", None),
                 getattr(self, "btn_test_conn", None),
             ]
-            prov, ok, msg = run_in_background_responsive(
+            res_tuple = run_in_background_responsive(
                 _run_test, parent=self, disable_widgets=disable_list
             )
+            if not res_tuple:
+                return
+            prov, ok, msg = res_tuple
             if ok:
                 # Salva imediatamente chave e configurações testadas com sucesso
+                rec_model = prov.recommended_model or prov.model
                 set_api_key(key, f"api_key_{provider}")
-                self._populate_api_model_combo(prov.detected_models, prov.model)
+                self._populate_api_model_combo(prov.detected_models, rec_model)
                 settings.api_provider_type = provider
                 settings.api_base_url = url
-                settings.api_model_name = prov.model
+                settings.api_model_name = rec_model
                 if prov.detected_models:
                     settings.api_detected_models = prov.detected_models
                 settings.save()
@@ -829,7 +903,7 @@ class SettingsWorkspace(QWidget):
                     "Teste de Conexão Bem-Sucedido",
                     f"✅ Comunicação estabelecida com sucesso!\n\n"
                     f"• Provedor: {provider.upper()}\n"
-                    f"• Modelo: {prov.model}\n"
+                    f"• Modelo: {rec_model}\n"
                     f"• Chave salva com segurança no Windows Credential Manager.\n\n"
                     f"Detalhes: {msg}",
                 )
@@ -840,17 +914,33 @@ class SettingsWorkspace(QWidget):
                     f"❌ Não foi possível validar o endpoint:\n\n{msg}\n\n"
                     f"Verifique sua chave de API, conexão de internet ou disponibilidade do serviço.",
                 )
+        except InterruptedError:
+            return
         except Exception as ex:
             safe_err = sanitize_error_message(str(ex), key)
             QMessageBox.critical(self, "Erro de Conexão", f"Ocorreu um erro ao conectar:\n{safe_err}")
 
     def _clear_temporary_files(self) -> None:
+        if JobController.is_running():
+            QMessageBox.warning(
+                self,
+                "Processamento em Andamento",
+                "Não é possível limpar temporários e checkpoints enquanto uma tarefa estiver ativa.",
+            )
+            return
         count = 0
         if JOBS_DIR.exists():
-            for p in JOBS_DIR.glob("**/*"):
-                if p.is_file():
+            for entry in list(JOBS_DIR.iterdir()):
+                if entry.is_dir():
+                    files_in_dir = sum(1 for p in entry.rglob("*") if p.is_file())
                     try:
-                        p.unlink()
+                        shutil.rmtree(entry)
+                        count += files_in_dir
+                    except Exception:
+                        pass
+                elif entry.is_file():
+                    try:
+                        entry.unlink()
                         count += 1
                     except Exception:
                         pass
@@ -865,34 +955,62 @@ class SettingsWorkspace(QWidget):
         QMessageBox.information(self, "Histórico Limpo", "O histórico de processos recentes foi esvaziado.")
 
     def _save_all_settings(self) -> None:
+        provider = self.combo_api_provider.currentData() or "gemini"
+        is_locked = self.chk_offline_lock.isChecked()
+        url_val = self.txt_api_url.text().strip()
+        if url_val and not is_locked:
+            try:
+                validate_external_url(url_val)
+            except ValueError as ex_url:
+                QMessageBox.warning(self, "URL da API Inválida", str(ex_url))
+                return
+
+        dest_mode = "custom_folder" if self.rb_dest_custom.isChecked() else "same_folder"
+        custom_dir = self.txt_custom_out.text().strip()
+        if dest_mode == "custom_folder":
+            if not custom_dir:
+                QMessageBox.warning(self, "Diretório de Saída", "Informe uma pasta de destino personalizada válida.")
+                return
+            try:
+                Path(custom_dir).mkdir(parents=True, exist_ok=True)
+            except OSError as ex_dir:
+                QMessageBox.warning(self, "Diretório de Saída Inválido", f"Não foi possível acessar '{custom_dir}':\n{ex_dir}")
+                return
+
+        tess_path = self.txt_tesseract.text().strip()
+        if tess_path and not Path(tess_path).is_file():
+            QMessageBox.warning(
+                self,
+                "Executável Tesseract Não Encontrado",
+                f"O arquivo informado para o Tesseract não existe:\n{tess_path}",
+            )
+            return
+
         # Aparência
         settings.theme = "dark" if self.rb_dark.isChecked() else "light"
 
         # IA e Provedores
-        provider = self.combo_api_provider.currentData() or "gemini"
-        is_locked = self.chk_offline_lock.isChecked()
         settings.strict_offline_lock = is_locked
         if is_locked:
             clear_session_consent()
         settings.ai_engine_type = "local" if is_locked else ("api" if self.rb_mode_api.isChecked() else "local")
         settings.api_provider_type = provider
-        settings.api_base_url = self.txt_api_url.text().strip()
+        settings.api_base_url = url_val
         raw_model = self.txt_api_model.text().strip()
         norm_model = "auto" if raw_model.lower() == "auto" else normalize_model_name(provider, raw_model)
         self.txt_api_model.setText(norm_model)
         settings.api_model_name = norm_model
 
-        # Salva chave com segurança no Windows Credential Manager (Keyring)
+        # Salva ou remove chave com segurança no Windows Credential Manager (Keyring)
         key_val = self.txt_api_key.text().strip()
         if key_val:
             set_api_key(key_val, f"api_key_{provider}")
-
-        # Excel
-        settings.excel_auto_sum = self.chk_excel_sum.isChecked()
+        else:
+            delete_api_key(f"api_key_{provider}")
 
         # Lote e Destino de Exportação
-        settings.output_destination_mode = "custom_folder" if self.rb_dest_custom.isChecked() else "same_folder"
-        settings.custom_output_dir = self.txt_custom_out.text().strip()
+        settings.output_destination_mode = dest_mode
+        settings.custom_output_dir = custom_dir
 
         # Modelo VLM Local e Parâmetros de Execução
         model_path = self.combo_default_model.currentData()
@@ -908,14 +1026,12 @@ class SettingsWorkspace(QWidget):
 
         settings.thinking_mode_default = bool(self.chk_thinking_default.isChecked())
 
-        tess_path = self.txt_tesseract.text().strip()
         settings.tesseract_cmd_path = tess_path
-        if tess_path and Path(tess_path).is_file():
-            try:
-                import pytesseract
-                pytesseract.pytesseract.tesseract_cmd = tess_path
-            except Exception as ex_tess:
-                logger.debug(f"Falha ao atualizar tesseract_cmd em runtime: {ex_tess}")
+        try:
+            from src.config.constants import configure_tesseract_runtime
+            configure_tesseract_runtime()
+        except Exception as ex_tess:
+            logger.debug(f"Falha ao atualizar tesseract_cmd em runtime: {ex_tess}")
 
         settings.save()
         QMessageBox.information(self, "Configurações Salvas", "As configurações foram aplicadas com sucesso.")

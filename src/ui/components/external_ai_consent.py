@@ -5,33 +5,37 @@ Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
 import html
 import logging
+import threading
 from typing import Optional, Set
 from urllib.parse import urlparse
 
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QCheckBox
+    QApplication, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QCheckBox
 )
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont
+from PySide6.QtCore import Qt, QThread
 
 from src.ui.components.icon_provider import IconProvider
 
 logger = logging.getLogger("AuditPDF.AIConsent")
 
-# Rastreamento em memória dos destinos já consentidos na sessão ativa
+# Lock e rastreamento em memória dos destinos (url|provedor|modelo) consentidos na sessão ativa
+_CONSENT_LOCK = threading.RLock()
 _SESSION_CONSENTED_TARGETS: Set[str] = set()
-_SESSION_CONSENT_GRANTED = False
 
 
-def _normalize_target_key(target_url: str) -> str:
-    """Extrai a chave normalizada (esquema + host/porta) de um destino externo."""
+def _normalize_target_key(
+    target_url: str, provider_type: str = "", model_name: str = ""
+) -> str:
+    """Extrai chave normalizada (esquema + host/porta + provedor + modelo) de um destino externo."""
     raw = (target_url or "").strip()
     if not raw:
-        return "unknown"
-    parsed = urlparse(raw)
-    if parsed.netloc:
-        return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
-    return raw.lower()
+        host_part = "unknown"
+    else:
+        parsed = urlparse(raw)
+        host_part = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}" if parsed.netloc else raw.lower()
+    prov = (provider_type or "").strip().lower()
+    mod = (model_name or "").strip().lower()
+    return f"{host_part}|{prov}|{mod}"
 
 
 class ExternalAIConsentDialog(QDialog):
@@ -113,31 +117,32 @@ class ExternalAIConsentDialog(QDialog):
 
 def clear_session_consent() -> None:
     """Revoga todas as autorizações de IA externa concedidas na sessão ativa."""
-    global _SESSION_CONSENT_GRANTED
-    _SESSION_CONSENTED_TARGETS.clear()
-    _SESSION_CONSENT_GRANTED = False
+    with _CONSENT_LOCK:
+        _SESSION_CONSENTED_TARGETS.clear()
     logger.info("Consentimentos de sessão para IA externa revogados.")
 
 
-def has_session_consent(target_url: str) -> bool:
-    """Indica se o destino externo já recebeu consentimento explícito nesta sessão."""
-    return _normalize_target_key(target_url) in _SESSION_CONSENTED_TARGETS
-
-
-def ensure_external_ai_consent(target_url: str, model_name: str, parent=None) -> bool:
+def ensure_external_ai_consent(
+    target_url: str, model_name: str, parent=None, provider_type: str = ""
+) -> bool:
     """
     Exibe o diálogo de consentimento antes da primeira chamada externa para cada destino na sessão.
-    Retorna True se autorizado, False se cancelado/rejeitado.
+    Retorna True se autorizado, False se cancelado/rejeitado ou fora da GUI thread.
     """
-    global _SESSION_CONSENT_GRANTED
-    target_key = _normalize_target_key(target_url)
-    if target_key in _SESSION_CONSENTED_TARGETS:
-        return True
+    target_key = _normalize_target_key(target_url, provider_type, model_name)
+    with _CONSENT_LOCK:
+        if target_key in _SESSION_CONSENTED_TARGETS:
+            return True
+
+    app = QApplication.instance()
+    if app is None or QThread.currentThread() is not app.thread():
+        logger.error("Diálogo de consentimento externo recusado fora da thread principal da UI.")
+        return False
 
     dlg = ExternalAIConsentDialog(target_url=target_url, model_name=model_name, parent=parent)
     if dlg.exec() == QDialog.Accepted:
-        _SESSION_CONSENTED_TARGETS.add(target_key)
-        _SESSION_CONSENT_GRANTED = True
+        with _CONSENT_LOCK:
+            _SESSION_CONSENTED_TARGETS.add(target_key)
         logger.info(f"Consentimento de IA externa concedido para a sessão atual ({target_url}).")
         return True
 
@@ -162,6 +167,11 @@ class ExternalAIConsentModal(ExternalAIConsentDialog):
             logger.info("Consentimento de IA externa negado: trava estrita offline (strict_offline_lock) está ativa.")
             return False
 
+        app = QApplication.instance()
+        if app is None or QThread.currentThread() is not app.thread():
+            logger.error("Consentimento de IA externa recusado fora da thread principal da UI.")
+            return False
+
         saved_provider = (getattr(settings, "api_provider_type", "gemini") or "gemini").lower()
         effective_provider = (provider_type or saved_provider).lower()
         saved_base_url = getattr(settings, "api_base_url", "") if effective_provider == saved_provider else ""
@@ -179,4 +189,5 @@ class ExternalAIConsentModal(ExternalAIConsentDialog):
             target_url=resolved_url,
             model_name=resolved_model,
             parent=parent,
+            provider_type=effective_provider,
         )

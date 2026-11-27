@@ -3,13 +3,10 @@ Testes unitários para o motor de alinhamento espacial OCR Híbrido (aligner.py)
 AuditPDF - CGM-Rio.
 """
 import numpy as np
-import pytest
 
 from src.engines.ocr.aligner import (
     _align_orphan_block,
     align_vlm_to_tesseract_block,
-    detect_horizontal_text_bands,
-    interpolate_words_in_bbox,
     layout_orphan_block_lines,
     normalize_token_for_match,
     tokenize_vlm_text,
@@ -109,11 +106,14 @@ class TestOcrAlignerMatching:
         assert res_words[1].bbox.as_tuple() == (95.0, 20.0, 115.0, 40.0)
         assert res_words[2].bbox.as_tuple() == (120.0, 20.0, 160.0, 40.0)
 
-        # Palavras inseridas possuem source='vlm_interpolated' e width > 0
+        # Palavras inseridas possuem source='vlm_interpolated', largura mínima legível e separação sem sobreposição
         assert res_words[3].source == "vlm_interpolated"
         assert res_words[4].source == "vlm_interpolated"
-        assert res_words[3].bbox.width > 0.0
-        assert res_words[4].bbox.width > 0.0
+        assert res_words[3].bbox.width >= 2.0
+        assert res_words[4].bbox.width >= 3.0
+        assert res_words[2].bbox.x0 <= res_words[3].bbox.x0
+        assert res_words[3].bbox.x1 <= res_words[4].bbox.x0
+        assert res_words[4].bbox.x1 <= 160.0
 
     def test_replace_n_to_m_redistributes_proportionally(self):
         """Substituição N:M: redistribui proporcionalmente ao tamanho dos tokens dentro dos limites [x0, x1]."""
@@ -258,13 +258,19 @@ class TestOcrAlignerOrphanBlocks:
         assert result_lines[0].words[0].text == "Original"
 
     def test_align_orphan_block_supports_up_to_35_lines(self):
-        """_align_orphan_block suporta mais de 5 linhas (ex: 12 linhas) sem truncamento artificial."""
+        """_align_orphan_block suporta blocos extensos (12 e 45 linhas) sem truncamento artificial."""
         block_box = BBox(50.0, 50.0, 500.0, 800.0)
         lines_12 = "\n".join(f"Linha de despacho numero {i}" for i in range(1, 13))
         lines = _align_orphan_block(block_box, lines_12)
         assert len(lines) == 12
         assert lines[0].words[0].text == "Linha"
         assert lines[11].words[-1].text == "12"
+
+        lines_45_text = "\n".join(f"Item {i:02d} conforme parecer" for i in range(1, 46))
+        lines_45 = _align_orphan_block(block_box, lines_45_text)
+        assert len(lines_45) == 45
+        assert lines_45[0].words[1].text == "01"
+        assert lines_45[-1].words[1].text == "45"
 
     def test_align_orphan_block_word_height_clamping(self):
         """Em caixas muito altas, altura individual das palavras é limitada a 90.0 px centralizada."""
@@ -308,3 +314,92 @@ class TestOcrAlignerOrphanBlocks:
         assert len(lines) > 2  # Particionou o segundo parágrafo longo em múltiplas linhas
         assert lines[0].words[0].text == "Despacho"
         assert any("comprovatoria" in [w.text for w in l.words] for l in lines)
+
+    def test_validate_and_align_high_conf_handwritten_and_wide_page_lines(self):
+        """Bloco manuscrito com conf=78% usa layout órfão completo e página larga preserva linhas extensas."""
+        w1 = OcrWord(text="nove", bbox=BBox(20.0, 20.0, 80.0, 45.0), confidence=78.0)
+        w2 = OcrWord(text="SIAM", bbox=BBox(90.0, 20.0, 160.0, 45.0), confidence=78.0)
+        block = OcrBlock(
+            block_id=9,
+            lines=[OcrLine(words=[w1, w2], bbox=BBox(20.0, 20.0, 160.0, 45.0))],
+            bbox=BBox(20.0, 20.0, 2200.0, 320.0),
+            label="manuscrito",
+            is_orphan=False,
+        )
+        vlm_line = (
+            "Compendário de divórcios e IPTU, com riscos em 50%(aproximadamente) "
+            "do total de contribuintes que correspondem - 2/3 do total"
+        )
+        accepted, aligned_lines, reason = validate_and_align(block, vlm_line)
+        assert accepted is True
+        assert reason == "accepted_orphan"
+        # Em caixa larga (width=2180 px -> até ~22 palavras por linha), não corta a linha única ao meio
+        assert len(aligned_lines) == 1
+        words_texts = [w.text for w in aligned_lines[0].words]
+        assert "50%(aproximadamente)" in words_texts
+        assert "2/3" in words_texts
+
+        # Em trust_vlm=True com texto divergente em bloco impresso, usa fallback _align_orphan_block sem truncar
+        printed_divergent = OcrBlock(
+            block_id=10,
+            lines=[OcrLine(words=[w1], bbox=BBox(20.0, 20.0, 80.0, 45.0))],
+            bbox=BBox(20.0, 20.0, 1200.0, 200.0),
+            label="impresso",
+            is_orphan=False,
+        )
+        ok_trust, trust_lines, reason_trust = validate_and_align(
+            printed_divergent, vlm_line, trust_vlm=True
+        )
+        assert ok_trust is True
+        assert reason_trust == "accepted_trust_vlm"
+        assert all(w.source == "vlm_orphan" for ln in trust_lines for w in ln.words)
+
+    def test_detect_horizontal_text_bands_trims_short_lines_and_strips_ruled_lines(self):
+        """Linhas curtas sobre papel pautado recebem largura real [x0, x1] sem esticar nem contar pauta vazia."""
+        block_box = BBox(0.0, 0.0, 1000.0, 600.0)
+        crop = np.full((600, 1000, 3), 255, dtype=np.uint8)
+
+        # 4 pautas horizontais finas (2px) simulando folha de caderno (a 4ª pauta em y=460 está vazia)
+        for ry in (100, 220, 340, 460):
+            crop[ry : ry + 2, 80:920] = 0
+
+        # Traços espessos de texto sobre as 3 primeiras pautas (cobertura vertical total ~15% < 25%)
+        crop[72:102, 120:420] = 0   # Linha 1 curta (x=120..420)
+        crop[192:222, 120:880] = 0  # Linha 2 longa (x=120..880)
+        crop[312:342, 120:360] = 0  # Linha 3 curta (x=120..360)
+
+        vlm_text = "Ordem de serviço: 163/2024.\nObjetivo geral: verificação completa dos controles.\nLocal: sala 506."
+        lines = _align_orphan_block(block_box, vlm_text, crop_bgr=crop)
+
+        assert len(lines) == 3
+        # Linha 1 e Linha 3 não são esticadas para 0..1000
+        assert 100.0 <= lines[0].bbox.x0 <= 135.0
+        assert 405.0 <= lines[0].bbox.x1 <= 450.0
+        assert lines[1].bbox.x1 >= 860.0
+        assert 100.0 <= lines[2].bbox.x0 <= 135.0
+        assert 345.0 <= lines[2].bbox.x1 <= 390.0
+        # Não caiu em _uniform_bands() nem deslocou para a pauta vazia em y=460
+        assert lines[2].bbox.y1 < 370.0
+
+    def test_align_orphan_block_wraps_long_vlm_paragraph_across_multiple_visual_bands(self):
+        """Parágrafo lógico único do VLM é distribuído pelas 4 faixas físicas reais respeitando larguras."""
+        block_box = BBox(0.0, 0.0, 800.0, 400.0)
+        crop = np.full((400, 800, 3), 255, dtype=np.uint8)
+        # 4 faixas visuais com larguras diferentes (4ª linha bem mais curta)
+        crop[40:68, 100:660] = 0
+        crop[115:143, 100:720] = 0
+        crop[190:218, 100:720] = 0
+        crop[265:293, 100:320] = 0
+
+        single_para = (
+            "Maior risco envolve o SIAM por dificuldades de manutenção e atualização "
+            "impedindo criação de novas rotinas e evitando erros falhas e travamentos."
+        )
+        lines = _align_orphan_block(block_box, single_para, crop_bgr=crop)
+
+        assert len(lines) == 4
+        assert lines[0].words[0].text == "Maior"
+        assert lines[3].words[-1].text == "travamentos."
+        # 4ª linha estreita respeita largura física (~220px), sem esticar até 800px
+        assert lines[3].bbox.x1 <= 345.0
+        assert lines[0].bbox.y1 < lines[1].bbox.y0 < lines[2].bbox.y0 < lines[3].bbox.y0

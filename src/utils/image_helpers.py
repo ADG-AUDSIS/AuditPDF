@@ -12,9 +12,13 @@ def _ensure_rgb_pixmap(pix: fitz.Pixmap, keep_alpha: bool = True) -> fitz.Pixmap
     Normaliza pixmaps grayscale (n=1/2) ou CMYK (n=4/5) para RGB/RGBA antes de converter
     para QImage ou OpenCV, evitando falhas de reshape e distorção de canais.
     """
+    if pix.colorspace is None:
+        raise ValueError("Pixmap sem colorspace definido (máscara alpha isolada).")
     color_channels = pix.n - (1 if pix.alpha else 0)
-    if color_channels == 3 and (keep_alpha or not pix.alpha):
-        return pix
+    if color_channels == 3:
+        if keep_alpha or not pix.alpha:
+            return pix
+        return fitz.Pixmap(pix, 0)
     rgb_pix = fitz.Pixmap(fitz.csRGB, pix)
     if not keep_alpha and rgb_pix.alpha:
         rgb_pix = fitz.Pixmap(rgb_pix, 0)
@@ -46,11 +50,3 @@ def pixmap_to_opencv(pix: fitz.Pixmap) -> np.ndarray:
     norm_pix = _ensure_rgb_pixmap(pix, keep_alpha=False)
     img_np = np.frombuffer(norm_pix.samples, dtype=np.uint8).reshape((norm_pix.height, norm_pix.width, 3))
     return cv2.cvtColor(img_np, cv2.COLOR_RGB2BGR)
-
-def opencv_to_qpixmap(img_cv: np.ndarray) -> QPixmap:
-    """Converte matriz BGR do OpenCV em QPixmap."""
-    h, w, ch = img_cv.shape
-    bytes_per_line = ch * w
-    rgb_image = cv2.cvtColor(img_cv, cv2.COLOR_BGR2RGB)
-    qimg = QImage(rgb_image.data, w, h, bytes_per_line, QImage.Format.Format_RGB888)
-    return QPixmap.fromImage(qimg.copy())

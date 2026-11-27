@@ -9,17 +9,20 @@ import json
 import base64
 import ctypes
 import logging
+import threading
 from ctypes import wintypes
 from typing import Optional, Dict
 
 from src.config.constants import DATA_DIR
+from src.utils.atomic_io import write_json_atomic
 
 logger = logging.getLogger("AuditPDF.Secrets")
 
 SERVICE_NAME = "AuditPDF_CGM_Rio"
 DEFAULT_KEY_NAME = "external_ai_api_key"
 
-# Cache em memória para sessão ativa
+# Lock reentrante e cache em memória para sessão ativa
+_VAULT_LOCK = threading.RLock()
 _IN_MEMORY_SECRETS: Dict[str, str] = {}
 
 
@@ -52,25 +55,27 @@ def _configure_dpapi_signatures():
     return crypt32, kernel32
 
 
-if os.name == "nt":
-    _configure_dpapi_signatures()
+_DPAPI_LIBS = _configure_dpapi_signatures() if os.name == "nt" else None
 
 
 def _dpapi_protect(plaintext: str) -> Optional[str]:
     """Cifra dados usando a chave de usuário do Windows (DPAPI)."""
-    if os.name != "nt":
+    if os.name != "nt" or _DPAPI_LIBS is None:
         return None
 
     try:
-        crypt32, kernel32 = _configure_dpapi_signatures()
+        crypt32, kernel32 = _DPAPI_LIBS
         data_bytes = plaintext.encode("utf-8")
         buf = ctypes.create_string_buffer(data_bytes)
         in_blob = DATA_BLOB(len(data_bytes), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
         out_blob = DATA_BLOB()
 
         if crypt32.CryptProtectData(ctypes.byref(in_blob), "AuditPDF_Secret", None, None, None, 0, ctypes.byref(out_blob)):
-            encrypted = ctypes.string_at(out_blob.pbData, out_blob.cbData)
-            kernel32.LocalFree(out_blob.pbData)
+            try:
+                encrypted = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+            finally:
+                if out_blob.pbData:
+                    kernel32.LocalFree(out_blob.pbData)
             return base64.b64encode(encrypted).decode("ascii")
     except Exception as e:
         logger.debug(f"DPAPI protect fallback falhou: {e}")
@@ -79,19 +84,22 @@ def _dpapi_protect(plaintext: str) -> Optional[str]:
 
 def _dpapi_unprotect(ciphertext_b64: str) -> Optional[str]:
     """Decifra dados usando a chave de usuário do Windows (DPAPI)."""
-    if os.name != "nt":
+    if os.name != "nt" or _DPAPI_LIBS is None:
         return None
 
     try:
-        crypt32, kernel32 = _configure_dpapi_signatures()
+        crypt32, kernel32 = _DPAPI_LIBS
         encrypted = base64.b64decode(ciphertext_b64.encode("ascii"))
         buf = ctypes.create_string_buffer(encrypted)
         in_blob = DATA_BLOB(len(encrypted), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
         out_blob = DATA_BLOB()
 
         if crypt32.CryptUnprotectData(ctypes.byref(in_blob), None, None, None, None, 0, ctypes.byref(out_blob)):
-            decrypted = ctypes.string_at(out_blob.pbData, out_blob.cbData)
-            kernel32.LocalFree(out_blob.pbData)
+            try:
+                decrypted = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+            finally:
+                if out_blob.pbData:
+                    kernel32.LocalFree(out_blob.pbData)
             return decrypted.decode("utf-8")
     except Exception as e:
         logger.debug(f"DPAPI unprotect fallback falhou: {e}")
@@ -104,25 +112,29 @@ def _get_vault_file():
 
 def _read_vault() -> Dict[str, str]:
     vault_file = _get_vault_file()
-    if vault_file.is_file():
-        try:
-            with open(vault_file, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {}
+    with _VAULT_LOCK:
+        if vault_file.is_file():
+            try:
+                with open(vault_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                pass
+        return {}
 
 
-def _write_vault(vault: Dict[str, str]) -> None:
+def _write_vault(vault: Dict[str, str]) -> bool:
     vault_file = _get_vault_file()
-    try:
-        vault_file.parent.mkdir(parents=True, exist_ok=True)
-        with open(vault_file, "w", encoding="utf-8") as f:
-            json.dump(vault, f)
-        if os.name != "nt":
-            os.chmod(vault_file, 0o600)
-    except Exception as e:
-        logger.debug(f"Falha ao salvar no arquivo de cofre: {e}")
+    with _VAULT_LOCK:
+        try:
+            write_json_atomic(vault_file, vault, indent=2)
+            if os.name != "nt":
+                os.chmod(vault_file, 0o600)
+            return True
+        except Exception as e:
+            logger.debug(f"Falha ao salvar no arquivo de cofre: {e}")
+            return False
 
 
 def _resolve_single_key(name: str) -> Optional[str]:
@@ -142,34 +154,34 @@ def _resolve_single_key(name: str) -> Optional[str]:
     elif name == DEFAULT_KEY_NAME:
         env_keys.append("AUDITPDF_API_KEY")
 
-    for k in env_keys:
-        val = os.environ.get(k)
-        if val and val.strip():
-            _IN_MEMORY_SECRETS[name] = val.strip()
-            return val.strip()
+    with _VAULT_LOCK:
+        for k in env_keys:
+            val = os.environ.get(k)
+            if val and val.strip():
+                return val.strip()
 
-    # 2. Cache em memória ativa
-    if name in _IN_MEMORY_SECRETS and _IN_MEMORY_SECRETS[name]:
-        return _IN_MEMORY_SECRETS[name]
+        # 2. Cache em memória ativa
+        if name in _IN_MEMORY_SECRETS and _IN_MEMORY_SECRETS[name]:
+            return _IN_MEMORY_SECRETS[name]
 
-    # 3. Windows Credential Manager (keyring)
-    try:
-        import keyring
-        val = keyring.get_password(SERVICE_NAME, name)
-        if val and val.strip():
-            _IN_MEMORY_SECRETS[name] = val.strip()
-            return val.strip()
-    except Exception as e:
-        logger.debug(f"Keyring falhou ao ler chave [{name}]: {e}")
+        # 3. Windows Credential Manager (keyring)
+        try:
+            import keyring
+            val = keyring.get_password(SERVICE_NAME, name)
+            if val and val.strip():
+                _IN_MEMORY_SECRETS[name] = val.strip()
+                return val.strip()
+        except Exception as e:
+            logger.debug(f"Keyring falhou ao ler chave [{name}]: {e}")
 
-    # 4. Cofre seguro DPAPI do Windows
-    vault = _read_vault()
-    enc_val = vault.get(name)
-    if enc_val:
-        dec = _dpapi_unprotect(enc_val)
-        if dec and dec.strip():
-            _IN_MEMORY_SECRETS[name] = dec.strip()
-            return dec.strip()
+        # 4. Cofre seguro DPAPI do Windows
+        vault = _read_vault()
+        enc_val = vault.get(name)
+        if enc_val:
+            dec = _dpapi_unprotect(enc_val)
+            if dec and dec.strip():
+                _IN_MEMORY_SECRETS[name] = dec.strip()
+                return dec.strip()
 
     return None
 
@@ -195,55 +207,47 @@ def set_api_key(api_key: str, key_name: str = DEFAULT_KEY_NAME) -> bool:
     if not clean_key:
         return delete_api_key(key_name)
 
-    # 1. Atualiza memória ativa imediatamente (isolado na key_name solicitada)
-    _IN_MEMORY_SECRETS[key_name] = clean_key
+    with _VAULT_LOCK:
+        # 1. Atualiza memória ativa imediatamente (isolado na key_name solicitada)
+        _IN_MEMORY_SECRETS[key_name] = clean_key
 
-    success = False
+        success = False
 
-    # 2. Grava no Windows Credential Manager via keyring
-    try:
-        import keyring
-        keyring.set_password(SERVICE_NAME, key_name, clean_key)
-        logger.info(f"Chave de API [{key_name}] salva no Windows Credential Manager.")
-        success = True
-    except Exception as e:
-        logger.warning(f"Keyring falhou ao gravar: {e}")
-
-    # 3. Grava no cofre DPAPI do usuário como salvaguarda no Windows ou fallback quando keyring falhar
-    if (not success) or os.name == "nt":
-        enc_val = _dpapi_protect(clean_key)
-        if enc_val:
-            vault = _read_vault()
-            vault[key_name] = enc_val
-            _write_vault(vault)
+        # 2. Grava no Windows Credential Manager via keyring
+        try:
+            import keyring
+            keyring.set_password(SERVICE_NAME, key_name, clean_key)
+            logger.info(f"Chave de API [{key_name}] salva no Windows Credential Manager.")
             success = True
+        except Exception as e:
+            logger.warning(f"Keyring falhou ao gravar: {e}")
 
-    return success
+        # 3. Grava no cofre DPAPI do usuário como salvaguarda no Windows ou fallback quando keyring falhar
+        if (not success) or os.name == "nt":
+            enc_val = _dpapi_protect(clean_key)
+            if enc_val:
+                vault = _read_vault()
+                vault[key_name] = enc_val
+                if _write_vault(vault):
+                    success = True
+
+        return success
 
 
 def delete_api_key(key_name: str = DEFAULT_KEY_NAME) -> bool:
     """Remove a chave de API de todos os armazenamentos."""
-    _IN_MEMORY_SECRETS.pop(key_name, None)
-    if key_name == DEFAULT_KEY_NAME:
-        _IN_MEMORY_SECRETS.pop(DEFAULT_KEY_NAME, None)
+    with _VAULT_LOCK:
+        _IN_MEMORY_SECRETS.pop(key_name, None)
 
-    try:
-        import keyring
-        keyring.delete_password(SERVICE_NAME, key_name)
-    except Exception:
-        pass
-
-    if key_name == DEFAULT_KEY_NAME:
         try:
             import keyring
-            keyring.delete_password(SERVICE_NAME, DEFAULT_KEY_NAME)
+            keyring.delete_password(SERVICE_NAME, key_name)
         except Exception:
             pass
 
-    vault = _read_vault()
-    vault.pop(key_name, None)
-    if key_name == DEFAULT_KEY_NAME:
-        vault.pop(DEFAULT_KEY_NAME, None)
-    _write_vault(vault)
+        vault = _read_vault()
+        if key_name in vault:
+            vault.pop(key_name, None)
+            _write_vault(vault)
 
-    return True
+        return True

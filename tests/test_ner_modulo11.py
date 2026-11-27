@@ -5,23 +5,22 @@ Garante precisão matemática estrita (SAD v1.0 / RF08).
 """
 import pymupdf as fitz
 import openpyxl
-import pytest
 from src.engines.audit_ner import AuditNER
 
 class TestNERModulo11:
     """Validação matemática de CPFs e CNPJs."""
 
     def test_valid_cpfs(self):
-        # CPFs matematicamente válidos conhecidos
+        # CPFs matematicamente válidos conhecidos (Módulo 11)
         valid_cpfs = [
-            "024.123.456-89", # Exemplo sintético com DV correto calculado
+            "024.123.456-51",
             "111.444.777-35",
             "529.982.247-25",
             "123.456.789-09",
         ]
-        # Testa cálculo real
-        # Gerando CPF válido sintético: 123456789 -> DV1=0, DV2=9
-        assert AuditNER.validate_cpf_modulo11("123.456.789-09") is True
+        for cpf in valid_cpfs:
+            assert AuditNER.validate_cpf_modulo11(cpf) is True, f"CPF válido rejeitado: {cpf}"
+        assert AuditNER.validate_cpf_modulo11(None) is False
 
     def test_invalid_cpfs(self):
         # CPFs com dígitos verificadores incorretos
@@ -92,6 +91,28 @@ class TestNERModulo11:
             r_text = r_doc[0].get_text()
             assert "123.456.789-00" not in r_text
             assert "maria@rio.rj.gov.br" not in r_text
+
+    def test_glued_tokens_and_context_anchored_pessoa_lgpd(self, tmp_path):
+        """Valida fallback para tokens colados (ex.: ':123.456.789-09') e ancora contextual de nomes LGPD."""
+        pdf_path = tmp_path / "ner_glued_context.pdf"
+        doc = fitz.open()
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((50, 80), "Interessado: João Pedro Almeida |CPF:123.456.789-09")
+        page.insert_text((50, 120), "Auditor: João Pedro Almeida")
+        doc.save(str(pdf_path))
+        doc.close()
+
+        ents = AuditNER.scan_document(
+            str(pdf_path),
+            allowed_types={"CPF", "PESSOA_LGPD"},
+            strict_mod11=True,
+        )
+        cpfs = [e for e in ents if e.entity_type == "CPF"]
+        pessoas = [e for e in ents if e.entity_type == "PESSOA_LGPD"]
+        assert len(cpfs) == 1
+        assert cpfs[0].bbox != (0.0, 0.0, 0.0, 0.0)
+        assert len(pessoas) >= 2
+        assert pessoas[0].bbox != pessoas[1].bbox
 
     def test_save_pages_metadata_and_ner_entities_executemany(self, tmp_path):
         """Valida gravação em lote via executemany de metadados de páginas e entidades ner_entities."""

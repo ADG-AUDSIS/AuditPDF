@@ -42,39 +42,42 @@ class HelpModal(QDialog):
 
         # Aba 1: Guia Rápido
         guide_browser = QTextBrowser()
+        guide_browser.setOpenExternalLinks(False)
+        guide_browser.setOpenLinks(False)
         guide_browser.setHtml("""
             <h3>Como utilizar o AuditPDF:</h3>
             <ol>
-                <li><b>Abrir Processo:</b> Arraste um arquivo PDF ou imagem (PNG, JPG, TIFF, BMP, WEBP) para a prancha central ou clique em <i>Selecionar Arquivo</i> (Ctrl+O).</li>
+                <li><b>Abrir Processo:</b> Arraste um arquivo PDF, Markdown (.md) ou imagem (PNG, JPG, TIFF, BMP, WEBP) para a prancha central ou clique em <i>Selecionar Arquivo</i> (Ctrl+O).</li>
                 <li><b>Escolher Ferramenta:</b> Selecione uma das ferramentas oficiais especializadas:
                     <ul>
                         <li><b>OCR Inteligente:</b> Reconhecimento óptico híbrido (Tesseract + modelo VLM local em <code>models/</code>) e geração de PDF/A pesquisável.</li>
                         <li><b>Transcrição com IA:</b> Transcrição de alta fidelidade para manuscritos e carimbos ilegíveis com o modelo VLM configurado (recomendações testadas: NuExtract3 ou Qwen3-VL).</li>
-                        <li><b>Extrair Tabelas para Excel:</b> Detecção e conversão estruturada de tabelas e demonstrativos financeiros para XLSX.</li>
-                        <li><b>AuditNER & LGPD:</b> Identificação e tarjamento de dados pessoais sensíveis (CPF, RG, endereços) com conformidade regulatória.</li>
+                        <li><b>AuditNER &amp; LGPD:</b> Identificação e tarjamento de dados pessoais e sensíveis (CPF, CNPJ, Processo SEI, valores BRL, datas, e-mails, telefones e nomes LGPD) com validação Módulo 11.</li>
                     </ul>
                 </li>
-                <li><b>Configurar e Executar:</b> Ajuste o intervalo de folhas, o modelo de IA (.gguf) e parâmetros na gaveta e clique em <b>[▶ Executar Tarefa]</b>.</li>
-                <li><b>Acompanhar Telemetria:</b> O progresso em lotes com checkpoint seguro opera com teto de 2.000 MB de RAM para total estabilidade.</li>
+                <li><b>Configurar e Executar:</b> Ajuste o intervalo de folhas, o modelo de IA (.gguf) e parâmetros na gaveta e clique em <b>[Executar Tarefa]</b>.</li>
+                <li><b>Acompanhar Telemetria:</b> O progresso em lotes com checkpoint seguro opera com teto de 2.048 MB de RAM para buffers do pipeline.</li>
             </ol>
         """)
         self.tabs.addTab(guide_browser, "Guia Rápido")
 
         # Aba 2: Atalhos de Teclado
-        is_dark = getattr(settings, "theme", "light") == "dark"
+        is_dark = str(getattr(settings, "theme", "light") or "light").strip().lower() == "dark"
         tbl_border = "#2c3340" if is_dark else "#e2e8f0"
         tbl_hdr_bg = "#242936" if is_dark else "#f1f5f9"
         tbl_hdr_fg = "#f1f5f9" if is_dark else "#293241"
         shortcuts_browser = QTextBrowser()
+        shortcuts_browser.setOpenExternalLinks(False)
+        shortcuts_browser.setOpenLinks(False)
         shortcuts_browser.setHtml(f"""
             <h3>Atalhos Rápidos de Produtividade:</h3>
             <table border="1" cellpadding="6" style="border-collapse: collapse; border-color: {tbl_border}; width: 100%;">
                 <tr style="background-color: {tbl_hdr_bg}; color: {tbl_hdr_fg};"><th>Atalho</th><th>Ação</th></tr>
                 <tr><td><b>Ctrl + O</b></td><td>Abrir documento PDF, imagem ou Markdown</td></tr>
-                <tr><td><b>Ctrl + P</b></td><td>Abrir gaveta de OCR Inteligente</td></tr>
-                <tr><td><b>Ctrl + I</b></td><td>Abrir gaveta de Transcrição com IA</td></tr>
-                <tr><td><b>Ctrl + E</b></td><td>Abrir gaveta de Extração de Tabelas para Excel</td></tr>
-                <tr><td><b>Ctrl + K / Ctrl + F</b></td><td>Ativar barra de busca global de comandos e texto</td></tr>
+                <tr><td><b>Ctrl + P</b></td><td>Abrir gaveta de OCR Inteligente (quando houver PDF ativo)</td></tr>
+                <tr><td><b>Ctrl + I</b></td><td>Abrir gaveta de Transcrição com IA (quando houver PDF ativo)</td></tr>
+                <tr><td><b>Ctrl + K / Ctrl + F</b></td><td>Ativar barra de busca global no catálogo ou texto do documento</td></tr>
+                <tr><td><b>F3 / Shift + F3</b></td><td>Avançar ou retornar entre ocorrências da busca no documento</td></tr>
                 <tr><td><b>Ctrl + + / Ctrl + - / Ctrl + 0</b></td><td>Aumentar / Diminuir / Redefinir zoom do visualizador</td></tr>
                 <tr><td><b>Esc</b></td><td>Retornar ao catálogo de ferramentas / Fechar gaveta ativa</td></tr>
             </table>
@@ -83,20 +86,24 @@ class HelpModal(QDialog):
 
         # Aba 3: Privacidade e LGPD
         privacy_browser = QTextBrowser()
+        privacy_browser.setOpenExternalLinks(False)
+        privacy_browser.setOpenLinks(False)
         privacy_browser.setHtml("""
             <h3>Garantia de Soberania de Dados e LGPD (Lei nº 13.709/2018):</h3>
             <p>O <b>AuditPDF</b> foi concebido sob o princípio de soberania de dados e privacidade por design:</p>
             <ul>
-                <li><b>Arquitetura 100% Offline:</b> Nenhum dado, métrica, telemetria ou conteúdo de processo sai da estação de trabalho.</li>
+                <li><b>Operação Offline por Padrão:</b> Nenhuma telemetria ou envio em nuvem ocorre sem solicitação explícita, desbloqueio de trava offline e consentimento por sessão.</li>
                 <li><b>Execução Local sem Nuvem:</b> O motor Tesseract OCR e os modelos VLM locais (.gguf em <code>models/</code>, ex.: recomendações testadas NuExtract3 ou Qwen3-VL) operam estritamente no hardware local.</li>
-                <li><b>Conformidade Regulatória LGPD:</b> Detecção nativa de dados pessoais e sensíveis com suporte a tarjamento seguro.</li>
-                <li><b>Trilha Probatória Imutável:</b> Todas as operações geram logs assinados com hash criptográfico SHA-256 no perfil local.</li>
+                <li><b>Conformidade Regulatória LGPD:</b> Detecção nativa de dados pessoais e sensíveis (CPF/CNPJ Módulo 11, e-mails, telefones e nomes) com suporte a tarjamento digital.</li>
+                <li><b>Trilha de Auditoria Local:</b> Operações são registradas em SQLite WAL local com proteção de imutabilidade por triggers e referência de hash SHA-256 dos arquivos.</li>
             </ul>
         """)
         self.tabs.addTab(privacy_browser, "Privacidade e LGPD")
 
         # Aba 4: Suporte Técnico CGM
         support_browser = QTextBrowser()
+        support_browser.setOpenExternalLinks(False)
+        support_browser.setOpenLinks(False)
         support_browser.setHtml("""
             <h3>Suporte Técnico Institucional:</h3>
             <p><b>Assessoria de Dados e Gestão da Informação (ADG)</b><br>
