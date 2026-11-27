@@ -1,6 +1,6 @@
 # AuditPDF — OCR Inteligente e Análise Documental com IA Local
 
-**Leitura inteligente, transcrição com IA local, extração de tabelas calculáveis e proteção de dados sensíveis em documentos PDF — Versão para Windows 10/11 (64-bit).**
+**Leitura inteligente, transcrição com IA local e proteção de dados sensíveis em documentos PDF — Versão para Windows 10/11 (64-bit).**
 
 [![Licença: GNU AGPL v3+](https://img.shields.io/badge/Licen%C3%A7a-GNU%20AGPL%20v3%2B-blue.svg)](LICENSE)
 [![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-green.svg)](pyproject.toml)
@@ -21,7 +21,7 @@ Por padrão, todo o processamento ocorre **100% localmente** no computador do us
 
 ## O que o AuditPDF faz
 
-### As 4 ferramentas principais
+### As 3 ferramentas principais
 
 1. **OCR Inteligente Híbrido (`ocr`)**  
    Converte PDFs digitalizados e imagens (`PNG`, `JPG`, `JPEG`, `TIFF`, `BMP`, `WEBP`) em documentos pesquisáveis (com metadados de preservação PDF/A-2b) sem recomprimir nem degradar as páginas originais. Combina a velocidade do **Tesseract OCR 5** com modelos multimodais locais nos trechos mais difíceis — como assinaturas, carimbos e anotações manuscritas —, além de oferecer correção automática de inclinação (*Auto-Deskew*) e remoção opcional de páginas em branco.
@@ -29,10 +29,7 @@ Por padrão, todo o processamento ocorre **100% localmente** no computador do us
 2. **Transcrição com IA (`local-ai`)**  
    Interpreta despachos manuscritos, recibos antigos e documentos complexos, gerando uma transcrição limpa e estruturada em **Markdown (`.md`)** visualizável dentro do próprio aplicativo. Oferece 8 diretrizes configuráveis de formatação (como preservar tabelas, remover cabeçalhos repetitivos e padronizar valores monetários) e suporte a instruções personalizadas.
 
-3. **Extrair Tabelas para Excel (`tables`)**  
-   Identifica quadros financeiros e demonstrativos — tanto tabelas com grades visíveis (*Lattice*) quanto tabelas alinhadas por espaçamento (*Stream*) —, preserva células mescladas e exporta planilhas `.xlsx` prontas para cálculo imediato no Excel. Valores em Reais (`R$`) e números negativos entre parênteses são gravados como números reais com formatação contábil brasileira e opção de linha total com `=SOMA()`.
-
-4. **AuditNER & LGPD (`auditner`)**  
+3. **AuditNER & LGPD (`auditner`)**  
    Identifica automaticamente dados sensíveis e informações relevantes no documento: CPFs e CNPJs (com validação matemática dos dígitos verificadores para reduzir falsos positivos), valores em Reais, datas (numéricas e por extenso), números de processo, e-mails, telefones e nomes. Permite destacar ocorrências na tela, exportar um inventário em Excel (com CPFs mascarados) ou gerar uma cópia do PDF com **tarjamento digital definitivo** sobre os dados selecionados.
 
 ### Recursos práticos para o dia a dia
@@ -49,7 +46,7 @@ Por padrão, todo o processamento ocorre **100% localmente** no computador do us
 - O programa é licenciado sob a GNU Affero General Public License versão 3 ou posterior (GNU AGPL v3+) e fornecido “como está”, sem qualquer garantia de qualidade, funcionalidade, disponibilidade, segurança ou compatibilidade;
 - O uso do programa é por conta e risco do usuário, que assume toda a responsabilidade pelos resultados e consequências do uso do software, isentando os desenvolvedores e outros contribuidores de qualquer responsabilidade legal ou moral;
 - O usuário deve respeitar os direitos e deveres que a licença GNU AGPL v3+ lhe confere, bem como os direitos autorais e a privacidade de terceiros;
-- O usuário deve zelar pela segurança das informações geradas pelo programa, especialmente aquelas produzidas pelas ferramentas de OCR, transcrição por IA, extração de tabelas e tarjamento, que podem violar direitos autorais, perder dados, gerar resultados imprecisos ou ainda invadir a privacidade de terceiros;
+- O usuário deve zelar pela segurança das informações geradas pelo programa, especialmente aquelas produzidas pelas ferramentas de OCR, transcrição por IA e tarjamento, que podem violar direitos autorais, perder dados, gerar resultados imprecisos ou ainda invadir a privacidade de terceiros;
 - O usuário não deve utilizar o programa para fins ilícitos ou prejudiciais;
 - O usuário do programa está sujeito às leis e normas internacionais que versam sobre a proteção aos dados pessoais e, se for brasileiro ou estiver em território brasileiro, está sujeito à legislação brasileira, especialmente à Lei Geral de Proteção de Dados Pessoais (LGPD), Lei nº 13.709, de 14 de agosto de 2018, que dispõe sobre o tratamento de dados pessoais, inclusive nos meios digitais, por pessoa natural ou por pessoa jurídica de direito público ou privado, com o objetivo de proteger os direitos fundamentais de liberdade e de privacidade e o livre desenvolvimento da personalidade da pessoa natural;
 - Ao utilizar o AuditPDF, o usuário concorda em respeitar os princípios, os direitos e as obrigações previstos nas leis e normas internacionais que versam sobre a proteção aos dados pessoais e na LGPD, bem como as normas e as orientações da Autoridade Nacional de Proteção de Dados (ANPD), órgão responsável no Brasil por fiscalizar e aplicar sanções pelo descumprimento da lei;
@@ -77,7 +74,7 @@ Por padrão, todo o processamento ocorre **100% localmente** no computador do us
 
 ## Instalação e inicialização
 
-> **Nota sobre distribuição:** Um pacote com executável pré-compilado para Windows está previsto para versões futuras. Enquanto ele não é disponibilizado, utilize o script [`iniciar_auditpdf.bat`](iniciar_auditpdf.bat) como solução recomendada e mais prática.
+> **Distribuição via Instalador Windows (Recomendado para Usuários Finais):** Utilize o instalador `AuditPDF-Setup-1.0.0.exe` (gerado por `packaging/build_release.ps1`), que já embute Python, Tesseract OCR 5 com idioma português (`por.traineddata`) e motor `llama-cpp-python` (CPU + GPU Vulkan) sem exigir privilégios de administrador. Para desenvolvimento a partir do código-fonte, utilize [`iniciar_auditpdf.bat`](iniciar_auditpdf.bat).
 
 ### Método Recomendado: Inicializador Automático no Windows (`iniciar_auditpdf.bat`)
 
@@ -190,8 +187,8 @@ python main.py
 
 Ao iniciar o programa, a interface gráfica abrirá automaticamente:
 1. Abra um arquivo PDF/imagem ou selecione uma pasta para processamento em lote.
-2. Escolha uma das 4 ferramentas no painel lateral (**OCR Inteligente Híbrido**, **Transcrição com IA**, **Extrair Tabelas** ou **AuditNER & LGPD**).
-3. Ajuste as opções desejadas (idioma, correção de inclinação, diretrizes de transcrição, `=SOMA()`, entidades LGPD) e inicie o processamento.
+2. Escolha uma das 3 ferramentas no painel lateral (**OCR Inteligente Híbrido**, **Transcrição com IA** ou **AuditNER & LGPD**).
+3. Ajuste as opções desejadas (idioma, correção de inclinação, diretrizes de transcrição, entidades LGPD) e inicie o processamento.
 
 ### Dicas extras
 - **Primeira execução com VLM:** carregar o modelo GGUF na memória pode levar alguns segundos na primeira chamada; execuções seguintes na mesma sessão reutilizam a sessão carregada.
@@ -219,7 +216,7 @@ AuditPDF/
 │   ├── config/                 # Constantes, settings.json (Pydantic) e cofre de credenciais
 │   ├── core/                   # Controlador de jobs, streaming em lotes, checkpoints e memória
 │   ├── db/                     # Persistência local SQLite (modo WAL), regras e histórico
-│   ├── engines/                # Motores de OCR híbrido, IA local/externa, tabelas, Excel e NER
+│   ├── engines/                # Motores de OCR híbrido, IA local/externa e AuditNER & LGPD
 │   ├── ui/                     # Janela principal, painéis, visualizadores A4/Markdown e tema
 │   └── utils/                  # Escrita atômica, formatação, hashing e utilitários
 └── tests/                      # Testes automatizados unitários, de integração e interface

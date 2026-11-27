@@ -2,7 +2,7 @@
 
 ## 1. Sobre o AuditPDF
 
-O **AuditPDF** é uma aplicação desktop de código aberto para leitura inteligente (OCR híbrido com Tesseract 5 e IA local opcional), transcrição estruturada em Markdown, extração de tabelas para planilhas Excel calculáveis e identificação/tarjamento de dados sensíveis (AuditNER & LGPD), desenvolvida pela equipe técnica da **AUDSIS-ADG-SUBAC / Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)**.
+O **AuditPDF** é uma aplicação desktop de código aberto para leitura inteligente (OCR híbrido com Tesseract 5 e IA local opcional), transcrição estruturada em Markdown e identificação/tarjamento de dados sensíveis (AuditNER & LGPD), desenvolvida pela equipe técnica da **AUDSIS-ADG-SUBAC / Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)**.
 
 Este documento reúne o aviso legal, a licença principal do software e a relação de bibliotecas, motores, fontes, ícones, ferramentas e modelos opcionais de terceiros utilizados ou suportados pelo projeto.
 
@@ -13,7 +13,7 @@ Este documento reúne o aviso legal, a licença principal do software e a relaç
 - O programa é licenciado sob a GNU Affero General Public License versão 3 ou posterior (GNU AGPL v3+) e fornecido “como está”, sem qualquer garantia de qualidade, funcionalidade, disponibilidade, segurança ou compatibilidade;
 - O uso do programa é por conta e risco do usuário, que assume toda a responsabilidade pelos resultados e consequências do uso do software, isentando os desenvolvedores e outros contribuidores de qualquer responsabilidade legal ou moral;
 - O usuário deve respeitar os direitos e deveres que a licença GNU AGPL v3+ lhe confere, bem como os direitos autorais e a privacidade de terceiros;
-- O usuário deve zelar pela segurança das informações geradas pelo programa, especialmente aquelas produzidas pelas ferramentas de OCR, transcrição por IA, extração de tabelas e tarjamento, que podem violar direitos autorais, perder dados, gerar resultados imprecisos ou ainda invadir a privacidade de terceiros;
+- O usuário deve zelar pela segurança das informações geradas pelo programa, especialmente aquelas produzidas pelas ferramentas de OCR, transcrição por IA e tarjamento, que podem violar direitos autorais, perder dados, gerar resultados imprecisos ou ainda invadir a privacidade de terceiros;
 - O usuário não deve utilizar o programa para fins ilícitos ou prejudiciais;
 - O usuário do programa está sujeito às leis e normas internacionais que versam sobre a proteção aos dados pessoais e, se for brasileiro ou estiver em território brasileiro, está sujeito à legislação brasileira, especialmente à Lei Geral de Proteção de Dados Pessoais (LGPD), Lei nº 13.709, de 14 de agosto de 2018, que dispõe sobre o tratamento de dados pessoais, inclusive nos meios digitais, por pessoa natural ou por pessoa jurídica de direito público ou privado, com o objetivo de proteger os direitos fundamentais de liberdade e de privacidade e o livre desenvolvimento da personalidade da pessoa natural;
 - Ao utilizar o AuditPDF, o usuário concorda em respeitar os princípios, os direitos e as obrigações previstos nas leis e normas internacionais que versam sobre a proteção aos dados pessoais e na LGPD, bem como as normas e as orientações da Autoridade Nacional de Proteção de Dados (ANPD), órgão responsável no Brasil por fiscalizar e aplicar sanções pelo descumprimento da lei;
@@ -63,10 +63,10 @@ Além dos módulos da biblioteca padrão do Python (licenciados sob a **Python S
   Framework da interface gráfica desktop em Qt6 (janelas, painéis, estilização QSS, renderização SVG e `QThreadPool`). Licenciada sob `LGPL-3.0-only` (disponibilizada sob `LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only`; utilizada em conformidade com LGPLv3). Veja em: <https://www.qt.io/qt-for-python>.
 
 - **OpenCV (`opencv-python-headless`)** — OpenCV Team / Intel / Itseez e contribuidores  
-  Utilizada no pré-processamento de imagens para OCR (correção de inclinação via transformada de Hough e detecção de páginas em branco) e análise morfológica de tabelas. Licenciada sob `Apache-2.0`. Veja em: <https://opencv.org/>.
+  Utilizada no pré-processamento de imagens para OCR (correção de inclinação via transformada de Hough e detecção de páginas em branco). Licenciada sob `Apache-2.0`. Veja em: <https://opencv.org/>.
 
 - **openpyxl** — Eric Gazoni, Charlie Clark e contribuidores  
-  Geração de planilhas Microsoft Excel (`.xlsx`) com valores numéricos nativos (`float`), células mescladas e fórmulas `=SOMA()`. Licenciada sob `MIT`. Veja em: <https://openpyxl.readthedocs.io/>.
+  Geração de planilhas Microsoft Excel (`.xlsx`) para o inventário de entidades e conformidade LGPD do AuditNER. Licenciada sob `MIT`. Veja em: <https://openpyxl.readthedocs.io/>.
 
 - **pytesseract** — Matthias Lee, Samuel Hoffstaetter e contribuidores  
   Interface Python para invocação do executável Tesseract OCR 5 via hOCR/TSV e extração textual. Licenciada sob `Apache-2.0`. Veja em: <https://github.com/madmaze/pytesseract>.
@@ -76,9 +76,6 @@ Além dos módulos da biblioteca padrão do Python (licenciados sob a **Python S
 
 - **psutil** — Giampaolo Rodola, Jay Loden, Dave Daeschler e contribuidores  
   Monitoramento em tempo real do uso de memória RAM do processo e da memória disponível no sistema (`MemoryGovernor`). Licenciada sob `BSD-3-Clause`. Veja em: <https://github.com/giampaolo/psutil>.
-
-- **python-docx** — Steve Canny e contribuidores  
-  Dependência declarada para manipulação auxiliar de documentos Word (`.docx`). Licenciada sob `MIT`. Veja em: <https://github.com/python-openxml/python-docx>.
 
 - **Pillow (PIL Fork)** — Jeffrey A. Clark (Alex) e contribuidores do Pillow  
   Conversão e redimensionamento de imagens rasterizadas para pré-processamento e inferência multimodal. Licenciada sob `MIT-CMU` (*Historical Permission Notice and Disclaimer — HPND / Pillow License*). Veja em: <https://python-pillow.org/>.

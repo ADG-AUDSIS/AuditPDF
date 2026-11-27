@@ -8,7 +8,7 @@ Guia técnico unificado para agentes de codificação e contribuidores do **Audi
 
 - **Linguagem e UI:** Python 3.12+ · PySide6 (Qt6 Widgets) com estilização centralizada via tokens em [`src/ui/theme.py`](src/ui/theme.py) e [`resources/styles/theme.qss`](resources/styles/theme.qss) (especificação em [`DESIGN.md`](DESIGN.md)).
 - **Processamento PDF e Visão:** PyMuPDF (`fitz`), Tesseract OCR 5 (`pytesseract`), OpenCV (`opencv-python-headless`), Pillow.
-- **Exportação e Persistência:** `openpyxl` (planilhas `.xlsx`), `python-docx`, `pydantic` / `pydantic-settings`, SQLite local em modo WAL, escrita atômica (`src/utils/atomic_io.py`) e `keyring` + DPAPI (`src/config/secrets.py`).
+- **Exportação e Persistência:** `openpyxl` (relatório Excel do AuditNER), `pydantic` / `pydantic-settings`, SQLite local em modo WAL, escrita atômica (`src/utils/atomic_io.py`) e `keyring` + DPAPI (`src/config/secrets.py`).
 - **IA Multimodal:** `llama-cpp-python` (modelos `.gguf` + `-mmproj*.gguf` sob demanda em `models/`) e adaptador REST opcional (`src/engines/providers/api_provider.py`) para provedores externos quando explicitamente habilitado pelo usuário.
 
 ---
@@ -50,8 +50,8 @@ python -m pytest -m slow -q
    - Modelos VLM locais (`VLMSession`) são carregados sob demanda via `mmap`, exigindo `VLM_MIN_FREE_RAM_MB = 5120` (5 GB livres) e orçamento adaptativo de até 80% da RAM física, com fallback automático para o modo Rápido (Tesseract) se não houver memória livre suficiente.
    - Checkpoints são gravados atomicamente a cada `CHECKPOINT_FREQUENCY = 20` páginas em `src/core/checkpoint_manager.py`.
 
-3. **Planilhas Excel Calculáveis (`src/engines/excel_exporter.py`):**
-   - Valores monetários (`R$`) e numéricos contábeis devem ser gravados como `float` IEEE-754 puro no `openpyxl` (nunca como string), mantendo compatibilidade imediata com `=SOMA()`.
+3. **Relatórios Excel Seguros (`src/engines/audit_ner.py`):**
+   - Células textuais passam por `sanitize_excel_text()` (proteção CWE-1236) e dados pessoais sensíveis (CPF/CNPJ/e-mail/telefone/nomes) são mascarados por padrão conforme a LGPD.
 
 4. **OCR Pesquisável Lossless (`src/engines/ocr/text_layer.py`):**
    - Injeção de camada de texto invisível (`GlyphLessFont.ttf`, `render_mode=3`) sobre a página original sem rasterizar nem recomprimir imagens existentes, com metadados PDF/A-2b e gravação atômica (`os.replace` após `fsync`).
@@ -89,7 +89,7 @@ AuditPDF/
 │   │   │                          # aligner.py, guards.py, text_layer.py, external_vlm_adapter.py, pipeline.py
 │   │   ├── providers/             # base.py, local_provider.py, api_provider.py
 │   │   └── *.py                   # ocr_engine.py, local_ai_engine.py, model_discovery.py,
-│   │                              # table_extractor.py, excel_exporter.py, audit_ner.py, pdf_structural.py
+│   │                              # audit_ner.py, pdf_structural.py
 │   ├── ui/
 │   │   ├── main_window.py         # Janela principal e atalhos globais
 │   │   ├── theme.py               # Carregamento de fontes, DESIGN_TOKENS e DARK_DESIGN_TOKENS
@@ -105,13 +105,12 @@ AuditPDF/
 
 ---
 
-## 5. As 4 Ferramentas Principais (`TOOLS_CATALOG`)
+## 5. As 3 Ferramentas Principais (`TOOLS_CATALOG`)
 
 | ID | Ferramenta | Motor Principal | Saída |
 |---|---|---|---|
 | `ocr` | OCR Inteligente Híbrido | `OCREngine` + `src/engines/ocr/` (Tesseract 5 + VLM opcional) | PDF/A pesquisável lossless (`GlyphLessFont`) |
 | `local-ai` | Transcrição com IA | `LocalAIEngine` (`VLMSession`) ou `ExternalAPIProvider` | Transcrição estruturada em Markdown (`.md`) |
-| `tables` | Extrair Tabelas | `TableExtractor` (Lattice/Stream) + `ExcelExporter` | Planilha `.xlsx` com `float` puro e `=SOMA()` |
 | `auditner` | AuditNER & LGPD | `AuditNER` (Regex + Módulo 11 CPF/CNPJ) | Relatório `.xlsx`, destaques e PDF com tarjamento |
 
 ---
