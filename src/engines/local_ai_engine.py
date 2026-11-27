@@ -212,12 +212,19 @@ def _resolve_ggml_lib_paths(llama_cpp_mod: Any) -> Tuple[Optional[Path], Optiona
     Resolve os caminhos das bibliotecas compartilhadas nativas ggml e ggml-base
     de forma multiplataforma (Windows .dll, macOS .dylib, Linux/BSD .so).
     """
+    candidate_dirs: List[Path] = []
     pkg_file = getattr(llama_cpp_mod, "__file__", None)
-    if not pkg_file:
-        return None, None
-    lib_dir = Path(pkg_file).resolve().parent / "lib"
-    if not lib_dir.is_dir():
-        return None, None
+    if pkg_file:
+        candidate_dirs.append(Path(pkg_file).resolve().parent / "lib")
+
+    try:
+        from src.config.constants import APP_DIR, BUNDLE_DIR
+        for root_dir in (BUNDLE_DIR, APP_DIR):
+            cand = root_dir / "llama_cpp" / "lib"
+            if cand not in candidate_dirs:
+                candidate_dirs.append(cand)
+    except Exception:
+        pass
 
     if sys.platform == "win32":
         ggml_names = ("ggml.dll", "libggml.dll")
@@ -229,9 +236,19 @@ def _resolve_ggml_lib_paths(llama_cpp_mod: Any) -> Tuple[Optional[Path], Optiona
         ggml_names = ("libggml.so", "ggml.so")
         base_names = ("libggml-base.so", "ggml-base.so")
 
-    ggml_path = next((lib_dir / n for n in ggml_names if (lib_dir / n).is_file()), None)
-    base_path = next((lib_dir / n for n in base_names if (lib_dir / n).is_file()), None)
-    return ggml_path, base_path
+    for lib_dir in candidate_dirs:
+        if not lib_dir.is_dir():
+            continue
+        ggml_path = next((lib_dir / n for n in ggml_names if (lib_dir / n).is_file()), None)
+        base_path = next((lib_dir / n for n in base_names if (lib_dir / n).is_file()), None)
+        if sys.platform not in ("win32", "darwin"):
+            if ggml_path is None:
+                ggml_path = next(iter(sorted(p for p in lib_dir.glob("libggml.so.*") if p.is_file())), None)
+            if base_path is None:
+                base_path = next(iter(sorted(p for p in lib_dir.glob("libggml-base.so.*") if p.is_file())), None)
+        if ggml_path and base_path:
+            return ggml_path, base_path
+    return None, None
 
 
 def _load_ggml_device_libs(llama_cpp_mod: Any) -> Optional[Tuple[Any, Any]]:

@@ -770,8 +770,13 @@ class SettingsWorkspace(QWidget):
         self.theme_changed.emit(theme_name)
 
     def _browse_tesseract(self) -> None:
+        file_filter = (
+            "Executável (tesseract.exe);;Todos (*.*)"
+            if os.name == "nt"
+            else "Executável (tesseract);;Todos (*)"
+        )
         exe_path, _ = QFileDialog.getOpenFileName(
-            self, "Localizar Executável do Tesseract OCR", "", "Executável (tesseract.exe);;Todos (*.*)"
+            self, "Localizar Executável do Tesseract OCR", "", file_filter
         )
         if exe_path:
             self.txt_tesseract.setText(exe_path)
@@ -811,13 +816,15 @@ class SettingsWorkspace(QWidget):
         )
 
     def _open_models_directory(self) -> None:
-        """Abre no Explorador do sistema o diretório de modelos VLM locais."""
+        """Abre no gerenciador de arquivos do sistema o diretório de modelos VLM locais."""
         target_dir = MODELS_DIR
         try:
             target_dir.mkdir(parents=True, exist_ok=True)
+            if not os.access(str(target_dir), os.W_OK):
+                raise PermissionError(f"Diretório somente leitura: {target_dir}")
         except OSError:
-            from src.config.constants import USER_PROFILE_DIR
-            target_dir = USER_PROFILE_DIR / "models"
+            from src.config.constants import USER_MODELS_DIR
+            target_dir = USER_MODELS_DIR
             target_dir.mkdir(parents=True, exist_ok=True)
         try:
             if os.name == "nt":

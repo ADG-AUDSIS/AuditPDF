@@ -80,11 +80,36 @@ ROUTER_LOW_WORD_CONF = 60.0      # Limiar de confiança individual de palavra co
 ROUTER_LOW_WORD_RATIO = 0.15     # Proporção máxima de palavras incertas antes de enviar o bloco ao VLM
 
 # --- Diretórios de Persistência e Execução Local (RNF01 / RNF04) ---
-USER_PROFILE_DIR = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming"))) / "CGM-Rio" / "AuditPDF"
+def resolve_platform_user_dirs(
+    platform_name: Optional[str] = None,
+    env: Optional[dict] = None,
+    home: Optional[Path] = None,
+) -> Tuple[Path, Path]:
+    """
+    Resolve (USER_PROFILE_DIR, TEMP_DIR) conforme o padrão nativo de cada SO:
+      - Windows: %APPDATA%\\CGM-Rio\\AuditPDF e %LOCALAPPDATA%\\Temp\\AuditPDF
+      - Linux/Unix (XDG): $XDG_DATA_HOME/auditpdf (~/.local/share/auditpdf) e
+                          $XDG_CACHE_HOME/auditpdf/tmp (~/.cache/auditpdf/tmp)
+    """
+    plat = platform_name or sys.platform
+    e = env if env is not None else os.environ
+    h = home if home is not None else Path.home()
+
+    if plat == "win32":
+        profile_dir = Path(e.get("APPDATA") or str(h / "AppData" / "Roaming")) / "CGM-Rio" / "AuditPDF"
+        temp_dir = Path(e.get("LOCALAPPDATA") or str(h / "AppData" / "Local")) / "Temp" / "AuditPDF"
+    else:
+        xdg_data = Path(e.get("XDG_DATA_HOME") or str(h / ".local" / "share"))
+        xdg_cache = Path(e.get("XDG_CACHE_HOME") or str(h / ".cache"))
+        profile_dir = xdg_data / "auditpdf"
+        temp_dir = xdg_cache / "auditpdf" / "tmp"
+    return profile_dir, temp_dir
+
+
+USER_PROFILE_DIR, TEMP_DIR = resolve_platform_user_dirs()
 USER_MODELS_DIR = USER_PROFILE_DIR / "models"
 DATA_DIR = USER_PROFILE_DIR / "data"
 LOGS_DIR = USER_PROFILE_DIR / "logs"
-TEMP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Temp" / "AuditPDF"
 CACHE_DIR = TEMP_DIR / "cache"
 
 def ensure_app_dirs() -> None:
@@ -232,10 +257,12 @@ def _resolve_tesseract_file(cand: str) -> Optional[str]:
     if os.path.isfile(cand):
         return cand
     if os.path.isdir(cand):
-        for exe_name in ("tesseract.exe", "tesseract"):
-            exe_cand = os.path.join(cand, exe_name)
-            if os.path.isfile(exe_cand):
-                return exe_cand
+        exe_names = ("tesseract.exe", "tesseract") if sys.platform == "win32" else ("tesseract", "tesseract.exe")
+        for sub in ("", "bin"):
+            for exe_name in exe_names:
+                exe_cand = os.path.join(cand, sub, exe_name) if sub else os.path.join(cand, exe_name)
+                if os.path.isfile(exe_cand):
+                    return exe_cand
     return None
 
 
@@ -247,9 +274,7 @@ def resolve_tesseract_cmd() -> Optional[str]:
       b) Variável de ambiente TESSERACT_CMD (se definida e o caminho existir);
       c) Tesseract embutido na distribuição empacotada (BUNDLED_TESSERACT_DIR / APP_DIR/tesseract);
       d) shutil.which("tesseract");
-      e) C:\\Program Files\\Tesseract-OCR\\tesseract.exe;
-      f) C:\\Program Files (x86)\\Tesseract-OCR\\tesseract.exe;
-      g) %LOCALAPPDATA%\\Programs\\Tesseract-OCR\\tesseract.exe.
+      e) Caminhos padrão do sistema (Windows: Program Files / LOCALAPPDATA; Linux/Unix: /usr/bin, /usr/local/bin).
     Retorna o primeiro executável existente encontrado, ou None.
     """
     try:
@@ -275,11 +300,18 @@ def resolve_tesseract_cmd() -> Optional[str]:
     if which_cmd and os.path.isfile(which_cmd):
         return which_cmd
 
-    candidates = [
-        r"C:\Program Files\Tesseract-OCR\tesseract.exe",
-        r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
-        str(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Programs" / "Tesseract-OCR" / "tesseract.exe"),
-    ]
+    if sys.platform == "win32":
+        candidates = [
+            r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+            r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+            str(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Programs" / "Tesseract-OCR" / "tesseract.exe"),
+        ]
+    else:
+        candidates = [
+            "/usr/bin/tesseract",
+            "/usr/local/bin/tesseract",
+            "/opt/homebrew/bin/tesseract",
+        ]
     for cand in candidates:
         if os.path.isfile(cand):
             return cand
@@ -298,12 +330,20 @@ def resolve_tessdata_dir(tesseract_cmd: Optional[str] = None) -> Optional[Path]:
         try:
             exe_dir = Path(cmd).resolve().parent
             candidates.append(exe_dir / "tessdata")
+            candidates.append(exe_dir.parent / "tessdata")
+            candidates.append(exe_dir.parent / "share" / "tessdata")
         except OSError:
             pass
     candidates.extend([
         BUNDLED_TESSERACT_DIR / "tessdata",
         APP_DIR / "tesseract" / "tessdata",
     ])
+    if sys.platform != "win32":
+        candidates.extend([
+            Path("/usr/share/tesseract-ocr/5/tessdata"),
+            Path("/usr/share/tesseract-ocr/4.00/tessdata"),
+            Path("/usr/share/tessdata"),
+        ])
     for td in candidates:
         if td.is_dir() and any(td.glob("*.traineddata")):
             return td

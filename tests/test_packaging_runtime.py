@@ -65,3 +65,76 @@ def test_vlm_discovery_combines_app_and_user_models_dirs(tmp_path, monkeypatch):
 
     assert constants.resolve_model_path("Qwen3-VL-4B-Q5_K_M.gguf") == m2
     assert constants.resolve_mmproj_path(m2) == m2_mm
+
+
+def test_resolve_platform_user_dirs_windows_and_linux_xdg(tmp_path):
+    win_profile, win_temp = constants.resolve_platform_user_dirs(
+        platform_name="win32",
+        env={"APPDATA": str(tmp_path / "roaming"), "LOCALAPPDATA": str(tmp_path / "local")},
+        home=tmp_path,
+    )
+    assert win_profile == tmp_path / "roaming" / "CGM-Rio" / "AuditPDF"
+    assert win_temp == tmp_path / "local" / "Temp" / "AuditPDF"
+
+    lin_profile_def, lin_temp_def = constants.resolve_platform_user_dirs(
+        platform_name="linux",
+        env={},
+        home=tmp_path,
+    )
+    assert lin_profile_def == tmp_path / ".local" / "share" / "auditpdf"
+    assert lin_temp_def == tmp_path / ".cache" / "auditpdf" / "tmp"
+
+    lin_profile_xdg, lin_temp_xdg = constants.resolve_platform_user_dirs(
+        platform_name="linux",
+        env={"XDG_DATA_HOME": str(tmp_path / "xdg_data"), "XDG_CACHE_HOME": str(tmp_path / "xdg_cache")},
+        home=tmp_path,
+    )
+    assert lin_profile_xdg == tmp_path / "xdg_data" / "auditpdf"
+    assert lin_temp_xdg == tmp_path / "xdg_cache" / "auditpdf" / "tmp"
+
+
+def test_bundled_tesseract_linux_binary_without_exe_extension(tmp_path, monkeypatch):
+    bundled_dir = tmp_path / "tesseract"
+    tessdata_dir = bundled_dir / "tessdata"
+    tessdata_dir.mkdir(parents=True)
+    bin_path = bundled_dir / "tesseract"
+    bin_path.write_bytes(b"\x7fELF")
+    (tessdata_dir / "por.traineddata").write_bytes(b"dummy")
+
+    monkeypatch.setattr(constants, "BUNDLED_TESSERACT_DIR", bundled_dir)
+    monkeypatch.setattr(constants, "APP_DIR", tmp_path)
+    monkeypatch.setattr(settings, "tesseract_cmd_path", "")
+    monkeypatch.delenv("TESSERACT_CMD", raising=False)
+    monkeypatch.delenv("TESSDATA_PREFIX", raising=False)
+
+    resolved_cmd = constants.resolve_tesseract_cmd()
+    assert resolved_cmd is not None
+    assert Path(resolved_cmd).resolve() == bin_path.resolve()
+    assert constants.resolve_tessdata_dir(resolved_cmd).resolve() == tessdata_dir.resolve()
+
+
+def test_resolve_ggml_lib_paths_linux_versioned_so(tmp_path, monkeypatch):
+    import types
+    import src.engines.local_ai_engine as lae
+
+    lib_dir = tmp_path / "llama_cpp" / "lib"
+    lib_dir.mkdir(parents=True)
+    ggml_so = lib_dir / "libggml.so.0"
+    base_so = lib_dir / "libggml-base.so.0"
+    ggml_so.write_bytes(b"\x7fELF")
+    base_so.write_bytes(b"\x7fELF")
+
+    fake_mod = types.SimpleNamespace(__file__=str(tmp_path / "llama_cpp" / "__init__.py"))
+    monkeypatch.setattr(lae.sys, "platform", "linux")
+
+    resolved_ggml, resolved_base = lae._resolve_ggml_lib_paths(fake_mod)
+    assert resolved_ggml == ggml_so
+    assert resolved_base == base_so
+
+
+def test_secrets_dpapi_returns_none_gracefully_on_non_windows(monkeypatch):
+    import src.config.secrets as secrets
+
+    monkeypatch.setattr(secrets.os, "name", "posix")
+    assert secrets._dpapi_protect("sk-test-secret") is None
+    assert secrets._dpapi_unprotect("ZmFrZQ==") is None

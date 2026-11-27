@@ -10,7 +10,6 @@ import base64
 import ctypes
 import logging
 import threading
-from ctypes import wintypes
 from typing import Optional, Dict
 
 from src.config.constants import DATA_DIR
@@ -28,34 +27,39 @@ _IN_MEMORY_SECRETS: Dict[str, str] = {}
 
 # -----------------------------------------------------------------------------
 # Estruturas DPAPI do Windows (Data Protection API) para Fallback Local Seguro
+# Guardadas estritamente em os.name == "nt" para portabilidade Linux/macOS.
 # -----------------------------------------------------------------------------
-class DATA_BLOB(ctypes.Structure):
-    _fields_ = [
-        ("cbData", wintypes.DWORD),
-        ("pbData", ctypes.POINTER(ctypes.c_char)),
-    ]
+if os.name == "nt":
+    from ctypes import wintypes
 
+    class DATA_BLOB(ctypes.Structure):
+        _fields_ = [
+            ("cbData", wintypes.DWORD),
+            ("pbData", ctypes.POINTER(ctypes.c_char)),
+        ]
 
-def _configure_dpapi_signatures():
-    """Configura assinaturas ctypes explícitas 64-bit para DPAPI e LocalFree."""
-    crypt32 = ctypes.windll.crypt32
-    kernel32 = ctypes.windll.kernel32
-    crypt32.CryptProtectData.argtypes = [
-        ctypes.POINTER(DATA_BLOB), wintypes.LPCWSTR, ctypes.POINTER(DATA_BLOB),
-        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(DATA_BLOB)
-    ]
-    crypt32.CryptProtectData.restype = wintypes.BOOL
-    crypt32.CryptUnprotectData.argtypes = [
-        ctypes.POINTER(DATA_BLOB), ctypes.c_void_p, ctypes.POINTER(DATA_BLOB),
-        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(DATA_BLOB)
-    ]
-    crypt32.CryptUnprotectData.restype = wintypes.BOOL
-    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
-    kernel32.LocalFree.restype = ctypes.c_void_p
-    return crypt32, kernel32
+    def _configure_dpapi_signatures():
+        """Configura assinaturas ctypes explícitas 64-bit para DPAPI e LocalFree."""
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        crypt32.CryptProtectData.argtypes = [
+            ctypes.POINTER(DATA_BLOB), wintypes.LPCWSTR, ctypes.POINTER(DATA_BLOB),
+            ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(DATA_BLOB)
+        ]
+        crypt32.CryptProtectData.restype = wintypes.BOOL
+        crypt32.CryptUnprotectData.argtypes = [
+            ctypes.POINTER(DATA_BLOB), ctypes.c_void_p, ctypes.POINTER(DATA_BLOB),
+            ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(DATA_BLOB)
+        ]
+        crypt32.CryptUnprotectData.restype = wintypes.BOOL
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
+        return crypt32, kernel32
 
-
-_DPAPI_LIBS = _configure_dpapi_signatures() if os.name == "nt" else None
+    _DPAPI_LIBS = _configure_dpapi_signatures()
+else:
+    DATA_BLOB = None  # type: ignore[assignment,misc]
+    _DPAPI_LIBS = None
 
 
 def _dpapi_protect(plaintext: str) -> Optional[str]:
@@ -213,11 +217,12 @@ def set_api_key(api_key: str, key_name: str = DEFAULT_KEY_NAME) -> bool:
 
         success = False
 
-        # 2. Grava no Windows Credential Manager via keyring
+        # 2. Grava no cofre de credenciais do sistema operacional via keyring
         try:
             import keyring
             keyring.set_password(SERVICE_NAME, key_name, clean_key)
-            logger.info(f"Chave de API [{key_name}] salva no Windows Credential Manager.")
+            vault_label = "Windows Credential Manager" if os.name == "nt" else "cofre de credenciais do sistema"
+            logger.info(f"Chave de API [{key_name}] salva no {vault_label}.")
             success = True
         except Exception as e:
             logger.warning(f"Keyring falhou ao gravar: {e}")

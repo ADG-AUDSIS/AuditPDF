@@ -1721,11 +1721,16 @@ class MainWindow(QMainWindow):
     def _safe_open_external(self, path: str) -> None:
         """Abre um arquivo ou diretório no sistema operacional com tratamento de exceções."""
         try:
-            if not Path(path).exists():
+            target = Path(path)
+            if not target.exists():
                 QMessageBox.warning(self, "Arquivo Não Encontrado", f"O caminho não existe:\n{path}")
                 return
             if hasattr(os, "startfile"):
-                os.startfile(path)
+                os.startfile(str(target))
+            else:
+                from PySide6.QtCore import QUrl
+                from PySide6.QtGui import QDesktopServices
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(target.resolve())))
         except Exception as e:
             logger.error(f"Erro ao abrir caminho externo {path}: {e}")
             QMessageBox.warning(self, "Erro ao Abrir Arquivo", str(e))
