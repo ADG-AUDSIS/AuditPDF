@@ -1,18 +1,23 @@
 # -*- mode: python ; coding: utf-8 -*-
 """
-Receita oficial PyInstaller (--onedir) para o AuditPDF — CGM-Rio.
-Gera dist/AuditPDF/AuditPDF.exe com Tesseract 5 (por/eng/osd) e llama-cpp-python (CPU + GPU Vulkan) embutidos.
+Receita oficial PyInstaller (--onedir) multiplataforma (Windows e Linux) para o AuditPDF — CGM-Rio.
+Gera dist/AuditPDF/AuditPDF(.exe) com Tesseract 5 (por/eng/osd) e llama-cpp-python (CPU + GPU Vulkan) embutidos.
 """
+import importlib.util
 import os
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
+
+IS_WIN = sys.platform == "win32"
+IS_LINUX = sys.platform.startswith("linux")
 
 ROOT = Path(SPECPATH).resolve().parent
 TESS_STAGE_DIR = ROOT / "build" / "tesseract_runtime"
 ICON_FILE = ROOT / "resources" / "branding" / "auditpdf.ico"
 
-# 1. Ativos estáticos da aplicação (exclui resources/wheels para não inflar o pacote em 42 MB)
+# 1. Ativos estáticos da aplicação (exclui resources/wheels para não inflar o pacote)
 datas = [
     (str(ROOT / "resources" / "branding"), "resources/branding"),
     (str(ROOT / "resources" / "fonts"), "resources/fonts"),
@@ -32,29 +37,28 @@ if TESS_STAGE_DIR.is_dir():
 else:
     raise FileNotFoundError(
         f"Diretório de staging do Tesseract não encontrado: {TESS_STAGE_DIR}. "
-        "Execute packaging/build_release.ps1 para preparar o runtime do Tesseract."
+        "Execute packaging/build_release.ps1 (Windows) ou packaging/linux/build_linux.sh (Linux)."
     )
 
-# 3. DLLs nativas do llama-cpp-python (somente .dll, ignorando .lib de compilação)
+# 3. Bibliotecas nativas do llama-cpp-python (.dll no Windows, .so* no Linux, .dylib no macOS)
 binaries = []
 try:
     import llama_cpp
 
     llama_lib_dir = Path(llama_cpp.__file__).resolve().parent / "lib"
     if llama_lib_dir.is_dir():
-        for dll in sorted(llama_lib_dir.glob("*.dll")):
-            binaries.append((str(dll), "llama_cpp/lib"))
+        if IS_WIN:
+            lib_files = sorted(llama_lib_dir.glob("*.dll"))
+        elif IS_LINUX:
+            lib_files = sorted(p for p in llama_lib_dir.glob("*.so*") if p.is_file())
+        else:
+            lib_files = sorted(p for p in llama_lib_dir.glob("*.dylib") if p.is_file())
+        for lib_file in lib_files:
+            binaries.append((str(lib_file), "llama_cpp/lib"))
 except Exception as exc:
     print(f"[AVISO] llama_cpp não localizado no ambiente de build: {exc}")
 
 hiddenimports = [
-    "keyring.backends.Windows",
-    "win32ctypes",
-    "win32ctypes.core",
-    "win32ctypes.core.ctypes",
-    "win32ctypes.pywin32",
-    "win32ctypes.pywin32.win32cred",
-    "win32ctypes.pywin32.pywintypes",
     "PySide6.QtSvg",
     "PySide6.QtNetwork",
     "pydantic_settings",
@@ -72,7 +76,27 @@ hiddenimports = [
     "psutil",
     "pymupdf",
 ]
-hiddenimports += collect_submodules("win32ctypes")
+
+if IS_WIN:
+    hiddenimports += [
+        "keyring.backends.Windows",
+        "win32ctypes",
+        "win32ctypes.core",
+        "win32ctypes.core.ctypes",
+        "win32ctypes.pywin32",
+        "win32ctypes.pywin32.win32cred",
+        "win32ctypes.pywin32.pywintypes",
+    ]
+    hiddenimports += collect_submodules("win32ctypes")
+elif IS_LINUX:
+    for _opt_mod in (
+        "keyring.backends.SecretService",
+        "keyring.backends.kwallet",
+        "secretstorage",
+        "jeepney",
+    ):
+        if importlib.util.find_spec(_opt_mod) is not None:
+            hiddenimports.append(_opt_mod)
 
 excludes = [
     # Módulos Qt pesados não utilizados
@@ -204,7 +228,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=str(ICON_FILE) if ICON_FILE.is_file() else None,
+    icon=str(ICON_FILE) if (IS_WIN and ICON_FILE.is_file()) else None,
 )
 
 coll = COLLECT(

@@ -63,7 +63,7 @@ Por padrão, todo o processamento ocorre **100% localmente** no computador do us
 
 | Requisito | Modo Rápido (somente Tesseract) | Modo Híbrido / IA Local (VLM) |
 |---|---|---|
-| **Sistema Operacional** | Windows 10 (Build 1909+) ou Windows 11 (64-bit) | Windows 10 (Build 1909+) ou Windows 11 (64-bit) |
+| **Sistema Operacional** | Windows 10/11 (64-bit) ou Linux x86_64 (Ubuntu 22.04+, Debian 12+, Mint 21+) | Windows 10/11 (64-bit) ou Linux x86_64 (Ubuntu 22.04+, Debian 12+, Mint 21+) |
 | **Processador** | Intel Core i5 / AMD Ryzen 5 ou equivalente (x86_64) | Intel Core i5 / AMD Ryzen 5+ com instruções AVX2 |
 | **Memória RAM** | 4 GB de RAM física | Mínimo de **5 GB de RAM livre** ao carregar o modelo |
 | **Espaço em Disco** | ~2 GB livres | ~6 GB livres (incluindo pesos GGUF em `models/`) |
@@ -74,7 +74,11 @@ Por padrão, todo o processamento ocorre **100% localmente** no computador do us
 
 ## Instalação e inicialização
 
-> **Distribuição via Instalador Windows (Recomendado para Usuários Finais):** Utilize o instalador `AuditPDF-Setup-1.0.0.exe` (gerado por `packaging/build_release.ps1`), que já embute Python, Tesseract OCR 5 com idioma português (`por.traineddata`) e motor `llama-cpp-python` (CPU + GPU Vulkan) sem exigir privilégios de administrador. Para desenvolvimento a partir do código-fonte, utilize [`iniciar_auditpdf.bat`](iniciar_auditpdf.bat).
+> **Distribuição pronta para Usuários Finais (Zero Configuração):** Baixe na aba **Releases** do GitHub:
+> - **Windows:** `AuditPDF-Setup-1.0.0-Online.exe` (instalador Inno Setup sem privilégios de administrador, com Tesseract 5 `por/eng/osd` e `llama-cpp` Vulkan/CPU embutidos e download opcional de modelos VLM).
+> - **Linux (x86_64):** `AuditPDF-v1.0.0-bin-Ubuntu-x64.tar.xz` (pacote portátil auto-contido com Tesseract 5 `por/eng/osd` e `llama-cpp` embutidos; extraia com `tar -xf AuditPDF-v1.0.0-bin-Ubuntu-x64.tar.xz` e execute `./AuditPDF`, além dos scripts opcionais `./instalar-atalho.sh` e `./baixar-modelos-ia.sh`).
+>
+> Para desenvolvimento a partir do código-fonte no Windows, utilize [`iniciar_auditpdf.bat`](iniciar_auditpdf.bat). Para gerar os pacotes de distribuição localmente, utilize [`packaging/build_release.ps1`](packaging/build_release.ps1) (Windows) ou [`packaging/linux/build_linux.sh`](packaging/linux/build_linux.sh) / [`packaging/linux/Dockerfile.build`](packaging/linux/Dockerfile.build) (Linux).
 
 ### Método Recomendado: Inicializador Automático no Windows (`iniciar_auditpdf.bat`)
 

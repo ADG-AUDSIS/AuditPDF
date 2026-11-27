@@ -1,0 +1,69 @@
+# =============================================================================
+# Ambiente reproduzível de build Linux (Ubuntu 22.04 / glibc 2.35) — AuditPDF
+# Uso local (a partir da raiz do repositório):
+#   docker build -f packaging/linux/Dockerfile.build -t auditpdf-linux-builder packaging/linux
+#   docker run --rm -v "${PWD}:/src" auditpdf-linux-builder
+# =============================================================================
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    QT_QPA_PLATFORM=offscreen
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    software-properties-common \
+    ca-certificates \
+    curl \
+    git \
+    rsync \
+    build-essential \
+    cmake \
+    ninja-build \
+    pkg-config \
+    patchelf \
+    xz-utils \
+    tesseract-ocr \
+    tesseract-ocr-por \
+    tesseract-ocr-eng \
+    tesseract-ocr-osd \
+    libvulkan-dev \
+    glslang-tools \
+    libgl1 \
+    libegl1 \
+    libxkbcommon0 \
+    libxcb-cursor0 \
+    libxcb-icccm4 \
+    libxcb-image0 \
+    libxcb-keysyms1 \
+    libxcb-randr0 \
+    libxcb-render-util0 \
+    libxcb-shape0 \
+    libxcb-xinerama0 \
+    libdbus-1-3 \
+    libfontconfig1 \
+    && add-apt-repository -y ppa:deadsnakes/ppa \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+    python3.12 \
+    python3.12-venv \
+    python3.12-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+
+CMD ["bash", "-lc", "\
+    set -euo pipefail && \
+    rm -rf /tmp/auditpdf-build && mkdir -p /tmp/auditpdf-build && \
+    rsync -a --exclude='.git' --exclude='.venv*' --exclude='build' --exclude='dist' --exclude='models/*.gguf' --exclude='resources/wheels' --exclude='__pycache__' --exclude='.pytest_cache' /src/ /tmp/auditpdf-build/ && \
+    cd /tmp/auditpdf-build && \
+    python3.12 -m venv /tmp/venv-build && \
+    /tmp/venv-build/bin/pip install --upgrade pip wheel setuptools && \
+    /tmp/venv-build/bin/pip install -e '.[dev]' jinja2 diskcache secretstorage && \
+    CMAKE_ARGS='-DGGML_VULKAN=on' /tmp/venv-build/bin/pip install --no-cache-dir 'llama-cpp-python>=0.2.80' && \
+    /tmp/venv-build/bin/pytest -m 'not slow' -q && \
+    chmod +x packaging/linux/*.sh && \
+    PYTHON_BIN=/tmp/venv-build/bin/python bash packaging/linux/build_linux.sh && \
+    mkdir -p /src/dist/installer && \
+    cp -f dist/installer/AuditPDF-v*-bin-Ubuntu-x64.tar.xz /src/dist/installer/ && \
+    ls -lh /src/dist/installer/AuditPDF-v*-bin-Ubuntu-x64.tar.xz \
+"]

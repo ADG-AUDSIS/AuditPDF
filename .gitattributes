@@ -7,6 +7,12 @@
 *.ps1 text eol=crlf
 *.iss text eol=crlf
 
+# Scripts Linux/CI que exigem LF obrigatório
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+Dockerfile* text eol=lf
+
 # Código-fonte, documentação e configuração em UTF-8
 *.py text
 *.qss text

@@ -1,0 +1,15 @@
+# Exclui artefatos pesados e diretórios locais do contexto de build Docker
+.git/
+.venv/
+.venv*/
+build/
+dist/
+models/*.gguf
+models/*.bin
+resources/wheels/
+__pycache__/
+.pytest_cache/
+scratch/
+docs/
+.agents/
+skills-lock.json
