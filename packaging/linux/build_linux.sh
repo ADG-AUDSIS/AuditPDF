@@ -1,4 +1,20 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 AUDSIS-ADG-SUBAC-Controladoria Geral do Município | Prefeitura da Cidade do Rio de Janeiro
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 # =============================================================================
 # Pipeline de Build Linux (.tar.xz portátil) — AuditPDF (CGM-Rio)
 # Gera: dist/installer/AuditPDF-v<versao>-bin-Ubuntu-x64.tar.xz
@@ -144,6 +160,8 @@ rm -rf "${STAGE_PARENT}"
 mkdir -p "${STAGE_DIR}/models"
 
 cp -a "${DIST_APP_DIR}/." "${STAGE_DIR}/"
+cp "${REPO_ROOT}/LICENSE" "${STAGE_DIR}/LICENSE"
+cp "${REPO_ROOT}/THIRD_PARTY_NOTICES.md" "${STAGE_DIR}/THIRD_PARTY_NOTICES.md"
 cp "${REPO_ROOT}/models/README.md" "${STAGE_DIR}/models/README.md"
 cp "${SCRIPT_DIR}/instalar-atalho.sh" "${STAGE_DIR}/instalar-atalho.sh"
 cp "${SCRIPT_DIR}/baixar-modelos-ia.sh" "${STAGE_DIR}/baixar-modelos-ia.sh"
@@ -173,6 +191,10 @@ Scripts opcionais incluídos (não exigem sudo):
 Requisitos gráficos no desktop Linux:
   - Sessão X11 ou Wayland com bibliotecas padrão do desktop (libxcb-cursor0 / libegl1).
   - Em ambientes sem aceleração Vulkan, o AuditPDF alterna automaticamente para CPU.
+
+Licença e Avisos Legais:
+  - Este software é licenciado sob a GNU Affero General Public License v3 ou posterior (AGPL-3.0-or-later).
+  - Consulte o texto integral em ./LICENSE e os avisos de terceiros em ./THIRD_PARTY_NOTICES.md.
 EOF
 
 mkdir -p "${REPO_ROOT}/dist/installer"

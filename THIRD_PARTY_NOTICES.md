@@ -83,6 +83,9 @@ Além dos módulos da biblioteca padrão do Python (licenciados sob a **Python S
 - **keyring** — Jason R. Coombs e contribuidores  
   Armazenamento seguro de chaves de API opcionais no cofre de credenciais do sistema operacional (Windows Credential Manager). Licenciada sob `MIT`. Veja em: <https://github.com/jaraco/keyring>.
 
+- **NumPy** — NumPy Developers  
+  Computação numérica com arrays multidimensionais utilizada no pré-processamento e alinhamento de imagens de OCR (dependência do OpenCV). Licenciada sob `BSD-3-Clause`. Veja em: <https://numpy.org/>.
+
 ---
 
 ## 5. Motor de OCR e Backend de IA Local
@@ -119,7 +122,7 @@ Os pesos binários em formato `.gguf` **não são distribuídos neste repositór
 - **GlyphLessFont (`resources/fonts/GlyphLessFont.ttf`)** — Derivada da fonte `pdf.ttf` do projeto Tesseract OCR (Google LLC). Licenciada sob `Apache-2.0`. Usada na injeção da camada de texto pesquisável invisível (`render_mode=3`).
 - **Barlow Semi Condensed (`resources/fonts/Barlow_Semi_Condensed/`)** — Copyright 2017 The Barlow Project Authors (<https://github.com/jpt/barlow>). Licenciada sob `OFL-1.1` ([`OFL.txt`](resources/fonts/Barlow_Semi_Condensed/OFL.txt)).
 - **Hepta Slab (`resources/fonts/Hepta_Slab/`)** — Copyright 2018 The Hepta Slab Project Authors (<https://github.com/mjlagattuta/Hepta-Slab>). Licenciada sob `OFL-1.1` ([`OFL.txt`](resources/fonts/Hepta_Slab/OFL.txt)).
-- **Ícones Vetoriais SVG (`resources/icons/`)** — Ícones estilo Lucide / Feather gerados via [`src/ui/components/generate_icons.py`](src/ui/components/generate_icons.py). Licenciados sob `ISC` (Lucide Contributors) e `MIT` (Feather Icons, Cole Bemis). Veja em: <https://lucide.dev/>.
+- **Ícones Vetoriais SVG (`resources/icons/`)** — Ícones vetoriais SVG estilo Lucide / Feather armazenados em `resources/icons/`. Licenciados sob `ISC` (Lucide Contributors) e `MIT` (Feather Icons, Cole Bemis). Veja em: <https://lucide.dev/>.
 
 ---
 
@@ -143,9 +146,9 @@ Os pesos binários em formato `.gguf` **não são distribuídos neste repositór
 | **Tesseract OCR 5** *(ext.)* | Binário do Sistema | `Apache-2.0` | Instalado separadamente |
 | **GlyphLessFont** | Fonte Embutida | `Apache-2.0` | Permissiva |
 | **llama-cpp-python** *(ai)* | Inferência GGUF | `MIT` | Permissiva (inclui wheel Win64) |
-| **openpyxl / python-docx / Pydantic / keyring / pytest** | Bibliotecas Python | `MIT` | Permissiva |
+| **openpyxl / Pydantic / keyring / pytest** | Bibliotecas Python | `MIT` | Permissiva |
 | **Pillow** | Processamento de Imagem | `MIT-CMU` | Permissiva |
-| **psutil** | Telemetria de Sistema | `BSD-3-Clause` | Permissiva |
+| **psutil / NumPy** | Telemetria / Computação Numérica | `BSD-3-Clause` | Permissiva |
 | **Ícones SVG** | Ativos Visuais | `ISC` / `MIT` | Permissiva |
 | **Barlow Semi Condensed / Hepta Slab** | Fontes Embutidas | `OFL-1.1` | Livre para uso e incorporação em software |
 | **NuExtract3 / Qwen3-VL-4B-Instruct** *(ext.)* | Pesos VLM GGUF | `Apache-2.0` | Obtidos separadamente pelo usuário |

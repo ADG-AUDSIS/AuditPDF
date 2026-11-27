@@ -1,3 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 AUDSIS-ADG-SUBAC-Controladoria Geral do Município | Prefeitura da Cidade do Rio de Janeiro
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 """
 Modal de Documentação, Atalhos de Teclado e Suporte Técnico CGM (help_modal).
 AuditPDF - CGM-Rio.
@@ -8,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
+from src.config.constants import APP_NAME, APP_VERSION
 from src.config.settings import settings
 
 
@@ -112,6 +129,28 @@ class HelpModal(QDialog):
             <p>Para dúvidas, reporte de problemas ou sugestões de melhoria em modelos de auditoria, entre em contato via chamado interno ou canal institucional.</p>
         """)
         self.tabs.addTab(support_browser, "Suporte Técnico CGM")
+
+        # Aba 5: Licença e Avisos Legais (GNU AGPL v3 - Appropriate Legal Notices)
+        license_browser = QTextBrowser()
+        license_browser.setOpenExternalLinks(False)
+        license_browser.setOpenLinks(False)
+        license_browser.setHtml(f"""
+            <h3>Licença e Avisos Legais — {APP_NAME} v{APP_VERSION}</h3>
+            <p><b>Copyright (C) 2026 AUDSIS-ADG-SUBAC-Controladoria Geral do Município | Prefeitura da Cidade do Rio de Janeiro</b></p>
+            <p>Este programa é software livre: você pode redistribuí-lo e/ou modificá-lo sob os termos da
+            <b>GNU Affero General Public License</b> publicada pela Free Software Foundation, na versão 3 da Licença
+            ou (a seu critério) qualquer versão posterior (<code>AGPL-3.0-or-later</code>).</p>
+            <p><b>Ausência de Garantia:</b> Este programa é distribuído na esperança de que possa ser útil, mas
+            <b>COMO ESTÁ, SEM NENHUMA GARANTIA</b>; sem uma garantia implícita de comercialização ou adequação a qualquer
+            finalidade específica. Consulte a GNU Affero General Public License para mais detalhes.</p>
+            <ul>
+                <li><b>Texto integral da licença:</b> arquivo <code>LICENSE</code> na raiz da instalação/repositório ou em <code>https://www.gnu.org/licenses/</code>.</li>
+                <li><b>Componentes de terceiros:</b> arquivo <code>THIRD_PARTY_NOTICES.md</code>.</li>
+                <li><b>Código-fonte oficial:</b> <code>https://github.com/ADG-AUDISIS/AuditPDF</code>.</li>
+                <li><b>Marcas e símbolos oficiais (Seção 7(e)):</b> esta licença não autoriza o uso de brasões, emblemas ou marcas institucionais da Prefeitura da Cidade do Rio de Janeiro ou da CGM-Rio para promover versões derivadas de terceiros.</li>
+            </ul>
+        """)
+        self.tabs.addTab(license_browser, "Licença e Avisos Legais")
 
         layout.addWidget(self.tabs, stretch=1)
 
