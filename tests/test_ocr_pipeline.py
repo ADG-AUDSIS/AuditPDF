@@ -1067,6 +1067,130 @@ class TestOcrHandwritingMaintenanceFixes:
             assert hits_pct[0].y0 >= 330.0
             assert "paio" not in p0.get_text("text")
 
+    def test_accurate_mode_mixed_page_with_many_solid_words_uses_full_page_vlm_and_excludes_fix_punctuation(
+        self, tmp_path, monkeypatch
+    ):
+        """No modo ACCURATE, página mista com >= 30 palavras sólidas dispara VLM página inteira e exclui FIX_PUNCTUATION."""
+        from src.engines.ocr.pipeline import (
+            OCR_EXCLUDED_RULE_CODES,
+            _should_transcribe_full_page_with_vlm,
+        )
+
+        in_pdf = tmp_path / "mixed_30plus_solid.pdf"
+        out_pdf = tmp_path / "mixed_30plus_solid_out.pdf"
+
+        img = np.full((1754, 1240, 3), 255, dtype=np.uint8)
+        for row_idx in range(6):
+            y = 140 + row_idx * 55
+            img[y : y + 26, 120:1080] = 0
+        # Traços simulando anotação manuscrita na metade inferior
+        img[860:895, 160:940] = 0
+
+        pil_img = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+        buf = io.BytesIO()
+        pil_img.save(buf, format="PNG")
+        scan_doc = fitz.open()
+        sp = scan_doc.new_page(width=595, height=842)
+        sp.insert_image(sp.rect, stream=buf.getvalue())
+        scan_doc.save(str(in_pdf))
+        scan_doc.close()
+
+        # 6 linhas x 6 palavras = 36 palavras sólidas (>= 30, >= 3 chars, confiança >= 92%)
+        printed_lines_text = [
+            ["PREFEITURA", "MUNICIPAL", "CIDADE", "CONTROLADORIA", "GERAL", "AUDITORIA"],
+            ["PROCESSO", "ADMINISTRATIVO", "NUMERO", "CONTRATO", "VIGENTE", "EXERCICIO"],
+            ["RELATORIO", "TECNICO", "PRELIMINAR", "ANALISE", "DOCUMENTAL", "COMPLETA"],
+            ["SECRETARIA", "FAZENDA", "ORCAMENTO", "FISCALIZACAO", "CONTABIL", "INTERNA"],
+            ["SISTEMA", "GESTAO", "PUBLICA", "REGISTRO", "OFICIAL", "CONFERIDO"],
+            ["DESPACHO", "FINAL", "ENCAMINHADO", "GABINETE", "DIRETORIA", "EXECUTIVA"],
+        ]
+        solid_blocks: List[OcrBlock] = []
+        for row_idx, tokens in enumerate(printed_lines_text):
+            y0 = 140.0 + row_idx * 55.0
+            y1 = y0 + 26.0
+            words = [
+                OcrWord(
+                    text=tok,
+                    bbox=BBox(120.0 + col_idx * 155.0, y0, 260.0 + col_idx * 155.0, y1),
+                    confidence=94.0,
+                    line_index=0,
+                    word_index=col_idx,
+                )
+                for col_idx, tok in enumerate(tokens)
+            ]
+            line = OcrLine(words=words, bbox=BBox(120.0, y0, 1050.0, y1), line_index=0)
+            solid_blocks.append(
+                OcrBlock(block_id=row_idx + 1, lines=[line], bbox=line.bbox, label="impresso")
+            )
+
+        assert "FIX_PUNCTUATION" in OCR_EXCLUDED_RULE_CODES
+        assert _should_transcribe_full_page_with_vlm(solid_blocks, OcrMode.ACCURATE) is True
+        assert _should_transcribe_full_page_with_vlm(solid_blocks, OcrMode.HYBRID) is False
+        assert _should_transcribe_full_page_with_vlm(solid_blocks, OcrMode.FAST) is False
+
+        vlm_full_text = "\n".join(" ".join(row) for row in printed_lines_text) + (
+            "\nAnotação manuscrita: conferir manutenção e atualização do SIAM."
+        )
+        received_rules: List[str] = []
+
+        class MixedFullPageSpyVLM(DeterministicFakeVLM):
+            def transcribe_crop(
+                self,
+                crop_rgb,
+                tesseract_hint="",
+                rules_prompt="",
+                label="impresso",
+                lang="por",
+                thinking_mode=False,
+            ):
+                received_rules.append(rules_prompt)
+                return super().transcribe_crop(
+                    crop_rgb=crop_rgb,
+                    tesseract_hint=tesseract_hint,
+                    rules_prompt=rules_prompt,
+                    label=label,
+                )
+
+        spy_vlm = MixedFullPageSpyVLM(mock_regions=[], mock_transcription=vlm_full_text)
+        monkeypatch.setattr(
+            "src.engines.ocr.pipeline.extract_tesseract_layout",
+            lambda *a, **kw: solid_blocks,
+        )
+        monkeypatch.setattr(
+            "src.engines.ocr.pipeline.get_active_prompt_rules",
+            lambda: [
+                {"code": "STRIP_HEADERS", "title": "Remover Cabeçalhos", "system_prompt": "Ignore rodapés"},
+                {"code": "CONSOLIDATE_MD", "title": "Consolidar MD", "system_prompt": "Formate em Markdown"},
+                {"code": "FIX_PUNCTUATION", "title": "Corrigir Pontuação", "system_prompt": "Junte quebras de linha"},
+                {"code": "TRANSCRIBE_HAND", "title": "Manuscritos", "system_prompt": "Transcreva manuscritos"},
+            ],
+        )
+
+        pipeline = HybridOcrPipeline(
+            mode=OcrMode.ACCURATE,
+            vlm=spy_vlm,
+            dpi=150,
+            auto_deskew=False,
+            enable_osd=False,
+        )
+        res_path = pipeline.run(str(in_pdf), str(out_pdf))
+
+        assert Path(res_path).exists()
+        assert spy_vlm.locate_calls == 0
+        assert spy_vlm.transcribe_calls == 1
+
+        assert len(received_rules) == 1
+        assert "Corrigir Pontuação" not in received_rules[0]
+        assert "Junte quebras de linha" not in received_rules[0]
+        assert "Remover Cabeçalhos" not in received_rules[0]
+        assert "Consolidar MD" not in received_rules[0]
+        assert "Manuscritos" in received_rules[0]
+
+        with fitz.open(str(out_pdf)) as out_doc:
+            extracted = out_doc[0].get_text("text")
+        assert "CONTROLADORIA" in extracted
+        assert "SIAM." in extracted or "SIAM" in extracted
+
 
 
 

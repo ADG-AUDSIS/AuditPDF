@@ -29,6 +29,13 @@ from pydantic import BaseModel, Field, ValidationError
 from src.config.constants import (
     BASE_DIR,
     SETTINGS_PATH,
+    VLM_DEFAULT_MIN_P,
+    VLM_DEFAULT_PRESENCE_PENALTY,
+    VLM_DEFAULT_REPEAT_PENALTY,
+    VLM_DEFAULT_TEMPERATURE,
+    VLM_DEFAULT_TOP_K,
+    VLM_DEFAULT_TOP_P,
+    VLM_DEFAULT_TYPICAL_P,
     get_available_vlm_models,
     get_model_display_name,
     resolve_model_path,
@@ -64,6 +71,13 @@ class UserSettings(BaseModel):
     vlm_acceleration: Literal["auto", "cpu", "gpu"] = Field(default="auto", description="Aceleração de hardware VLM: auto, cpu ou gpu")
     vlm_model_variant: str = Field(default="", description="Nome/variante do modelo VLM local")
     vlm_ctx_size: int = Field(default=8192, ge=512, le=131072, description="Janela de contexto do VLM local em tokens")
+    vlm_temperature: float = Field(default=VLM_DEFAULT_TEMPERATURE, ge=0.0, le=2.0, description="Temperatura de amostragem do VLM local")
+    vlm_top_p: float = Field(default=VLM_DEFAULT_TOP_P, ge=0.0, le=1.0, description="Nucleus sampling (top_p) do VLM local")
+    vlm_top_k: int = Field(default=VLM_DEFAULT_TOP_K, ge=0, le=500, description="Limite top_k de tokens candidatos do VLM local")
+    vlm_min_p: float = Field(default=VLM_DEFAULT_MIN_P, ge=0.0, le=1.0, description="Corte proporcional min_p do VLM local")
+    vlm_typical_p: float = Field(default=VLM_DEFAULT_TYPICAL_P, ge=0.0, le=1.0, description="Amostragem localmente típica (typical_p)")
+    vlm_repeat_penalty: float = Field(default=VLM_DEFAULT_REPEAT_PENALTY, ge=0.5, le=2.0, description="Penalidade de repetição (1.0 = desativada, recomendado p/ OCR)")
+    vlm_presence_penalty: float = Field(default=VLM_DEFAULT_PRESENCE_PENALTY, ge=-2.0, le=2.0, description="Penalidade de presença para reduzir loops sem corromper grafia")
     thinking_mode_default: bool = Field(default=True, description="Thinking Mode ativo por padrão na IA")
     tesseract_cmd_path: str = Field(default="", description="Caminho customizado do executável Tesseract")
     output_destination_mode: Literal["same_folder", "custom_folder"] = Field(default="same_folder", description="'same_folder' ou 'custom_folder'")

@@ -44,6 +44,14 @@ from src.config.constants import (
     VLM_MIN_FREE_RAM_MB,
     VLM_OVERHEAD_RAM_MB,
     VLM_CTX,
+    VLM_DEFAULT_TEMPERATURE,
+    VLM_DEFAULT_THINKING_TEMPERATURE,
+    VLM_DEFAULT_TOP_P,
+    VLM_DEFAULT_TOP_K,
+    VLM_DEFAULT_MIN_P,
+    VLM_DEFAULT_TYPICAL_P,
+    VLM_DEFAULT_REPEAT_PENALTY,
+    VLM_DEFAULT_PRESENCE_PENALTY,
     VLM_MIN_REAL_MODEL_MB,
     VLM_GPU_KV_BASE_MB,
     VLM_GPU_KV_MIN_MB,
@@ -481,27 +489,47 @@ class VLMSession:
         n_ctx: Optional[int] = None,
         min_free_ram_mb: float = VLM_MIN_FREE_RAM_MB,
         require_available_ram: bool = True,
+        temperature: Optional[float] = None,
+        top_p: Optional[float] = None,
+        top_k: Optional[int] = None,
+        min_p: Optional[float] = None,
+        typical_p: Optional[float] = None,
+        repeat_penalty: Optional[float] = None,
+        presence_penalty: Optional[float] = None,
     ):
+        from src.config.settings import settings
+
         if not model_path:
-            from src.config.settings import settings
             model_path = getattr(settings, "selected_model_path", "") or None
         self.model_path = resolve_model_path(model_path)
         self.mmproj_path = Path(mmproj_path) if mmproj_path else (resolve_mmproj_path(self.model_path) if self.model_path else None)
         if acceleration is None:
-            from src.config.settings import settings
             raw_accel = getattr(settings, "vlm_acceleration", "auto") or "auto"
         else:
             raw_accel = acceleration
         norm_accel = str(raw_accel).strip().lower()
         self.acceleration = norm_accel if norm_accel in ("auto", "cpu", "gpu") else "auto"
         if n_ctx is None:
-            from src.config.settings import settings
             raw_ctx = int(getattr(settings, "vlm_ctx_size", VLM_CTX) or VLM_CTX)
         else:
             raw_ctx = int(n_ctx)
         self.n_ctx = max(2048, raw_ctx)
         self.min_free_ram_mb = min_free_ram_mb
         self.require_available_ram = require_available_ram
+
+        def _resolve_sampling(explicit: Any, attr_name: str, default_val: Any, cast_fn: Any) -> Any:
+            if explicit is not None:
+                return cast_fn(explicit)
+            val = getattr(settings, attr_name, default_val)
+            return cast_fn(default_val if val is None else val)
+
+        self.temperature: float = _resolve_sampling(temperature, "vlm_temperature", VLM_DEFAULT_TEMPERATURE, float)
+        self.top_p: float = _resolve_sampling(top_p, "vlm_top_p", VLM_DEFAULT_TOP_P, float)
+        self.top_k: int = _resolve_sampling(top_k, "vlm_top_k", VLM_DEFAULT_TOP_K, int)
+        self.min_p: float = _resolve_sampling(min_p, "vlm_min_p", VLM_DEFAULT_MIN_P, float)
+        self.typical_p: float = _resolve_sampling(typical_p, "vlm_typical_p", VLM_DEFAULT_TYPICAL_P, float)
+        self.repeat_penalty: float = _resolve_sampling(repeat_penalty, "vlm_repeat_penalty", VLM_DEFAULT_REPEAT_PENALTY, float)
+        self.presence_penalty: float = _resolve_sampling(presence_penalty, "vlm_presence_penalty", VLM_DEFAULT_PRESENCE_PENALTY, float)
 
         self.model: Any = None
         self.chat_handler: Any = None
@@ -1319,13 +1347,14 @@ class VLMSession:
         self,
         messages: List[Dict[str, Any]],
         max_tokens: int = 512,
-        temperature: float = 0.0,
+        temperature: Optional[float] = None,
         thinking_mode: bool = False,
         **kwargs,
     ) -> Dict[str, Any]:
         """
         Executa inferência compatível com chat_handler e create_chat_completion.
-        Configura enable_thinking e temperature=0.6 quando thinking_mode for solicitado.
+        Aplica os parâmetros de sampling configurados (sobrescrevendo defaults ocultos do handler)
+        e eleva temperaturas <= 0.1 para VLM_DEFAULT_THINKING_TEMPERATURE quando thinking_mode=True.
         """
         if self.model is None:
             raise VLMUnavailableError("Sessão VLM não está inicializada.")
@@ -1340,14 +1369,22 @@ class VLMSession:
                         if not str(img_url).startswith("data:image/"):
                             raise ValueError("image_url em sessão VLM local deve usar exclusivamente esquema data:image/ (operação 100% offline).")
 
+        resolved_temp = float(self.temperature if temperature is None else temperature)
         if thinking_mode:
-            if temperature == 0.0:
-                temperature = 0.6
+            if resolved_temp <= 0.1:
+                resolved_temp = float(VLM_DEFAULT_THINKING_TEMPERATURE)
             kwargs["enable_thinking"] = True
             kwargs["thinking_mode"] = True
         else:
             kwargs.setdefault("enable_thinking", False)
             kwargs.setdefault("thinking_mode", False)
+
+        kwargs.setdefault("top_p", self.top_p)
+        kwargs.setdefault("top_k", self.top_k)
+        kwargs.setdefault("min_p", self.min_p)
+        kwargs.setdefault("typical_p", self.typical_p)
+        kwargs.setdefault("repeat_penalty", self.repeat_penalty)
+        kwargs.setdefault("presence_penalty", self.presence_penalty)
 
         if self.chat_handler is not None:
             try:
@@ -1355,7 +1392,7 @@ class VLMSession:
                     llama=self.model,
                     messages=messages,
                     max_tokens=max_tokens,
-                    temperature=temperature,
+                    temperature=resolved_temp,
                     **kwargs,
                 )
             except TypeError:
@@ -1368,7 +1405,7 @@ class VLMSession:
                         llama=self.model,
                         messages=messages,
                         max_tokens=max_tokens,
-                        temperature=temperature,
+                        temperature=resolved_temp,
                         **filtered_kwargs,
                     )
                 except TypeError:
@@ -1376,14 +1413,14 @@ class VLMSession:
                         llama=self.model,
                         messages=messages,
                         max_tokens=max_tokens,
-                        temperature=temperature,
+                        temperature=resolved_temp,
                     )
 
         try:
             return self.model.create_chat_completion(
                 messages=messages,
                 max_tokens=max_tokens,
-                temperature=temperature,
+                temperature=resolved_temp,
                 **kwargs,
             )
         except TypeError:
@@ -1395,14 +1432,14 @@ class VLMSession:
                 return self.model.create_chat_completion(
                     messages=messages,
                     max_tokens=max_tokens,
-                    temperature=temperature,
+                    temperature=resolved_temp,
                     **filtered_kwargs,
                 )
             except TypeError:
                 return self.model.create_chat_completion(
                     messages=messages,
                     max_tokens=max_tokens,
-                    temperature=temperature,
+                    temperature=resolved_temp,
                 )
 
     def locate_regions(self, image_rgb: Any) -> List[VlmRegion]:
@@ -1431,6 +1468,10 @@ class VLMSession:
             {
                 "role": "user",
                 "content": [
+                    {
+                        "type": "text",
+                        "text": "Locate all handwritten notes, stamps, and signatures on this page and return the JSON array.",
+                    },
                     {"type": "image_url", "image_url": {"url": data_uri}},
                 ],
             },
@@ -1441,6 +1482,7 @@ class VLMSession:
             max_tokens=512,
             temperature=0.0,
             thinking_mode=False,
+            repeat_penalty=1.0,
         )
         content, _ = _extract_choice_text(response)
         cleaned = strip_thinking_content(content, thinking_mode=False)
@@ -1468,7 +1510,7 @@ class VLMSession:
         elif hasattr(crop_rgb, "size"):
             crop_pixels = int(crop_rgb.size[0]) * int(crop_rgb.size[1])
 
-        eff_max_mp = 1.2 if (label in ("manuscrito", "handwriting") or crop_pixels > 300_000) else 0.8
+        eff_max_mp = 1.8 if (label in ("manuscrito", "handwriting", "pagina_completa", "full_page") or crop_pixels > 300_000) else 1.0
         data_uri, _, _ = encode_image_to_data_uri(crop_rgb, max_megapixels=eff_max_mp)
         lang_name, illegible_marker = get_document_language_spec(lang)
 
@@ -1480,32 +1522,42 @@ class VLMSession:
                 "numbers, percentages, fractions, parentheses, currency values, and line breaks. "
                 "Do NOT translate, summarize, or paraphrase any text."
             ),
+            (
+                "Do NOT emit HTML tags (such as <table>, <tr>, <td>, <br>, <figure>, <img>) or Markdown code blocks. "
+                "Return ONLY the raw transcribed text."
+            ),
+            f"If a word is completely illegible, write {illegible_marker}. Do not add comments, greetings, or explanations.",
         ]
-        if label in ("manuscrito", "handwriting"):
-            system_parts.append(
-                "Transcribe with extreme accuracy every handwritten cursive or block word visible in this image "
-                "from the very first line to the last line (administrative dispatches, marginal notes, dates, "
-                "percentages, symbols, and values), keeping all legible words and original line breaks."
+
+        if label in ("pagina_completa", "full_page"):
+            user_instruction = (
+                f"Transcribe all visible text on this document page in {lang_name} from top to bottom "
+                "(printed text, headers, stamps, tables, and handwritten notes), preserving original spelling, "
+                "accents, numbers, percentages, and line breaks."
+            )
+        elif label in ("manuscrito", "handwriting"):
+            user_instruction = (
+                f"Transcribe with extreme accuracy every handwritten cursive or block word visible in this image "
+                f"in {lang_name} from the first line to the last line (administrative dispatches, marginal notes, "
+                "dates, percentages, symbols, and values), preserving original line breaks."
             )
         elif label in ("assinatura", "signature"):
-            system_parts.append(
-                "Transcribe any legible name, identified rubric, or handwritten text associated with this signature, preserving line breaks."
+            user_instruction = (
+                f"Transcribe any legible name, identified rubric, or handwritten text associated with this signature "
+                f"in {lang_name}, preserving line breaks."
+            )
+        elif label in ("carimbo", "stamp"):
+            user_instruction = (
+                f"Transcribe the exact visible text of this institutional stamp ({label}) in {lang_name} "
+                "from start to finish, preserving numbers, dates, punctuation, and line breaks."
             )
         else:
-            system_parts.append(
-                f"Transcribe the exact visible text in this document region ({label}) from start to finish, "
-                "faithfully preserving numbers, values, symbols, punctuation, and line breaks."
+            user_instruction = (
+                f"Transcribe the exact visible text in this document region ({label}) in {lang_name} "
+                "from start to finish, faithfully preserving numbers, values, symbols, punctuation, and line breaks."
             )
 
-        system_parts.append(
-            "Do NOT emit HTML tags (such as <table>, <tr>, <td>, <br>, <figure>, <img>) or Markdown code blocks. "
-            "Return ONLY the raw transcribed text."
-        )
-        system_parts.append(
-            f"If a word is completely illegible, write {illegible_marker}. Do not add comments, greetings, or explanations."
-        )
-
-        # Suprime tesseract_hint quando for manuscrito/assinatura ou quando o rascunho parecer ruído fragmentado
+        # Suprime tesseract_hint quando for manuscrito/assinatura/carimbo/página completa ou quando o rascunho parecer ruído fragmentado
         clean_hint = (tesseract_hint or "").strip()
         hint_tokens = clean_hint.split()
         hint_looks_noisy = bool(
@@ -1515,7 +1567,7 @@ class VLMSession:
         )
         if (
             clean_hint
-            and label not in ("manuscrito", "assinatura", "handwriting", "signature")
+            and label not in ("manuscrito", "assinatura", "carimbo", "pagina_completa", "handwriting", "signature", "stamp", "full_page")
             and not hint_looks_noisy
         ):
             system_parts.append(
@@ -1529,7 +1581,7 @@ class VLMSession:
         # Cálculo de janela de resposta proporcional ao tamanho do rascunho e dimensões do recorte/página
         tokens_hint = len(hint_tokens) * 3 if hint_tokens else 128
 
-        if crop_pixels > 600_000:
+        if crop_pixels > 600_000 or label in ("pagina_completa", "full_page"):
             base_tokens = 1536
         elif label in ("manuscrito", "handwriting") or crop_pixels > 150_000:
             base_tokens = 768
@@ -1544,16 +1596,15 @@ class VLMSession:
         max_ctx_tokens = max(128, int(getattr(self, "n_ctx", VLM_CTX) or VLM_CTX) // 2)
         if thinking_mode:
             max_tokens = min(max_ctx_tokens, max(base_tokens, min(cap_thinking, tokens_hint + 512)))
-            temp = 0.6
         else:
             max_tokens = min(max_ctx_tokens, max(base_tokens, min(cap_non_thinking, max(tokens_hint * 2, base_tokens))))
-            temp = 0.0
 
         messages = [
             {"role": "system", "content": full_system_prompt},
             {
                 "role": "user",
                 "content": [
+                    {"type": "text", "text": user_instruction},
                     {"type": "image_url", "image_url": {"url": data_uri}},
                 ],
             },
@@ -1562,7 +1613,7 @@ class VLMSession:
         response = self.create_chat_completion(
             messages=messages,
             max_tokens=max_tokens,
-            temperature=temp,
+            temperature=None,
             thinking_mode=thinking_mode,
         )
         content, finish_reason = _extract_choice_text(response)
@@ -1575,7 +1626,7 @@ class VLMSession:
             retry_resp = self.create_chat_completion(
                 messages=messages,
                 max_tokens=retry_max_tokens,
-                temperature=0.0,
+                temperature=None,
                 thinking_mode=False,
             )
             retry_content, _ = _extract_choice_text(retry_resp)
@@ -1748,6 +1799,11 @@ class LocalAIEngine:
             )
 
         try:
+            lang_name, _ = get_document_language_spec(lang)
+            user_task = (
+                (custom_prompt or "").strip()
+                or f"Transcribe the full content of this document page with maximum accuracy in {lang_name} using clean Markdown."
+            )
             with VLMSession(
                 model_path=m_path,
                 mmproj_path=mmproj_path,
@@ -1760,17 +1816,17 @@ class LocalAIEngine:
                     {
                         "role": "user",
                         "content": [
+                            {"type": "text", "text": user_task},
                             {"type": "image_url", "image_url": {"url": data_uri}},
                         ],
                     },
                 ]
-                temp = 0.6 if thinking_mode else 0.1
                 session_ctx = int(getattr(session, "n_ctx", VLM_CTX) or VLM_CTX)
                 max_tokens = min(2048 if thinking_mode else 1024, max(128, session_ctx // 2))
                 response = session.create_chat_completion(
                     messages=messages,
                     max_tokens=max_tokens,
-                    temperature=temp,
+                    temperature=None,
                     thinking_mode=thinking_mode,
                 )
                 output_text, finish_reason = _extract_choice_text(response)
@@ -1832,6 +1888,11 @@ class LocalAIEngine:
             return ""
 
         transcribed_sections: List[str] = []
+        lang_name, _ = get_document_language_spec(lang)
+        user_task = (
+            (custom_prompt or "").strip()
+            or f"Transcribe the full content of this document page with maximum accuracy in {lang_name} using clean Markdown."
+        )
 
         try:
             with VLMSession(
@@ -1875,18 +1936,18 @@ class LocalAIEngine:
                         {
                             "role": "user",
                             "content": [
+                                {"type": "text", "text": user_task},
                                 {"type": "image_url", "image_url": {"url": data_uri}},
                             ],
                         },
                     ]
 
-                    temp = 0.6 if thinking_mode else 0.0
                     max_tokens = min(2048 if thinking_mode else 1536, max_ctx_tokens)
 
                     response = session.create_chat_completion(
                         messages=messages,
                         max_tokens=max_tokens,
-                        temperature=temp,
+                        temperature=None,
                         thinking_mode=thinking_mode,
                     )
                     page_raw, finish_reason = _extract_choice_text(response)

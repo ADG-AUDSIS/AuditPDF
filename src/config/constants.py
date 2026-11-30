@@ -79,6 +79,14 @@ BUNDLED_TESSERACT_DIR = (
 GLYPHLESS_FONT_PATH = FONTS_DIR / "GlyphLessFont.ttf"
 VLM_MIN_FREE_RAM_MB = 5120       # Mínimo de 5 GB livres exigidos para carregar o VLM + mmproj
 VLM_CTX = 8192                   # Janela de contexto multimodal para suportar tokens de imagem + saída
+VLM_DEFAULT_TEMPERATURE = 0.1
+VLM_DEFAULT_THINKING_TEMPERATURE = 0.6
+VLM_DEFAULT_TOP_P = 0.9
+VLM_DEFAULT_TOP_K = 20
+VLM_DEFAULT_MIN_P = 0.05
+VLM_DEFAULT_TYPICAL_P = 1.0
+VLM_DEFAULT_REPEAT_PENALTY = 1.0
+VLM_DEFAULT_PRESENCE_PENALTY = 0.6
 
 # --- Parâmetros de Orçamento Adaptativo de GPU/VRAM (Universal Multi-Vendor) ---
 VLM_MIN_REAL_MODEL_MB = 10.0     # Abaixo disso trata-se de placeholder sintético de teste

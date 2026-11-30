@@ -348,7 +348,7 @@ class TestThinkingModeAndMmprojResolution:
         assert kw_arg.get("temperature") == 0.6
 
     def test_vlm_prompt_isolation_and_tag_prohibitions(self, monkeypatch):
-        """Valida que mensagens user contêm apenas a imagem e que system prompt proíbe tags HTML/figuras."""
+        """Valida formato text + image_url no turno user, supressão de hint em carimbo e proibições HTML no system."""
         captured_messages = []
 
         class MockModel:
@@ -359,7 +359,7 @@ class TestThinkingModeAndMmprojResolution:
         session = VLMSession(require_available_ram=False)
         session.model = MockModel()
 
-        # 1. transcribe_crop
+        # 1. transcribe_crop (carimbo deve suprimir tesseract_hint e levar instrução no turno user)
         crop = np.zeros((100, 100, 3), dtype=np.uint8)
         session.transcribe_crop(
             crop_rgb=crop,
@@ -373,20 +373,107 @@ class TestThinkingModeAndMmprojResolution:
         sys_msg = next(m for m in msgs if m["role"] == "system")
         usr_msg = next(m for m in msgs if m["role"] == "user")
 
-        # user deve conter apenas image_url
-        assert len(usr_msg["content"]) == 1
-        assert usr_msg["content"][0]["type"] == "image_url"
+        # user deve conter instrução textual direta seguida de image_url
+        assert len(usr_msg["content"]) == 2
+        assert usr_msg["content"][0]["type"] == "text"
+        assert usr_msg["content"][1]["type"] == "image_url"
+        usr_text = usr_msg["content"][0]["text"]
+        assert "carimbo" in usr_text
+        assert "Rascunho" not in usr_text
 
-        # system deve conter instruções em inglês, regra explícita de idioma e proibições HTML
+        # system deve conter instruções em inglês, regra explícita de idioma, proibições HTML e suprimir hint em carimbo
         assert "<table>" in sys_msg["content"]
         assert "<figure>" in sys_msg["content"]
-        assert "carimbo" in sys_msg["content"]
-        assert "Rascunho" in sys_msg["content"]
+        assert "Rascunho" not in sys_msg["content"]
         assert "Regra CGM" in sys_msg["content"]
         assert "Brazilian Portuguese (pt-BR)" in sys_msg["content"]
         assert "Do NOT translate" in sys_msg["content"]
         assert kwargs.get("temperature") == 0.6
         assert kwargs.get("thinking_mode") is True
+
+    def test_vlm_sampling_defaults_thinking_rule_and_settings_override(self, monkeypatch):
+        """Valida repasse explícito dos 7 parâmetros de sampling, regra de thinking_mode e customização via settings."""
+        from src.config.constants import VLM_DEFAULT_PRESENCE_PENALTY
+        from src.config.settings import settings
+
+        captured = []
+
+        class MockModel:
+            def create_chat_completion(self, messages, **kwargs):
+                captured.append((messages, kwargs))
+                return {"choices": [{"message": {"content": "ok"}}]}
+
+        monkeypatch.setattr(settings, "vlm_temperature", 0.1)
+        monkeypatch.setattr(settings, "vlm_top_p", 0.9)
+        monkeypatch.setattr(settings, "vlm_top_k", 20)
+        monkeypatch.setattr(settings, "vlm_min_p", 0.05)
+        monkeypatch.setattr(settings, "vlm_typical_p", 1.0)
+        monkeypatch.setattr(settings, "vlm_repeat_penalty", 1.0)
+        monkeypatch.setattr(settings, "vlm_presence_penalty", VLM_DEFAULT_PRESENCE_PENALTY)
+
+        session = VLMSession(require_available_ram=False)
+        session.model = MockModel()
+        msgs = [{"role": "user", "content": "teste"}]
+
+        # 1. Padrões explícitos enviados sem thinking_mode (sobrescrevendo repeat_penalty=1.1 do handler)
+        session.create_chat_completion(messages=msgs, max_tokens=256, thinking_mode=False)
+        _, kw_default = captured[-1]
+        assert kw_default["temperature"] == pytest.approx(0.1)
+        assert kw_default["top_p"] == pytest.approx(0.9)
+        assert kw_default["top_k"] == 20
+        assert kw_default["min_p"] == pytest.approx(0.05)
+        assert kw_default["typical_p"] == pytest.approx(1.0)
+        assert kw_default["repeat_penalty"] == pytest.approx(1.0)
+        assert kw_default["presence_penalty"] == pytest.approx(VLM_DEFAULT_PRESENCE_PENALTY)
+        assert kw_default["enable_thinking"] is False
+        assert kw_default["thinking_mode"] is False
+
+        # 2. Regra de thinking_mode: temperatura <= 0.1 é elevada para 0.6
+        session.create_chat_completion(messages=msgs, max_tokens=256, thinking_mode=True)
+        _, kw_think_low = captured[-1]
+        assert kw_think_low["temperature"] == pytest.approx(0.6)
+        assert kw_think_low["enable_thinking"] is True
+        assert kw_think_low["thinking_mode"] is True
+
+        # 3. Regra de thinking_mode: temperatura configurada > 0.1 (ex.: 0.7) é respeitada
+        session_high = VLMSession(require_available_ram=False, temperature=0.7)
+        session_high.model = MockModel()
+        session_high.create_chat_completion(messages=msgs, max_tokens=256, thinking_mode=True)
+        _, kw_think_high = captured[-1]
+        assert kw_think_high["temperature"] == pytest.approx(0.7)
+
+        # 4. Customizações salvas em settings são propagadas para novas sessões
+        monkeypatch.setattr(settings, "vlm_temperature", 0.25)
+        monkeypatch.setattr(settings, "vlm_top_p", 0.85)
+        monkeypatch.setattr(settings, "vlm_top_k", 32)
+        monkeypatch.setattr(settings, "vlm_min_p", 0.08)
+        monkeypatch.setattr(settings, "vlm_typical_p", 0.95)
+        monkeypatch.setattr(settings, "vlm_repeat_penalty", 1.05)
+        monkeypatch.setattr(settings, "vlm_presence_penalty", 0.35)
+
+        session_custom = VLMSession(require_available_ram=False)
+        session_custom.model = MockModel()
+        session_custom.create_chat_completion(messages=msgs, max_tokens=256, thinking_mode=False)
+        _, kw_custom = captured[-1]
+        assert kw_custom["temperature"] == pytest.approx(0.25)
+        assert kw_custom["top_p"] == pytest.approx(0.85)
+        assert kw_custom["top_k"] == 32
+        assert kw_custom["min_p"] == pytest.approx(0.08)
+        assert kw_custom["typical_p"] == pytest.approx(0.95)
+        assert kw_custom["repeat_penalty"] == pytest.approx(1.05)
+        assert kw_custom["presence_penalty"] == pytest.approx(0.35)
+
+        # 5. locate_regions preserva temperature=0.0 e repeat_penalty=1.0 mesmo com settings customizados
+        img = np.zeros((100, 100, 3), dtype=np.uint8)
+        session_custom.locate_regions(img)
+        loc_msgs, kw_loc = captured[-1]
+        assert kw_loc["temperature"] == pytest.approx(0.0)
+        assert kw_loc["repeat_penalty"] == pytest.approx(1.0)
+        loc_usr = next(m for m in loc_msgs if m["role"] == "user")["content"]
+        assert len(loc_usr) == 2
+        assert loc_usr[0]["type"] == "text"
+        assert "JSON array" in loc_usr[0]["text"]
+        assert loc_usr[1]["type"] == "image_url"
 
 
 class TestVlmHandwritingOptimization:
@@ -440,8 +527,10 @@ class TestVlmHandwritingOptimization:
         assert res_m == "Despacho deferido."
         msgs_m, kw_m = captured[0]
         sys_m = next(m for m in msgs_m if m["role"] == "system")["content"]
+        usr_m = next(m for m in msgs_m if m["role"] == "user")["content"][0]["text"]
         assert "ruído tesseract" not in sys_m
-        assert "handwritten" in sys_m.lower()
+        assert "ruído tesseract" not in usr_m
+        assert "handwritten" in usr_m.lower()
         assert kw_m.get("max_tokens") == 768
 
         # 2. Assinatura suprime hint
@@ -452,8 +541,10 @@ class TestVlmHandwritingOptimization:
         )
         msgs_s, kw_s = captured[1]
         sys_s = next(m for m in msgs_s if m["role"] == "system")["content"]
+        usr_s = next(m for m in msgs_s if m["role"] == "user")["content"][0]["text"]
         assert "rubrica torta" not in sys_s
-        assert "signature" in sys_s.lower()
+        assert "rubrica torta" not in usr_s
+        assert "signature" in usr_s.lower()
 
         # 3. Grande recorte órfão escala para 768 tokens mesmo se não for manuscrito
         large_crop = np.zeros((400, 400, 3), dtype=np.uint8)  # 160.000 pixels > 150.000
@@ -515,6 +606,34 @@ class TestVlmHandwritingOptimization:
         assert "o s a b c d" not in sys_content
         assert "parentheses" in sys_content.lower()
         assert "paraphrase" in sys_content.lower()
+
+    def test_transcribe_crop_pagina_completa_neutral_prompt(self):
+        """label='pagina_completa' usa instrução neutra de página inteira, suprime hint e escala para 1536 tokens."""
+        captured = []
+
+        class MockModel:
+            def create_chat_completion(self, messages, **kwargs):
+                captured.append((messages, kwargs))
+                return {"choices": [{"message": {"content": "PREFEITURA DA CIDADE DO RIO DE JANEIRO"}}]}
+
+        session = VLMSession(require_available_ram=False)
+        session.model = MockModel()
+
+        small_page = np.zeros((200, 200, 3), dtype=np.uint8)
+        out = session.transcribe_crop(
+            crop_rgb=small_page,
+            tesseract_hint="ruído espúrio",
+            label="pagina_completa",
+            lang="por",
+        )
+        assert "PREFEITURA" in out
+        msgs, kw = captured[0]
+        sys_content = next(m for m in msgs if m["role"] == "system")["content"]
+        usr_text = next(m for m in msgs if m["role"] == "user")["content"][0]["text"]
+        assert kw.get("max_tokens") == 1536
+        assert "ruído espúrio" not in sys_content
+        assert "printed text, headers, stamps, tables, and handwritten notes" in usr_text
+        assert "every handwritten cursive" not in usr_text.lower()
 
     def test_parse_vlm_regions_normalizes_administrative_labels(self):
         """Valida que termos administrativos como 'rubrica', 'anotação' e 'selo' são normalizados corretamente."""

@@ -32,9 +32,9 @@ from pathlib import Path
 from typing import Optional, Dict, Any
 
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QRadioButton, QButtonGroup,
+    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QRadioButton, QButtonGroup,
     QLineEdit, QPushButton, QComboBox, QCheckBox, QFrame, QFileDialog,
-    QMessageBox, QScrollArea, QSizePolicy
+    QMessageBox, QScrollArea, QSizePolicy, QSpinBox, QDoubleSpinBox
 )
 from PySide6.QtCore import Qt, Signal
 
@@ -42,6 +42,14 @@ from src.config.constants import (
     APP_NAME,
     APP_VERSION,
     MODELS_DIR,
+    VLM_DEFAULT_MIN_P,
+    VLM_DEFAULT_PRESENCE_PENALTY,
+    VLM_DEFAULT_REPEAT_PENALTY,
+    VLM_DEFAULT_TEMPERATURE,
+    VLM_DEFAULT_THINKING_TEMPERATURE,
+    VLM_DEFAULT_TOP_K,
+    VLM_DEFAULT_TOP_P,
+    VLM_DEFAULT_TYPICAL_P,
     get_available_vlm_models,
     resolve_tesseract_cmd,
 )
@@ -612,6 +620,120 @@ class SettingsWorkspace(QWidget):
         param_layout.addWidget(self.chk_thinking_default)
         layout.addLayout(param_layout)
 
+        # Parâmetros Avançados de Amostragem (Sampling — VLM Local)
+        sampling_box = QFrame(card)
+        sampling_box.setObjectName("SettingsSamplingBox")
+        self.sampling_box = sampling_box
+        sampling_layout = QVBoxLayout(sampling_box)
+        sampling_layout.setContentsMargins(10, 10, 10, 10)
+        sampling_layout.setSpacing(8)
+
+        sampling_header = QHBoxLayout()
+        sampling_title = QLabel("Parâmetros Avançados de Amostragem (Sampling — VLM Local)", sampling_box)
+        sampling_title.setObjectName("SettingsSamplingTitle")
+        sampling_header.addWidget(sampling_title)
+        sampling_header.addStretch()
+
+        self.btn_reset_sampling = QPushButton("Restaurar Padrões", sampling_box)
+        self.btn_reset_sampling.setObjectName("BtnResetSampling")
+        self.btn_reset_sampling.setCursor(Qt.PointingHandCursor)
+        self.btn_reset_sampling.setToolTip(
+            "Restaura os valores recomendados de amostragem para OCR e transcrição local"
+        )
+        self.btn_reset_sampling.clicked.connect(self._reset_vlm_sampling_defaults)
+        sampling_header.addWidget(self.btn_reset_sampling)
+        sampling_layout.addLayout(sampling_header)
+
+        sampling_grid = QGridLayout()
+        sampling_grid.setHorizontalSpacing(12)
+        sampling_grid.setVerticalSpacing(6)
+
+        def _make_double_spin(
+            min_val: float, max_val: float, step: float, attr_name: str, default_val: float, tooltip: str
+        ) -> QDoubleSpinBox:
+            spin = QDoubleSpinBox(sampling_box)
+            spin.setDecimals(2)
+            spin.setRange(min_val, max_val)
+            spin.setSingleStep(step)
+            raw = getattr(settings, attr_name, default_val)
+            spin.setValue(float(default_val if raw is None else raw))
+            spin.setToolTip(tooltip)
+            return spin
+
+        def _make_int_spin(
+            min_val: int, max_val: int, step: int, attr_name: str, default_val: int, tooltip: str
+        ) -> QSpinBox:
+            spin = QSpinBox(sampling_box)
+            spin.setRange(min_val, max_val)
+            spin.setSingleStep(step)
+            raw = getattr(settings, attr_name, default_val)
+            spin.setValue(int(default_val if raw is None else raw))
+            spin.setToolTip(tooltip)
+            return spin
+
+        self.spin_vlm_temperature = _make_double_spin(
+            0.0, 2.0, 0.05, "vlm_temperature", VLM_DEFAULT_TEMPERATURE,
+            "Temperatura de amostragem (0.00 = mais determinístico; 0.10 = recomendado para OCR).",
+        )
+        self.spin_vlm_top_p = _make_double_spin(
+            0.0, 1.0, 0.05, "vlm_top_p", VLM_DEFAULT_TOP_P,
+            "Nucleus sampling (top_p): soma de probabilidade dos tokens candidatos (padrão: 0.90).",
+        )
+        self.spin_vlm_top_k = _make_int_spin(
+            0, 500, 1, "vlm_top_k", VLM_DEFAULT_TOP_K,
+            "Limite top_k de tokens candidatos por passo (0 = desativado; padrão: 20).",
+        )
+        self.spin_vlm_min_p = _make_double_spin(
+            0.0, 1.0, 0.01, "vlm_min_p", VLM_DEFAULT_MIN_P,
+            "Corte proporcional min_p relativo ao token mais provável (padrão: 0.05).",
+        )
+        self.spin_vlm_typical_p = _make_double_spin(
+            0.0, 1.0, 0.05, "vlm_typical_p", VLM_DEFAULT_TYPICAL_P,
+            "Amostragem localmente típica (1.00 = desativada; padrão recomendado).",
+        )
+        self.spin_vlm_repeat_penalty = _make_double_spin(
+            0.5, 2.0, 0.05, "vlm_repeat_penalty", VLM_DEFAULT_REPEAT_PENALTY,
+            "Penalidade de repetição (1.00 = desativada; valores > 1.0 podem distorcer ortografia em OCR).",
+        )
+        self.spin_vlm_presence_penalty = _make_double_spin(
+            -2.0, 2.0, 0.05, "vlm_presence_penalty", VLM_DEFAULT_PRESENCE_PENALTY,
+            f"Penalidade de presença para reduzir loops sem corromper grafia (padrão: {VLM_DEFAULT_PRESENCE_PENALTY:.2f}).",
+        )
+
+        sampling_fields = [
+            ("Temperatura:", self.spin_vlm_temperature),
+            ("Top-P:", self.spin_vlm_top_p),
+            ("Top-K:", self.spin_vlm_top_k),
+            ("Min-P:", self.spin_vlm_min_p),
+            ("Typical-P:", self.spin_vlm_typical_p),
+            ("Repeat Penalty:", self.spin_vlm_repeat_penalty),
+            ("Presence Penalty:", self.spin_vlm_presence_penalty),
+        ]
+        for idx, (label_text, widget) in enumerate(sampling_fields):
+            row = idx // 2
+            col_pair = (idx % 2) * 2
+            lbl = QLabel(label_text, sampling_box)
+            lbl.setToolTip(widget.toolTip())
+            sampling_grid.addWidget(lbl, row, col_pair)
+            sampling_grid.addWidget(widget, row, col_pair + 1)
+
+        sampling_grid.setColumnStretch(1, 1)
+        sampling_grid.setColumnStretch(3, 1)
+        sampling_layout.addLayout(sampling_grid)
+
+        sampling_note = QLabel(
+            f"Aplicado em todas as inferências locais (llama.cpp). "
+            f"Com o Thinking Mode ativo, temperaturas <= {VLM_DEFAULT_TEMPERATURE:.2f} "
+            f"são elevadas automaticamente para {VLM_DEFAULT_THINKING_TEMPERATURE:.2f}.",
+            sampling_box,
+        )
+        sampling_note.setObjectName("LblSamplingNote")
+        sampling_note.setProperty("class", "CatalogueSubtitle")
+        sampling_note.setWordWrap(True)
+        sampling_layout.addWidget(sampling_note)
+
+        layout.addWidget(sampling_box)
+
         # Executável do Tesseract
         tess_layout = QVBoxLayout()
         tess_layout.setSpacing(4)
@@ -770,6 +892,16 @@ class SettingsWorkspace(QWidget):
             diagnostics=diag,
         )
         _render_diag({"diag": diag, "plan": plan})
+
+    def _reset_vlm_sampling_defaults(self) -> None:
+        """Restaura os 7 parâmetros de amostragem do VLM local para os valores recomendados."""
+        self.spin_vlm_temperature.setValue(float(VLM_DEFAULT_TEMPERATURE))
+        self.spin_vlm_top_p.setValue(float(VLM_DEFAULT_TOP_P))
+        self.spin_vlm_top_k.setValue(int(VLM_DEFAULT_TOP_K))
+        self.spin_vlm_min_p.setValue(float(VLM_DEFAULT_MIN_P))
+        self.spin_vlm_typical_p.setValue(float(VLM_DEFAULT_TYPICAL_P))
+        self.spin_vlm_repeat_penalty.setValue(float(VLM_DEFAULT_REPEAT_PENALTY))
+        self.spin_vlm_presence_penalty.setValue(float(VLM_DEFAULT_PRESENCE_PENALTY))
 
     def _on_accel_changed(self, _index: int) -> None:
         """Persiste o modo de aceleração de hardware e atualiza o status exibido."""
@@ -1048,6 +1180,15 @@ class SettingsWorkspace(QWidget):
             settings.vlm_acceleration = str(self.combo_accel.currentData() or "auto")
 
         settings.thinking_mode_default = bool(self.chk_thinking_default.isChecked())
+
+        # Parâmetros de amostragem (sampling) do VLM local
+        settings.vlm_temperature = round(float(self.spin_vlm_temperature.value()), 2)
+        settings.vlm_top_p = round(float(self.spin_vlm_top_p.value()), 2)
+        settings.vlm_top_k = int(self.spin_vlm_top_k.value())
+        settings.vlm_min_p = round(float(self.spin_vlm_min_p.value()), 2)
+        settings.vlm_typical_p = round(float(self.spin_vlm_typical_p.value()), 2)
+        settings.vlm_repeat_penalty = round(float(self.spin_vlm_repeat_penalty.value()), 2)
+        settings.vlm_presence_penalty = round(float(self.spin_vlm_presence_penalty.value()), 2)
 
         settings.tesseract_cmd_path = tess_path
         try:

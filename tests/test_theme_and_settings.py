@@ -191,3 +191,151 @@ def test_settings_workspace_persists_all_local_controls_and_top_bar_offline_mode
         for k, v in orig_state.items():
             setattr(settings, k, v)
         settings.save()
+
+
+def test_vlm_sampling_defaults_and_qss_tokens(qapp):
+    """Valida valores padrão dos 7 campos de sampling em UserSettings e tokens QSS."""
+    import pytest
+    from src.config.constants import (
+        VLM_DEFAULT_MIN_P,
+        VLM_DEFAULT_PRESENCE_PENALTY,
+        VLM_DEFAULT_REPEAT_PENALTY,
+        VLM_DEFAULT_TEMPERATURE,
+        VLM_DEFAULT_TOP_K,
+        VLM_DEFAULT_TOP_P,
+        VLM_DEFAULT_TYPICAL_P,
+    )
+    from src.config.settings import UserSettings
+
+    fresh = UserSettings()
+    assert fresh.vlm_temperature == pytest.approx(VLM_DEFAULT_TEMPERATURE)
+    assert fresh.vlm_top_p == pytest.approx(VLM_DEFAULT_TOP_P)
+    assert fresh.vlm_top_k == VLM_DEFAULT_TOP_K
+    assert fresh.vlm_min_p == pytest.approx(VLM_DEFAULT_MIN_P)
+    assert fresh.vlm_typical_p == pytest.approx(VLM_DEFAULT_TYPICAL_P)
+    assert fresh.vlm_repeat_penalty == pytest.approx(VLM_DEFAULT_REPEAT_PENALTY)
+    assert fresh.vlm_presence_penalty == pytest.approx(VLM_DEFAULT_PRESENCE_PENALTY)
+
+    for theme_name in ("light", "dark"):
+        ss = get_theme_stylesheet(theme_name)
+        assert "QFrame#SettingsSamplingBox" in ss
+        assert "@bg-elevated@" not in ss
+        assert "@border-subtle@" not in ss
+
+
+def test_settings_workspace_vlm_sampling_controls_and_persistence(qapp, monkeypatch):
+    """
+    Valida renderização, edição, botão 'Restaurar Padrões', persistência em
+    SettingsWorkspace._save_all_settings(), recarga ao reabrir e propagação para VLMSession.
+    """
+    import pytest
+    from PySide6.QtWidgets import QMessageBox
+    from src.config.constants import (
+        VLM_DEFAULT_MIN_P,
+        VLM_DEFAULT_PRESENCE_PENALTY,
+        VLM_DEFAULT_REPEAT_PENALTY,
+        VLM_DEFAULT_TEMPERATURE,
+        VLM_DEFAULT_TOP_K,
+        VLM_DEFAULT_TOP_P,
+        VLM_DEFAULT_TYPICAL_P,
+    )
+    from src.engines.local_ai_engine import VLMSession
+
+    sampling_keys = (
+        "vlm_temperature",
+        "vlm_top_p",
+        "vlm_top_k",
+        "vlm_min_p",
+        "vlm_typical_p",
+        "vlm_repeat_penalty",
+        "vlm_presence_penalty",
+    )
+    orig_state = {k: getattr(settings, k) for k in sampling_keys}
+    monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: QMessageBox.Ok)
+
+    try:
+        # Garante estado inicial padrão para validar renderização
+        settings.vlm_temperature = VLM_DEFAULT_TEMPERATURE
+        settings.vlm_top_p = VLM_DEFAULT_TOP_P
+        settings.vlm_top_k = VLM_DEFAULT_TOP_K
+        settings.vlm_min_p = VLM_DEFAULT_MIN_P
+        settings.vlm_typical_p = VLM_DEFAULT_TYPICAL_P
+        settings.vlm_repeat_penalty = VLM_DEFAULT_REPEAT_PENALTY
+        settings.vlm_presence_penalty = VLM_DEFAULT_PRESENCE_PENALTY
+
+        ws = SettingsWorkspace()
+        try:
+            assert hasattr(ws, "btn_reset_sampling")
+            assert ws.spin_vlm_temperature.value() == pytest.approx(VLM_DEFAULT_TEMPERATURE)
+            assert ws.spin_vlm_top_p.value() == pytest.approx(VLM_DEFAULT_TOP_P)
+            assert ws.spin_vlm_top_k.value() == VLM_DEFAULT_TOP_K
+            assert ws.spin_vlm_min_p.value() == pytest.approx(VLM_DEFAULT_MIN_P)
+            assert ws.spin_vlm_typical_p.value() == pytest.approx(VLM_DEFAULT_TYPICAL_P)
+            assert ws.spin_vlm_repeat_penalty.value() == pytest.approx(VLM_DEFAULT_REPEAT_PENALTY)
+            assert ws.spin_vlm_presence_penalty.value() == pytest.approx(VLM_DEFAULT_PRESENCE_PENALTY)
+
+            # Edita os 7 controles e valida o botão "Restaurar Padrões"
+            ws.spin_vlm_temperature.setValue(0.35)
+            ws.spin_vlm_top_p.setValue(0.85)
+            ws.spin_vlm_top_k.setValue(40)
+            ws.spin_vlm_min_p.setValue(0.08)
+            ws.spin_vlm_typical_p.setValue(0.95)
+            ws.spin_vlm_repeat_penalty.setValue(1.15)
+            ws.spin_vlm_presence_penalty.setValue(0.45)
+
+            ws.btn_reset_sampling.click()
+            assert ws.spin_vlm_temperature.value() == pytest.approx(VLM_DEFAULT_TEMPERATURE)
+            assert ws.spin_vlm_top_p.value() == pytest.approx(VLM_DEFAULT_TOP_P)
+            assert ws.spin_vlm_top_k.value() == VLM_DEFAULT_TOP_K
+            assert ws.spin_vlm_min_p.value() == pytest.approx(VLM_DEFAULT_MIN_P)
+            assert ws.spin_vlm_typical_p.value() == pytest.approx(VLM_DEFAULT_TYPICAL_P)
+            assert ws.spin_vlm_repeat_penalty.value() == pytest.approx(VLM_DEFAULT_REPEAT_PENALTY)
+            assert ws.spin_vlm_presence_penalty.value() == pytest.approx(VLM_DEFAULT_PRESENCE_PENALTY)
+
+            # Edita novamente e persiste via _save_all_settings()
+            ws.spin_vlm_temperature.setValue(0.35)
+            ws.spin_vlm_top_p.setValue(0.85)
+            ws.spin_vlm_top_k.setValue(40)
+            ws.spin_vlm_min_p.setValue(0.08)
+            ws.spin_vlm_typical_p.setValue(0.95)
+            ws.spin_vlm_repeat_penalty.setValue(1.15)
+            ws.spin_vlm_presence_penalty.setValue(0.45)
+
+            ws._save_all_settings()
+        finally:
+            ws.close()
+
+        assert settings.vlm_temperature == pytest.approx(0.35)
+        assert settings.vlm_top_p == pytest.approx(0.85)
+        assert settings.vlm_top_k == 40
+        assert settings.vlm_min_p == pytest.approx(0.08)
+        assert settings.vlm_typical_p == pytest.approx(0.95)
+        assert settings.vlm_repeat_penalty == pytest.approx(1.15)
+        assert settings.vlm_presence_penalty == pytest.approx(0.45)
+
+        # Reabre SettingsWorkspace e confirma recarga dos valores salvos
+        ws2 = SettingsWorkspace()
+        try:
+            assert ws2.spin_vlm_temperature.value() == pytest.approx(0.35)
+            assert ws2.spin_vlm_top_p.value() == pytest.approx(0.85)
+            assert ws2.spin_vlm_top_k.value() == 40
+            assert ws2.spin_vlm_min_p.value() == pytest.approx(0.08)
+            assert ws2.spin_vlm_typical_p.value() == pytest.approx(0.95)
+            assert ws2.spin_vlm_repeat_penalty.value() == pytest.approx(1.15)
+            assert ws2.spin_vlm_presence_penalty.value() == pytest.approx(0.45)
+        finally:
+            ws2.close()
+
+        # Valida propagação para VLMSession
+        vlm = VLMSession()
+        assert vlm.temperature == pytest.approx(0.35)
+        assert vlm.top_p == pytest.approx(0.85)
+        assert vlm.top_k == 40
+        assert vlm.min_p == pytest.approx(0.08)
+        assert vlm.typical_p == pytest.approx(0.95)
+        assert vlm.repeat_penalty == pytest.approx(1.15)
+        assert vlm.presence_penalty == pytest.approx(0.45)
+    finally:
+        for k, v in orig_state.items():
+            setattr(settings, k, v)
+        settings.save()

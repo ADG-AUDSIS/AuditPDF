@@ -148,7 +148,19 @@ class LocalAIProvider(BaseAIProvider):
                     ],
                 },
             ]
-            temp = 0.6 if effective_thinking else 0.0
+            from src.config.constants import (
+                VLM_DEFAULT_TEMPERATURE,
+                VLM_DEFAULT_THINKING_TEMPERATURE,
+            )
+            from src.config.settings import settings
+
+            raw_temp = getattr(settings, "vlm_temperature", VLM_DEFAULT_TEMPERATURE)
+            base_temp = float(VLM_DEFAULT_TEMPERATURE if raw_temp is None else raw_temp)
+            temp = (
+                float(VLM_DEFAULT_THINKING_TEMPERATURE)
+                if (effective_thinking and base_temp <= 0.1)
+                else base_temp
+            )
             resp = vlm.create_chat_completion(
                 messages=messages,
                 max_tokens=2048,

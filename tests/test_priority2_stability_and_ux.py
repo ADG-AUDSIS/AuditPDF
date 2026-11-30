@@ -328,6 +328,7 @@ def test_local_provider_transcribe_page_forwards_prompt_and_explicit_false_think
     Image.new("RGB", (8, 8), color="white").save(buf, format="PNG")
     png_bytes = buf.getvalue()
 
+    monkeypatch.setattr(settings, "vlm_temperature", 0.1)
     monkeypatch.setattr("src.engines.local_ai_engine.VLMSession", DummySession)
     prov = LocalAIProvider(thinking_mode=True)
     out = prov.transcribe_page(
@@ -339,7 +340,7 @@ def test_local_provider_transcribe_page_forwards_prompt_and_explicit_false_think
     )
     assert out == "ok"
     assert captured["thinking_mode"] is False
-    assert captured["temperature"] == 0.0
+    assert captured["temperature"] == pytest.approx(settings.vlm_temperature)
     sys_msg = captured["messages"][0]["content"]
     usr_txt = captured["messages"][1]["content"][0]["text"]
     assert "Regra institucional" in sys_msg

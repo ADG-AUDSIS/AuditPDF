@@ -1339,6 +1339,26 @@ QFrame#SettingsApiFormBox {
     padding: 8px;
 }
 
+QFrame#SettingsSamplingBox {
+    background-color: @bg-elevated@;
+    border: 1px solid @border-subtle@;
+    border-radius: 6px;
+    padding: 8px;
+}
+
+QLabel#SettingsSamplingTitle {
+    color: @text-primary@;
+    font-size: 12.5px;
+    font-weight: 700;
+    background: transparent;
+}
+
+QPushButton#BtnResetSampling {
+    font-size: 11.5px;
+    padding: 4px 10px;
+    min-height: 18px;
+}
+
 QLabel#ApiPrivacyWarning {
     background-color: @warning-soft@;
     color: @text-primary@;

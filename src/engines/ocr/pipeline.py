@@ -71,9 +71,9 @@ from src.engines.ocr.text_layer import (
 
 logger = logging.getLogger("AuditPDF.OCR.Pipeline")
 
-# Regras voltadas exclusivamente à transcrição documental em Markdown (local-ai),
-# omitidas no OCR pesquisável para jamais suprimir cabeçalhos/linhas nem alterar hierarquia.
-OCR_EXCLUDED_RULE_CODES = frozenset({"STRIP_HEADERS", "CONSOLIDATE_MD"})
+# Regras voltadas exclusivamente à transcrição documental em Markdown (local-ai)
+# ou que juntam quebras de linha em conflito com o alinhador espacial do OCR pesquisável.
+OCR_EXCLUDED_RULE_CODES = frozenset({"STRIP_HEADERS", "CONSOLIDATE_MD", "FIX_PUNCTUATION"})
 
 
 def _should_transcribe_full_page_with_vlm(
@@ -81,27 +81,12 @@ def _should_transcribe_full_page_with_vlm(
     active_mode: OcrMode,
 ) -> bool:
     """
-    Determina se no modo Preciso (ACCURATE) a folha possui baixa cobertura confiável
-    do Tesseract (ex.: página manuscrita ou severamente degradada) e deve ser enviada
-    integralmente ao VLM em passada única, evitando fragmentação de recortes.
+    Determina se a folha deve ser enviada integralmente ao VLM em passada única.
+    No modo Preciso (ACCURATE), todas as páginas usam transcrição VLM de página inteira
+    alinhada com as âncoras sólidas do Tesseract (`align_full_page_vlm_with_anchors()`),
+    preservando fallback automático para blocos (5.B) caso falhe ou seja rejeitada.
     """
-    if active_mode != OcrMode.ACCURATE:
-        return False
-    if not blocks:
-        return True
-
-    all_words = [w for b in blocks for w in getattr(b, "words", [])]
-    if not all_words:
-        return True
-
-    solid_words = sum(
-        1
-        for w in all_words
-        if float(getattr(w, "confidence", 0.0)) >= 85.0
-        and len(re.sub(r"\W+", "", str(getattr(w, "text", "")))) >= 3
-    )
-    mean_page_conf = sum(float(getattr(w, "confidence", 0.0)) for w in all_words) / float(len(all_words))
-    return solid_words < 25 or mean_page_conf < 80.0
+    return active_mode == OcrMode.ACCURATE
 
 
 def _merge_contiguous_handwriting_regions(regions: List[VlmRegion], dpi: int = 300) -> List[VlmRegion]:
@@ -400,7 +385,7 @@ class HybridOcrPipeline:
                     fp_kwargs: Dict[str, Any] = {
                         "crop_rgb": prep.rgb,
                         "tesseract_hint": "",
-                        "label": "manuscrito",
+                        "label": "pagina_completa",
                         "rules_prompt": rules_prompt,
                     }
                     if supports_thinking:
@@ -675,7 +660,7 @@ class HybridOcrPipeline:
             return ""
 
         # Carrega regras ativas de conformidade documental cadastradas no banco local
-        # (omitindo STRIP_HEADERS e CONSOLIDATE_MD, exclusivas da ferramenta de Transcrição IA)
+        # (omitindo STRIP_HEADERS, CONSOLIDATE_MD e FIX_PUNCTUATION no OCR pesquisável)
         rules_prompt = ""
         try:
             active_rules = get_active_prompt_rules()
