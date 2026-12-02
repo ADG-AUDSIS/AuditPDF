@@ -15,7 +15,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 """
-Modal de Documentação, Atalhos de Teclado e Suporte Técnico CGM (help_modal).
+Modal de Documentação, Atalhos de Teclado e Avisos Legais (help_modal).
 AuditPDF - CGM-Rio.
 """
 from PySide6.QtCore import Qt
@@ -31,7 +31,7 @@ class HelpModal(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("help-modal")
-        self.setWindowTitle("Documentação e Suporte Técnico CGM — AuditPDF")
+        self.setWindowTitle("Documentação e Ajuda — AuditPDF")
         self.setMinimumSize(580, 420)
         self.resize(680, 480)
 
@@ -43,7 +43,7 @@ class HelpModal(QDialog):
         layout.setSpacing(14)
 
         # Cabeçalho
-        title = QLabel("Documentação e Suporte Técnico CGM")
+        title = QLabel("Documentação e Ajuda")
         title.setObjectName("HelpModalTitle")
         layout.addWidget(title)
 
@@ -114,20 +114,7 @@ class HelpModal(QDialog):
         """)
         self.tabs.addTab(privacy_browser, "Privacidade e LGPD")
 
-        # Aba 4: Suporte Técnico CGM
-        support_browser = QTextBrowser()
-        support_browser.setOpenExternalLinks(False)
-        support_browser.setOpenLinks(False)
-        support_browser.setHtml("""
-            <h3>Suporte Técnico Institucional:</h3>
-            <p><b>Assessoria de Dados e Gestão da Informação (ADG)</b><br>
-            Auditoria-Geral / Subcontroladoria de Auditoria e Conformidade (SUBAC)<br>
-            Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)</p>
-            <p>Para dúvidas, reporte de problemas ou sugestões de melhoria em modelos de auditoria, entre em contato via chamado interno ou canal institucional.</p>
-        """)
-        self.tabs.addTab(support_browser, "Suporte Técnico CGM")
-
-        # Aba 5: Licença e Avisos Legais (GNU AGPL v3 - Appropriate Legal Notices)
+        # Aba 4: Licença e Avisos Legais (GNU AGPL v3 - Appropriate Legal Notices)
         license_browser = QTextBrowser()
         license_browser.setOpenExternalLinks(False)
         license_browser.setOpenLinks(False)

@@ -791,6 +791,10 @@ def test_nuextract3_ui_controls_settings_migration_and_e2e_wiring(tmp_path, qapp
     try:
         sub_labels = [lbl.text() for lbl in help_dlg.findChildren(QLabel)]
         assert any("VLM" in t for t in sub_labels)
+        tab_titles = [help_dlg.tabs.tabText(i) for i in range(help_dlg.tabs.count())]
+        assert "Suporte Técnico CGM" not in tab_titles
+        assert "Licença e Avisos Legais" in tab_titles
+        assert "Suporte Técnico CGM" not in help_dlg.windowTitle()
     finally:
         help_dlg.close()
 
@@ -957,8 +961,7 @@ def test_topbar_and_institutional_footer(qapp):
     # 1. Teste do InstitutionalFooter
     footer = InstitutionalFooter()
     assert footer.objectName() == "InstitutionalFooter"
-    assert "CGM-Rio" in footer.left_label.text()
-    assert "SUBAC" in footer.left_label.text()
+    assert footer.left_label.text() == ""
     assert footer.right_label.text() == "AuditPDF • Processamento 100% Offline"
 
     # 2. Teste da AppTopBar
