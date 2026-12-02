@@ -183,7 +183,7 @@ Scripts opcionais incluídos (não exigem sudo):
        ./instalar-atalho.sh
      (Para remover o atalho: ./instalar-atalho.sh --uninstall)
 
-  2. Baixar modelos de IA Local (VLM offline — NuExtract3 ou Qwen3-VL-4B):
+  2. Baixar modelos de IA Local (VLM offline — NuExtract3 ou Qwen3.5-4B):
        ./baixar-modelos-ia.sh
      Ou copie arquivos .gguf + -mmproj*.gguf manualmente para a pasta ./models/
      (ou para ~/.local/share/auditpdf/models/).

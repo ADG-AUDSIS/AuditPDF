@@ -1378,3 +1378,25 @@ def test_api_provider_failover_passes_effective_bool_thinking_mode(unlocked_offl
     assert out == "ok-failover"
     assert seen_thinking == [False, False]
     assert all(isinstance(v, bool) for v in seen_thinking)
+
+
+def test_openai_vision_tokens_recognize_qwen35_models(unlocked_offline_mode):
+    """Endpoints OpenAI-compatíveis/Ollama com Qwen3.5-4B devem receber prioridade multimodal."""
+    provider = ExternalAPIProvider(
+        base_url="http://localhost:11434/v1",
+        model="auto",
+        api_key="",
+        provider_type="ollama",
+    )
+    ranked = provider._parse_models_response(
+        {
+            "data": [
+                {"id": "llama3.1:8b"},
+                {"id": "qwen3.5:4b"},
+                {"id": "Qwen3.5-4B"},
+            ]
+        }
+    )
+    assert "qwen3.5:4b" in ranked[:2]
+    assert "Qwen3.5-4B" in ranked[:2]
+    assert ranked[-1] == "llama3.1:8b"

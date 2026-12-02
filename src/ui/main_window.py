@@ -1597,7 +1597,7 @@ class MainWindow(QMainWindow):
             self._bind_modal_worker(modal, worker, out_md, on_success_custom=on_api_done)
             return
 
-        # Modo Local (Offline — NuExtract3 / Qwen3-VL)
+        # Modo Local (Offline — NuExtract3 / Qwen3.5-4B)
         model_path = options.get("model_path") or settings.selected_model_path
         acceleration = options.get("acceleration") or getattr(settings, "vlm_acceleration", "auto")
 

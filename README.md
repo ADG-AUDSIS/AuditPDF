@@ -137,8 +137,8 @@ AuditPDF/
 └── models/
     ├── NuExtract3-Q5_K_M.gguf                                                ← Padrão recomendado (modelo base)
     ├── NuExtract3-Q5_K_M-mmproj-BF16.gguf                                    ← Projetor de visão do NuExtract3
-    ├── Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf                   ← Alternativo: Qwen3-VL-4B-Instruct
-    └── Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M-mmproj-F16.gguf        ← Projetor de visão do Qwen3-VL-4B-Instruct
+    ├── Qwen3.5-4B-UD-Q4_K_XL.gguf                                            ← Alternativo: Qwen3.5-4B
+    └── Qwen3.5-4B-UD-Q4_K_XL-mmproj-BF16.gguf                                ← Projetor de visão do Qwen3.5-4B
 ```
 
 #### Modelo 1: NuExtract3 → Padrão Recomendado
@@ -147,13 +147,13 @@ AuditPDF/
   - `NuExtract3-Q5_K_M.gguf`
   - `mmproj-NuExtract3-BF16.gguf` → renomeie para **`NuExtract3-Q5_K_M-mmproj-BF16.gguf`**
 
-#### Modelo 2: Qwen3-VL-4B-Instruct → Alternativo
-- Link: https://huggingface.co/noctrex/Huihui-Qwen3-VL-4B-Instruct-abliterated-GGUF
+#### Modelo 2: Qwen3.5-4B → Alternativo
+- Link: https://huggingface.co/unsloth/Qwen3.5-4B-GGUF
 - Baixe e salve em `models/` mantendo o nome original do modelo:
-  - `Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf`
-  - `mmproj-F16.gguf` (ou `mmproj-BF16.gguf`) → renomeie para **`Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M-mmproj-F16.gguf`** (ou `-mmproj-BF16.gguf`)
+  - `Qwen3.5-4B-UD-Q4_K_XL.gguf`
+  - `mmproj-BF16.gguf` (ou `mmproj-F16.gguf`) → renomeie para **`Qwen3.5-4B-UD-Q4_K_XL-mmproj-BF16.gguf`** (ou `-mmproj-F16.gguf`)
 
-**Dica:** A quantização `Q5_K_M` oferece o melhor equilíbrio entre qualidade de leitura e velocidade em CPU. O AuditPDF possui detecção automática (*Auto-Discovery*) na pasta `models/`: qualquer outro par válido `{Nome}.gguf` + `{Nome}-mmproj*.gguf` também é reconhecido automaticamente (veja mais detalhes em [`models/README.md`](models/README.md)).
+**Dica:** A quantização `Q5_K_M` (no NuExtract3) e a `UD-Q4_K_XL` (Unsloth Dynamic no Qwen3.5-4B) oferecem ótimo equilíbrio entre qualidade de leitura e velocidade em CPU. O AuditPDF possui detecção automática (*Auto-Discovery*) na pasta `models/`: qualquer outro par válido `{Nome}.gguf` + `{Nome}-mmproj*.gguf` também é reconhecido automaticamente (veja mais detalhes em [`models/README.md`](models/README.md)).
 
 ---
 

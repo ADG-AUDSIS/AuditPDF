@@ -400,7 +400,7 @@ class ExternalAPIProvider(BaseAIProvider):
     _OPENAI_VISION_TOKENS: tuple[str, ...] = (
         "4o", "4.1", "4.5", "gpt-5", "o3", "o4",
         "vision", "-vl", "vl-", "vl:", "llava", "minicpm",
-        "qwen2-vl", "qwen2.5-vl", "qwen3-vl", "qwen-vl",
+        "qwen2-vl", "qwen2.5-vl", "qwen3-vl", "qwen3.5", "qwen-vl",
         "gemma3", "nuextract", "pixtral", "internvl", "molmo",
         "phi-3-vision", "phi-4-multimodal", "llama-3.2-vision",
     )
