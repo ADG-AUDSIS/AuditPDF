@@ -15,9 +15,8 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 """
-Rodapé institucional do AuditPDF (InstitutionalFooter).
-Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
-Exibe chancela oficial da CGM-Rio/SUBAC e garantias operacionais de conformidade e teto de memória.
+Rodapé de status da interface do AuditPDF (InstitutionalFooter).
+Exibe garantias operacionais de privacidade local e modo de rede ativo.
 """
 from typing import Optional
 
@@ -27,8 +26,8 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
 
 class InstitutionalFooter(QFrame):
     """
-    Rodapé institucional para ancoragem inferior da interface.
-    Mantém a referência ao órgão de controle interno e as garantias de privacidade local.
+    Rodapé de status para ancoragem inferior da interface.
+    Exibe o modo de operação offline/externo ativo.
     """
 
     def __init__(self, parent: Optional[QWidget] = None):
@@ -39,10 +38,7 @@ class InstitutionalFooter(QFrame):
         layout.setContentsMargins(12, 4, 12, 4)
         layout.setSpacing(12)
 
-        self.left_label = QLabel(
-            "Controladoria Geral do Município (CGM-Rio) • Subcontroladoria de Auditoria e Conformidade (SUBAC)",
-            self,
-        )
+        self.left_label = QLabel("", self)
         self.left_label.setObjectName("FooterLeftLabel")
 
         self.right_label = QLabel(
