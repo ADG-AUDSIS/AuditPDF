@@ -21,13 +21,13 @@ Garante que apenas uma instância do AuditPDF execute simultaneamente (RNF01 / R
 """
 import getpass
 import hashlib
+import logging
 import sys
 import time
-import logging
 from pathlib import Path
-from typing import Optional, Callable
+from typing import Callable, Optional
 
-from PySide6.QtCore import QLockFile, QCoreApplication, QTimer
+from PySide6.QtCore import QCoreApplication, QLockFile, QTimer
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 

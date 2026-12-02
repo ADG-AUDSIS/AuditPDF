@@ -23,7 +23,8 @@ import logging
 import os
 import shutil
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Literal
+
 from pydantic import BaseModel, Field, ValidationError
 
 from src.config.constants import (
@@ -56,7 +57,7 @@ class UserSettings(BaseModel):
     # Geral
     theme: Literal["light", "dark"] = Field(default="light", description="Tema visual: light ou dark")
     workspace_dir: str = Field(default="", description="Diretório de trabalho padrão do auditor")
-    recent_files: List[str] = Field(default_factory=list, description="Lista de arquivos abertos recentemente")
+    recent_files: list[str] = Field(default_factory=list, description="Lista de arquivos abertos recentemente")
     max_recent_files: int = Field(default=10, ge=1, le=100, description="Quantidade máxima de arquivos no histórico")
     
     # OCR e PDF/A
@@ -88,7 +89,7 @@ class UserSettings(BaseModel):
     api_provider_type: Literal["gemini", "openai", "anthropic", "ollama", "custom"] = Field(default="gemini", description="Tipo de provedor: 'gemini', 'openai', 'anthropic', 'ollama', 'custom'")
     api_base_url: str = Field(default="https://generativelanguage.googleapis.com", description="URL Base da API externa")
     api_model_name: str = Field(default="gemini-2.5-flash", description="Modelo da API externa (ex: gemini-2.5-flash, gpt-4o-mini, claude-3-5-sonnet-20241022)")
-    api_detected_models: List[str] = Field(default_factory=list, description="Modelos detectados automaticamente para o provedor externo")
+    api_detected_models: list[str] = Field(default_factory=list, description="Modelos detectados automaticamente para o provedor externo")
     api_timeout_seconds: int = Field(default=60, ge=1, le=600, description="Timeout em segundos para requisições de API")
     strict_offline_lock: bool = Field(default=True, description="Travar modo 100% Offline (oculta e desativa qualquer saída para a nuvem)")
 
@@ -110,9 +111,9 @@ class UserSettings(BaseModel):
         self.save()
 
     @staticmethod
-    def _parse_dotenv_file(env_file: Path, allowed_keys: tuple[str, ...]) -> Dict[str, str]:
+    def _parse_dotenv_file(env_file: Path, allowed_keys: tuple[str, ...]) -> dict[str, str]:
         """Analisa um arquivo .env preservando aspas, prefixo 'export' e comentários inline."""
-        parsed: Dict[str, str] = {}
+        parsed: dict[str, str] = {}
         try:
             content = env_file.read_text(encoding="utf-8", errors="ignore")
         except OSError as exc:
@@ -148,7 +149,7 @@ class UserSettings(BaseModel):
         return parsed
 
     @staticmethod
-    def _read_env_overrides() -> Dict[str, str]:
+    def _read_env_overrides() -> dict[str, str]:
         """Lê variáveis suportadas do arquivo .env e de os.environ."""
         keys = (
             "TESSERACT_CMD",
@@ -156,7 +157,7 @@ class UserSettings(BaseModel):
             "AUDITPDF_API_BASE_URL",
             "AUDITPDF_API_MODEL",
         )
-        merged: Dict[str, str] = {}
+        merged: dict[str, str] = {}
         env_file = BASE_DIR / ".env"
         if env_file.is_file():
             merged.update(UserSettings._parse_dotenv_file(env_file, keys))
@@ -181,11 +182,13 @@ class UserSettings(BaseModel):
             instance.api_model_name = env_vals["AUDITPDF_API_MODEL"]
             changed = True
         offline_env = env_vals.get("AUDITPDF_OFFLINE_ONLY", "").lower()
-        if offline_env in ("true", "1", "yes"):
-            if not instance.strict_offline_lock or instance.ai_engine_type != "local":
-                instance.strict_offline_lock = True
-                instance.ai_engine_type = "local"
-                changed = True
+        if (
+            offline_env in ("true", "1", "yes")
+            and (not instance.strict_offline_lock or instance.ai_engine_type != "local")
+        ):
+            instance.strict_offline_lock = True
+            instance.ai_engine_type = "local"
+            changed = True
         return changed
 
     def save(self) -> None:
@@ -198,7 +201,7 @@ class UserSettings(BaseModel):
     def load(cls) -> "UserSettings":
         if SETTINGS_PATH.exists():
             try:
-                with open(SETTINGS_PATH, "r", encoding="utf-8") as f:
+                with open(SETTINGS_PATH, encoding="utf-8") as f:
                     data = json.load(f)
                 if not isinstance(data, dict):
                     raise ValueError("settings.json não contém um objeto JSON válido")
@@ -213,7 +216,7 @@ class UserSettings(BaseModel):
                 except ValidationError as val_err:
                     logger.warning(f"Campos inválidos em {SETTINGS_PATH}; recuperando valores válidos: {val_err}")
                     defaults = cls().model_dump()
-                    recovered: Dict[str, Any] = {}
+                    recovered: dict[str, Any] = {}
                     for k, v in data.items():
                         if k not in cls.model_fields:
                             continue

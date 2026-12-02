@@ -23,7 +23,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
-from typing import Optional, Union, List, Tuple
+from typing import Optional, Union
 
 logger = logging.getLogger("AuditPDF.Constants")
 
@@ -110,7 +110,7 @@ def resolve_platform_user_dirs(
     platform_name: Optional[str] = None,
     env: Optional[dict] = None,
     home: Optional[Path] = None,
-) -> Tuple[Path, Path]:
+) -> tuple[Path, Path]:
     """
     Resolve (USER_PROFILE_DIR, TEMP_DIR) conforme o padrão nativo de cada SO:
       - Windows: %APPDATA%\\CGM-Rio\\AuditPDF e %LOCALAPPDATA%\\Temp\\AuditPDF
@@ -175,7 +175,7 @@ TOOLS_CATALOG = {
     },
 }
 
-SUPPORTED_IMAGE_EXTENSIONS: Tuple[str, ...] = (
+SUPPORTED_IMAGE_EXTENSIONS: tuple[str, ...] = (
     ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"
 )
 
@@ -187,7 +187,7 @@ def is_image_file(file_path: Union[str, Path]) -> bool:
     return Path(file_path).suffix.lower() in SUPPORTED_IMAGE_EXTENSIONS
 
 
-def get_available_vlm_models() -> List[Tuple[str, str]]:
+def get_available_vlm_models() -> list[tuple[str, str]]:
     """
     Retorna dinamicamente os modelos VLM disponíveis em MODELS_DIR (e USER_MODELS_DIR se existir).
     """
@@ -351,7 +351,7 @@ def resolve_tessdata_dir(tesseract_cmd: Optional[str] = None) -> Optional[Path]:
     priorizando a pasta tessdata vizinha ao binário (essencial para runtime embutido).
     """
     cmd = tesseract_cmd or resolve_tesseract_cmd()
-    candidates: List[Path] = []
+    candidates: list[Path] = []
     if cmd:
         try:
             exe_dir = Path(cmd).resolve().parent

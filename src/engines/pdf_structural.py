@@ -22,25 +22,26 @@ em alta performance para os componentes de visualização e workers de IA.
 AuditPDF - CGM-Rio.
 """
 import io
+import logging
 import math
 import os
 import threading
-import pymupdf as fitz
-import logging
 from collections import OrderedDict
-from enum import Enum
-from typing import Dict, Optional, Any, List, Tuple
+from enum import StrEnum
 from pathlib import Path
+from typing import Any, Optional
+
+import pymupdf as fitz
 from PySide6.QtGui import QImage
 
-from src.utils.image_helpers import pixmap_to_qimage
 from src.config.constants import BATCH_SIZE, DEFAULT_THUMBNAIL_DPI, MAX_RENDER_PIXELS, is_image_file
 from src.core.memory_governor import MemoryGovernor
+from src.utils.image_helpers import pixmap_to_qimage
 
 logger = logging.getLogger("AuditPDF.PDFStructural")
 
 
-class PdfAccessStatus(str, Enum):
+class PdfAccessStatus(StrEnum):
     """Estados de acessibilidade e integridade estrutural de um arquivo PDF."""
     OK = "OK"
     PASSWORD_REQUIRED = "PASSWORD_REQUIRED"
@@ -52,9 +53,9 @@ class PdfAccessStatus(str, Enum):
 class PDFStructuralEngine:
     """Operações estruturais de alta performance na árvore de objetos de documentos PDF."""
 
-    _SESSION_PASSWORDS: Dict[str, str] = {}
+    _SESSION_PASSWORDS: dict[str, str] = {}
     _SESSION_PASSWORDS_LOCK = threading.RLock()
-    _IMAGE_PDF_CACHE: "OrderedDict[Tuple[str, int, int], bytes]" = OrderedDict()
+    _IMAGE_PDF_CACHE: "OrderedDict[tuple[str, int, int], bytes]" = OrderedDict()
     _IMAGE_PDF_CACHE_MAX = 4
     _IMAGE_PDF_CACHE_MAX_BYTES = 64 * 1024 * 1024
     _IMAGE_PDF_CACHE_LOCK = threading.Lock()
@@ -170,7 +171,7 @@ class PDFStructuralEngine:
         Converte transparentemente arquivo de imagem em bytes PDF em memória com cache LRU
         indexado por (caminho, mtime_ns, tamanho), evitando reconversão repetida por navegação.
         """
-        cache_key: Optional[Tuple[str, int, int]] = None
+        cache_key: Optional[tuple[str, int, int]] = None
         try:
             st = file_path.stat()
             cache_key = (cls._normalize_path_key(str(file_path)), int(st.st_mtime_ns), int(st.st_size))
@@ -262,7 +263,7 @@ class PDFStructuralEngine:
     @staticmethod
     def _inspect_pdf_document(
         file_path: str, password: Optional[str] = None, keep_open: bool = False
-    ) -> Tuple[PdfAccessStatus, Dict[str, Any], Optional[fitz.Document]]:
+    ) -> tuple[PdfAccessStatus, dict[str, Any], Optional[fitz.Document]]:
         """Valida integridade/permissões em abertura única, mantendo doc aberto se keep_open=True."""
         p = Path(file_path)
         if not p.is_file():
@@ -346,7 +347,7 @@ class PDFStructuralEngine:
     @staticmethod
     def validate_pdf_access(
         file_path: str, password: Optional[str] = None
-    ) -> Tuple[PdfAccessStatus, Dict[str, Any]]:
+    ) -> tuple[PdfAccessStatus, dict[str, Any]]:
         """
         Valida a integridade física, encriptação e permissões de acesso ao PDF ou imagem via MuPDF.
         Levanta FileNotFoundError se o caminho não existir fisicamente.
@@ -357,7 +358,7 @@ class PDFStructuralEngine:
         return status, details
 
     @staticmethod
-    def get_document_info(file_path: str, password: Optional[str] = None) -> Dict[str, Any]:
+    def get_document_info(file_path: str, password: Optional[str] = None) -> dict[str, Any]:
         """Extrai metadados essenciais de um documento PDF ou imagem em abertura única."""
         status, details, doc = PDFStructuralEngine._inspect_pdf_document(
             file_path, password=password, keep_open=True
@@ -450,7 +451,7 @@ class PDFStructuralEngine:
             if page_number is not None:
                 idx = page_number - 1
                 return doc[idx].get_text() if 0 <= idx < len(doc) else ""
-            chunks: List[str] = []
+            chunks: list[str] = []
             for idx, page in enumerate(doc, start=1):
                 chunks.append(page.get_text())
                 if idx % BATCH_SIZE == 0:
@@ -458,7 +459,7 @@ class PDFStructuralEngine:
             return "\n--- PÁGINA ---\n".join(chunks)
 
     @staticmethod
-    def extract_page_words_from_doc(doc: fitz.Document, page_number: int) -> List[Dict[str, Any]]:
+    def extract_page_words_from_doc(doc: fitz.Document, page_number: int) -> list[dict[str, Any]]:
         """Extrai palavras estruturais a partir de documento já aberto."""
         if page_number < 1 or page_number > len(doc):
             return []
@@ -476,13 +477,13 @@ class PDFStructuralEngine:
         ]
 
     @staticmethod
-    def extract_page_words(file_path: str, page_number: int) -> List[Dict[str, Any]]:
+    def extract_page_words(file_path: str, page_number: int) -> list[dict[str, Any]]:
         """Extrai palavras individuais com caixas delimitadoras e posições estruturais na página."""
         with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
             return PDFStructuralEngine.extract_page_words_from_doc(doc, page_number)
 
     @staticmethod
-    def search_page_text(file_path: str, page_number: int, query: str) -> List[Tuple[float, float, float, float]]:
+    def search_page_text(file_path: str, page_number: int, query: str) -> list[tuple[float, float, float, float]]:
         """Busca ocorrências de texto na página especificada e retorna seus bounding boxes."""
         if not query or not query.strip():
             return []
@@ -499,11 +500,11 @@ class PDFStructuralEngine:
     @staticmethod
     def search_document_text(
         file_path: str, query: str, max_results: Optional[int] = 5000
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Busca ocorrências de texto em todo o documento, retornando página e bounding box de cada uma."""
         if not query or not query.strip():
             return []
-        results: List[Dict[str, Any]] = []
+        results: list[dict[str, Any]] = []
         term = query.strip()
         with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
             for idx, page in enumerate(doc):

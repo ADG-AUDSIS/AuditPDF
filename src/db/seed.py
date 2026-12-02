@@ -19,6 +19,7 @@ Carga inicial (Seed) das 8 Diretrizes Oficiais de Inteligência Artificial da CG
 Herdadas do projeto OCR-IA e formalizadas no SAD v1.0.
 """
 import logging
+
 from src.db.connection import get_db_cursor
 
 logger = logging.getLogger("AuditPDF.Seed")

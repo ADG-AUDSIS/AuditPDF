@@ -20,11 +20,11 @@ Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 Baseado nas diretrizes do DESIGN.md e no Guia de Identidade Visual da CGM-Rio.
 """
 import logging
-from typing import Dict, Any, Tuple
+from typing import Any
 
 from PySide6.QtGui import QFontDatabase
 
-from src.config.constants import FONTS_DIR, STYLES_DIR, ICONS_DIR
+from src.config.constants import FONTS_DIR, ICONS_DIR, STYLES_DIR
 
 logger = logging.getLogger("AuditPDF.Theme")
 
@@ -65,7 +65,7 @@ TYPOGRAPHY = {
 }
 
 # --- 4. Paleta Semântica de Overlays no Visualizador A4 ---
-OVERLAY_PALETTE: Dict[str, Tuple[Tuple[int, int, int, int], Tuple[int, int, int, int], str]] = {
+OVERLAY_PALETTE: dict[str, tuple[tuple[int, int, int, int], tuple[int, int, int, int], str]] = {
     "PROCESSO_SEI": ((214, 200, 65, 75), (180, 165, 30, 180), "SEI"),
     "CPF": ((220, 38, 38, 70), (220, 38, 38, 200), "CPF/LGPD"),
     "CNPJ": ((252, 129, 74, 70), (237, 112, 56, 200), "CNPJ"),
@@ -75,18 +75,18 @@ OVERLAY_PALETTE: Dict[str, Tuple[Tuple[int, int, int, int], Tuple[int, int, int,
     "PESSOA_LGPD": ((220, 38, 38, 55), (220, 38, 38, 170), "PESSOA"),
     "DATA": ((61, 90, 128, 50), (61, 90, 128, 150), "DATA"),
 }
-DEFAULT_OVERLAY_STYLE: Tuple[Tuple[int, int, int, int], Tuple[int, int, int, int], str] = (
+DEFAULT_OVERLAY_STYLE: tuple[tuple[int, int, int, int], tuple[int, int, int, int], str] = (
     (61, 90, 128, 55),
     (61, 90, 128, 160),
     "AUDIT",
 )
-USER_HIGHLIGHT_STYLE: Tuple[Tuple[int, int, int, int], Tuple[int, int, int, int]] = (
+USER_HIGHLIGHT_STYLE: tuple[tuple[int, int, int, int], tuple[int, int, int, int]] = (
     (214, 200, 65, 110),
     (180, 165, 30, 210),
 )
 
 # --- 5. Dicionário Unificado de Tokens QSS (@token@) ---
-DESIGN_TOKENS: Dict[str, str] = {
+DESIGN_TOKENS: dict[str, str] = {
     # Superfícies e Fundos
     "@bg-app@": NEUTROS_DERIVADOS["bg_app"],
     "@bg-surface@": NEUTROS_DERIVADOS["white"],
@@ -174,7 +174,7 @@ DESIGN_TOKENS: Dict[str, str] = {
     "@font_mono@": TYPOGRAPHY["font_mono"],
 }
 
-DARK_DESIGN_TOKENS: Dict[str, str] = dict(DESIGN_TOKENS)
+DARK_DESIGN_TOKENS: dict[str, str] = dict(DESIGN_TOKENS)
 DARK_DESIGN_TOKENS.update({
     "@bg-app@": "#13161c",
     "@bg-surface@": "#1c202a",
@@ -237,10 +237,10 @@ DARK_DESIGN_TOKENS.update({
 })
 
 
-_FONTS_CACHE: Dict[str, Any] = {}
+_FONTS_CACHE: dict[str, Any] = {}
 
 
-def load_application_fonts() -> Dict[str, Any]:
+def load_application_fonts() -> dict[str, Any]:
     """
     Registra as famílias tipográficas institucionais oficiais da CGM-Rio no QFontDatabase.
     Idempotente: evita re-registrar arquivos .ttf em chamadas subsequentes.
@@ -277,7 +277,7 @@ def load_application_fonts() -> Dict[str, Any]:
     return result
 
 
-def get_theme_tokens(theme_name: str | None = None) -> Dict[str, str]:
+def get_theme_tokens(theme_name: str | None = None) -> dict[str, str]:
     """Retorna o dicionário de tokens para o tema informado ('light' ou 'dark')."""
     if theme_name is None:
         try:
@@ -295,7 +295,7 @@ def get_token(token_name: str, theme_name: str | None = None, default: str = "")
     return get_theme_tokens(theme_name).get(key, default)
 
 
-_THEME_STYLESHEET_CACHE: Dict[Tuple[str, int], str] = {}
+_THEME_STYLESHEET_CACHE: dict[tuple[str, int], str] = {}
 
 
 def get_theme_stylesheet(theme_name: str = "light") -> str:
@@ -314,7 +314,7 @@ def get_theme_stylesheet(theme_name: str = "light") -> str:
             if cache_key in _THEME_STYLESHEET_CACHE:
                 return _THEME_STYLESHEET_CACHE[cache_key]
 
-            with open(qss_path, "r", encoding="utf-8") as f:
+            with open(qss_path, encoding="utf-8") as f:
                 stylesheet = f.read()
 
             tokens = DARK_DESIGN_TOKENS if norm_theme == "dark" else DESIGN_TOKENS

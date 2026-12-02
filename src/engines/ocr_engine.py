@@ -26,7 +26,7 @@ from __future__ import annotations
 import logging
 import sys
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import Any, Optional, Union
 
 from src.config.constants import CHECKPOINT_FREQUENCY, OCR_DPI
 from src.engines.ocr.models import OcrMode, VlmProtocol
@@ -63,9 +63,9 @@ class OCREngine:
         export_only_selected_pages: bool = False,
         model_path: Optional[Union[str, Path]] = None,
         thinking_mode: bool = False,
-        resume_state: Optional[Dict[str, Any]] = None,
+        resume_state: Optional[dict[str, Any]] = None,
         checkpoint_frequency: Optional[int] = None,
-        status_out: Optional[Dict[str, Any]] = None,
+        status_out: Optional[dict[str, Any]] = None,
     ) -> str:
         """
         Gera PDF pesquisável utilizando streaming por lotes de 50 páginas (RNF03),
@@ -135,7 +135,7 @@ class OCREngine:
             status_out.update(status_info)
         if worker is not None:
             try:
-                setattr(worker, "ocr_status", status_info)
+                worker.ocr_status = status_info
             except Exception:
                 pass
         return result

@@ -22,11 +22,12 @@ import logging
 import threading
 import time
 import traceback
-from typing import Callable, Any, Optional, Set
-from PySide6.QtCore import QObject, Signal, QRunnable, QThreadPool
+from typing import Any, Callable, Optional
 
-from src.core.thread_pool import CentralThreadPool
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
+
 from src.core.memory_governor import MemoryGovernor
+from src.core.thread_pool import CentralThreadPool
 
 logger = logging.getLogger("AuditPDF.JobController")
 
@@ -157,7 +158,8 @@ class JobWorker(QRunnable):
             try:
                 from src.engines.providers.api_provider import sanitize_error_message
             except Exception:
-                sanitize_error_message = lambda msg, secret="": str(msg or "")
+                def sanitize_error_message(msg, secret=""):
+                    return str(msg or "")
             safe_tb = sanitize_error_message(traceback.format_exc())
             safe_err = sanitize_error_message(str(e))
             logger.error("Erro não interceptado durante execução do worker: %s\n%s", safe_err, safe_tb)
@@ -177,7 +179,7 @@ class JobWorker(QRunnable):
 class JobController:
     """Orquestrador mestre para submissão e monitoramento thread-safe de tarefas."""
     _current_worker: Optional[JobWorker] = None
-    _active_workers: Set[JobWorker] = set()
+    _active_workers: set[JobWorker] = set()
     _lock = threading.Lock()
 
     @classmethod

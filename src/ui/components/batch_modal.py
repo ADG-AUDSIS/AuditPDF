@@ -20,24 +20,37 @@ Suporta execução em lote para as 3 ferramentas do AuditPDF com seletor de past
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
 import html
-import os
 import logging
 from pathlib import Path
-from typing import List, Optional, Dict, Any
+from typing import Any, Optional
 
-from PySide6.QtWidgets import (
-    QDialog, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox,
-    QRadioButton, QButtonGroup, QLineEdit, QTableWidget, QTableWidgetItem,
-    QProgressBar, QFileDialog, QMessageBox, QFrame, QHeaderView
-)
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QRadioButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 
-from src.core.batch_processor import BatchProcessor, scan_pdf_folder
-from src.core.job_controller import JobWorker, JobController, run_in_background_responsive
 from src.config.constants import TOOLS_CATALOG
-from src.config.settings import settings
 from src.config.secrets import get_api_key
+from src.config.settings import settings
+from src.core.batch_processor import BatchProcessor, scan_pdf_folder
+from src.core.job_controller import JobController, JobWorker, run_in_background_responsive
 from src.ui.components.external_ai_consent import ExternalAIConsentModal
 from src.ui.components.icon_provider import IconProvider
 from src.ui.theme import get_theme_tokens, get_token
@@ -51,7 +64,7 @@ class BatchModal(QDialog):
     def __init__(self, folder_path: str, parent=None):
         super().__init__(parent)
         self.folder_path = folder_path
-        self.pdf_files: List[Path] = []
+        self.pdf_files: list[Path] = []
         self.is_running = False
         self._was_cancelled = False
         self.current_worker: Optional[JobWorker] = None
@@ -232,7 +245,7 @@ class BatchModal(QDialog):
             QMessageBox.warning(self, "Aviso", "Por favor, selecione a pasta de destino unificada.")
             return
 
-        batch_options: Dict[str, Any] = {}
+        batch_options: dict[str, Any] = {}
         is_locked = bool(getattr(settings, "strict_offline_lock", True))
         if tool_id in ("ocr", "local-ai"):
             common_opts = {

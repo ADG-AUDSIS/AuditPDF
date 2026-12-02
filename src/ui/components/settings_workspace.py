@@ -25,18 +25,33 @@ Interface Modular Bento com 5 seções funcionais:
 
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
+import logging
 import os
 import shutil
-import logging
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Any, Optional
 
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QRadioButton, QButtonGroup,
-    QLineEdit, QPushButton, QComboBox, QCheckBox, QFrame, QFileDialog,
-    QMessageBox, QScrollArea, QSizePolicy, QSpinBox, QDoubleSpinBox
-)
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QRadioButton,
+    QScrollArea,
+    QSizePolicy,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
 
 from src.config.constants import (
     APP_NAME,
@@ -53,12 +68,10 @@ from src.config.constants import (
     get_available_vlm_models,
     resolve_tesseract_cmd,
 )
-from src.config.settings import settings
-from src.ui.theme import apply_theme, get_theme_tokens, get_token
-from src.ui.components.icon_provider import IconProvider
-from src.core.checkpoint_manager import JOBS_DIR
-from src.core.job_controller import run_in_background_responsive
 from src.config.secrets import delete_api_key, get_api_key, set_api_key
+from src.config.settings import settings
+from src.core.checkpoint_manager import JOBS_DIR
+from src.core.job_controller import JobController
 from src.engines.providers.api_provider import (
     DEFAULT_ENDPOINTS,
     DEFAULT_MODELS,
@@ -68,6 +81,8 @@ from src.engines.providers.api_provider import (
     validate_external_url,
 )
 from src.ui.components.external_ai_consent import ExternalAIConsentModal, clear_session_consent
+from src.ui.components.icon_provider import IconProvider
+from src.ui.theme import apply_theme, get_theme_tokens, get_token
 
 logger = logging.getLogger("AuditPDF.SettingsWorkspace")
 
@@ -481,7 +496,7 @@ class SettingsWorkspace(QWidget):
                 settings.save()
                 self.settings_saved.emit()
                 skipped_note = ""
-                skipped_list = [k for k in prov.skipped_models.keys() if k.lower() != best.lower()]
+                skipped_list = [k for k in prov.skipped_models if k.lower() != best.lower()]
                 if skipped_list:
                     skipped_names = ", ".join(skipped_list[:4])
                     skipped_note = (
@@ -509,7 +524,7 @@ class SettingsWorkspace(QWidget):
                     f"✅ Melhor modelo operacional selecionado automaticamente: {best}",
                 )
             elif detected:
-                skipped_lower = {k.lower() for k in prov.skipped_models.keys()}
+                skipped_lower = {k.lower() for k in prov.skipped_models}
                 non_skipped = [m for m in detected if m.lower() not in skipped_lower]
                 fallback_model = (
                     (non_skipped[0] if non_skipped else None)
@@ -828,7 +843,7 @@ class SettingsWorkspace(QWidget):
         seq = int(getattr(self, "_accel_probe_seq", 0)) + 1
         self._accel_probe_seq = seq
 
-        def _render_diag(payload: Dict[str, Any]) -> None:
+        def _render_diag(payload: dict[str, Any]) -> None:
             if getattr(self, "_accel_probe_seq", 0) != seq:
                 return
             diag = payload["diag"]
@@ -1090,14 +1105,14 @@ class SettingsWorkspace(QWidget):
                     try:
                         shutil.rmtree(entry)
                         count += files_in_dir
-                    except Exception:
-                        pass
+                    except Exception as exc_rm:
+                        logger.debug(f"Falha ao remover diretório temporário {entry}: {exc_rm}")
                 elif entry.is_file():
                     try:
                         entry.unlink()
                         count += 1
-                    except Exception:
-                        pass
+                    except Exception as exc_ul:
+                        logger.debug(f"Falha ao remover arquivo temporário {entry}: {exc_ul}")
         QMessageBox.information(
             self, "Limpeza Concluída", f"Foram removidos {count} arquivos temporários e checkpoints locais."
         )

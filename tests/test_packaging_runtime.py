@@ -131,6 +131,7 @@ def test_bundled_tesseract_linux_binary_without_exe_extension(tmp_path, monkeypa
 
 def test_resolve_ggml_lib_paths_linux_versioned_so(tmp_path, monkeypatch):
     import types
+
     import src.engines.local_ai_engine as lae
 
     lib_dir = tmp_path / "llama_cpp" / "lib"

@@ -21,9 +21,9 @@ AuditPDF - CGM-Rio.
 import logging
 import sqlite3
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Generator
-from contextlib import contextmanager
 
 from src.config.constants import DB_PATH
 

@@ -20,19 +20,20 @@ Permite que o OCR Híbrido do AuditPDF envie trechos degradados ou páginas comp
 para APIs de nuvem mantendo o alinhamento espacial de palavras do Tesseract.
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
-import cv2
 import logging
-import numpy as np
-from typing import Optional, Any, List
+from typing import Any, Optional
 
+import cv2
+import numpy as np
+
+from src.config.secrets import get_api_key
+from src.config.settings import settings
 from src.engines.providers.api_provider import (
     DEFAULT_MODELS,
     ExternalAPIProvider,
     _enforce_offline_lock,
     sanitize_error_message,
 )
-from src.config.secrets import get_api_key
-from src.config.settings import settings
 
 logger = logging.getLogger("AuditPDF.ExternalVLMAdapter")
 
@@ -76,7 +77,7 @@ class ExternalAPIOCRAdapter:
     def close(self):
         pass
 
-    def locate_regions(self, image_rgb: Any = None) -> List[Any]:
+    def locate_regions(self, image_rgb: Any = None) -> list[Any]:
         """
         Retorna regiões customizadas (VlmProtocol).
         O adaptador de nuvem não realiza detecção visual remota de layout e delega integralmente

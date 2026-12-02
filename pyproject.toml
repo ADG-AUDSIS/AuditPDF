@@ -39,7 +39,8 @@ ai = [
 ]
 dev = [
     "pytest>=8.0.0",
-    "pyinstaller>=6.5.0"
+    "pyinstaller>=6.5.0",
+    "ruff>=0.8.0"
 ]
 
 [project.scripts]
@@ -61,4 +62,13 @@ py-modules = ["main"]
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["src*"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+exclude = [".venv", ".venv-build", "build", "dist", "models", "resources"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501", "B008", "SIM105", "SIM108", "UP007", "UP035", "UP045"]
 

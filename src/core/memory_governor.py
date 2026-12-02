@@ -24,11 +24,11 @@ AuditPDF - CGM-Rio.
 import gc
 import logging
 import math
-import psutil
 import os
 import threading
 import time
-from typing import Tuple
+
+import psutil
 
 from src.config.constants import (
     RAM_HARD_LIMIT_MB,
@@ -137,7 +137,7 @@ class MemoryGovernor:
             return 0.0
 
     @classmethod
-    def check_and_reclaim(cls) -> Tuple[float, bool]:
+    def check_and_reclaim(cls) -> tuple[float, bool]:
         """
         Verifica o uso atual de RAM do pipeline e dispara coleta de lixo + limpeza
         de cache MuPDF caso ultrapasse o soft limit (com cooldown de 1s contra thrashing).

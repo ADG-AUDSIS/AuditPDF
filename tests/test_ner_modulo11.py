@@ -19,9 +19,11 @@ Testes unitários para o validador do algoritmo Módulo 11 da Receita Federal (A
 resolução de bounding boxes múltiplos, entidades LGPD e tarjamento digital.
 Garante precisão matemática estrita (SAD v1.0 / RF08).
 """
-import pymupdf as fitz
 import openpyxl
+import pymupdf as fitz
+
 from src.engines.audit_ner import AuditNER
+
 
 class TestNERModulo11:
     """Validação matemática de CPFs e CNPJs."""
@@ -132,9 +134,9 @@ class TestNERModulo11:
 
     def test_save_pages_metadata_and_ner_entities_executemany(self, tmp_path):
         """Valida gravação em lote via executemany de metadados de páginas e entidades ner_entities."""
-        from src.db.schema import initialize_database
         from src.db.connection import get_db_cursor
-        from src.db.repository import create_session, save_pages_metadata, save_ner_entities
+        from src.db.repository import create_session, save_ner_entities, save_pages_metadata
+        from src.db.schema import initialize_database
         from src.engines.audit_ner import NEREntity
 
         initialize_database()
@@ -169,8 +171,8 @@ class TestNERModulo11:
 
 def test_auditner_ocr_fallback_uses_settings_ocr_language_and_atomic_replace(tmp_path, monkeypatch):
     """AuditNER usa settings.ocr_language no OCR de fallback e replace_file_atomic no tarjamento."""
-    import numpy as np
     import pymupdf as fitz
+
     from src.config.settings import settings
     from src.engines.audit_ner import AuditNER, NEREntity
 

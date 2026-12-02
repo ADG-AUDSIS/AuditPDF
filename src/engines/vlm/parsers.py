@@ -23,14 +23,14 @@ import json
 import logging
 import math
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 from src.engines.ocr.models import BBox, VlmRegion
 
 logger = logging.getLogger("AuditPDF.VLM.Parsers")
 
 
-def get_document_language_spec(lang: str = "por") -> Tuple[str, str]:
+def get_document_language_spec(lang: str = "por") -> tuple[str, str]:
     """
     Resolve o nome do idioma em inglês (para prompts de sistema) e o marcador
     de trecho ilegível correspondente ao idioma do documento.
@@ -60,7 +60,7 @@ def parse_vlm_regions_json(
     raw_response: str,
     image_width: int,
     image_height: int,
-) -> List[VlmRegion]:
+) -> list[VlmRegion]:
     """
     Interpreta a saída textual de detecção do VLM e extrai as caixas delimitadoras.
     Converte as coordenadas normalizadas (0 a 1000 padrão Qwen-VL) para pixels reais da imagem.
@@ -146,7 +146,7 @@ def parse_vlm_regions_json(
         )
         return []
 
-    items: List[Dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
     if isinstance(parsed_data, list):
         items = parsed_data
     elif isinstance(parsed_data, dict):
@@ -158,7 +158,7 @@ def parse_vlm_regions_json(
             if "bbox_2d" in parsed_data or "bbox" in parsed_data:
                 items = [parsed_data]
 
-    regions: List[VlmRegion] = []
+    regions: list[VlmRegion] = []
     w_float = float(image_width)
     h_float = float(image_height)
 
@@ -180,7 +180,7 @@ def parse_vlm_regions_json(
             continue
 
         max_coord = max(abs(x1), abs(y1), abs(x2), abs(y2))
-        has_fraction = any(0.0 < abs(v - round(v)) for v in (x1, y1, x2, y2))
+        has_fraction = any(abs(v - round(v)) > 0.0 for v in (x1, y1, x2, y2))
         if max_coord <= 1.0 and max_coord > 0.0 and has_fraction:
             px0 = x1 * w_float
             py0 = y1 * h_float
@@ -338,7 +338,7 @@ def strip_markdown_fences(text: str) -> str:
     return unwrap_markdown_fences(text, strip_inline_code_blocks=False)
 
 
-def _extract_choice_text(response: Any) -> Tuple[str, Optional[str]]:
+def _extract_choice_text(response: Any) -> tuple[str, Optional[str]]:
     """
     Extrai defensivamente `(content_text, finish_reason)` da resposta JSON/dict do chat completion.
     Tolera respostas malformadas, `choices` vazio, `content=None` ou lista multimodal.
@@ -359,7 +359,7 @@ def _extract_choice_text(response: Any) -> Tuple[str, Optional[str]]:
     if isinstance(raw_content, str):
         return (raw_content, finish_reason)
     if isinstance(raw_content, list):
-        parts: List[str] = []
+        parts: list[str] = []
         for item in raw_content:
             if isinstance(item, str) and item:
                 parts.append(item)

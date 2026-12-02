@@ -19,60 +19,88 @@ Motor de IA Local Especialista Sob Demanda (Tier 2 — llama-cpp / Qwen2.5-VL / 
 Opera 100% offline com alocação e desalocação dinâmica de RAM (SAD v1.0 / RF09 / RNF01 / RNF03).
 AuditPDF - CGM-Rio.
 """
-import os
-import gc
-import io
-import sys
 import ctypes
+import gc
 import inspect
-import base64
 import logging
+import os
+import sys  # noqa: F401
 import threading
 import warnings
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional, List, Dict, Any, Tuple, Union
+from typing import Any, Optional, Union
 
-import numpy as np
 import pymupdf as fitz
-from PIL import Image
 
 from src.config.constants import (
     BATCH_SIZE,
-    KNOWN_GPU_BACKENDS,
     SYSTEM_RAM_MAX_USAGE_RATIO,
-    VLM_MIN_FREE_RAM_MB,
-    VLM_OVERHEAD_RAM_MB,
     VLM_CTX,
+    VLM_DEFAULT_MIN_P,
+    VLM_DEFAULT_PRESENCE_PENALTY,
+    VLM_DEFAULT_REPEAT_PENALTY,
     VLM_DEFAULT_TEMPERATURE,
     VLM_DEFAULT_THINKING_TEMPERATURE,
-    VLM_DEFAULT_TOP_P,
     VLM_DEFAULT_TOP_K,
-    VLM_DEFAULT_MIN_P,
+    VLM_DEFAULT_TOP_P,
     VLM_DEFAULT_TYPICAL_P,
-    VLM_DEFAULT_REPEAT_PENALTY,
-    VLM_DEFAULT_PRESENCE_PENALTY,
-    VLM_MIN_REAL_MODEL_MB,
+    VLM_GPU_FALLBACK_LAYER_ESTIMATE,
     VLM_GPU_KV_BASE_MB,
     VLM_GPU_KV_MIN_MB,
-    VLM_GPU_SAFETY_MARGIN_MB,
-    VLM_GPU_MMPROJ_OVERHEAD_RATIO,
-    VLM_GPU_MIN_USABLE_VRAM_MB,
-    VLM_GPU_FALLBACK_LAYER_ESTIMATE,
     VLM_GPU_MIN_PARTIAL_LAYERS,
-    VLM_GPU_STEP_DOWN_RATIOS,
-    resolve_model_path,
+    VLM_GPU_MIN_USABLE_VRAM_MB,
+    VLM_GPU_MMPROJ_OVERHEAD_RATIO,
+    VLM_GPU_SAFETY_MARGIN_MB,
+    VLM_MIN_FREE_RAM_MB,
+    VLM_MIN_REAL_MODEL_MB,
+    VLM_OVERHEAD_RAM_MB,
     resolve_mmproj_path,
+    resolve_model_path,
 )
 from src.core.memory_governor import MemoryGovernor
-from src.db.repository import compile_prompt_rules_text, get_active_prompt_rules
+from src.db.repository import compile_prompt_rules_text
 from src.engines.ocr.models import VlmRegion
+from src.engines.vlm.encoding import encode_image_to_data_uri  # noqa: F401
+from src.engines.vlm.gguf_header import (
+    _GGUF_SCALAR_SIZES,  # noqa: F401
+    _GGUF_TYPE_ARRAY,  # noqa: F401
+    _GGUF_TYPE_BOOL,  # noqa: F401
+    _GGUF_TYPE_FLOAT32,  # noqa: F401
+    _GGUF_TYPE_FLOAT64,  # noqa: F401
+    _GGUF_TYPE_INT8,  # noqa: F401
+    _GGUF_TYPE_INT16,  # noqa: F401
+    _GGUF_TYPE_INT32,  # noqa: F401
+    _GGUF_TYPE_INT64,  # noqa: F401
+    _GGUF_TYPE_STRING,  # noqa: F401
+    _GGUF_TYPE_UINT8,  # noqa: F401
+    _GGUF_TYPE_UINT16,  # noqa: F401
+    _GGUF_TYPE_UINT32,  # noqa: F401
+    _GGUF_TYPE_UINT64,  # noqa: F401
+    _read_gguf_int_value,  # noqa: F401
+    _skip_gguf_value,  # noqa: F401
+    read_gguf_layer_count,
+)
+from src.engines.vlm.hardware import (
+    _BACKEND_ALIAS_MAP,  # noqa: F401
+    _GGML_DEV_TYPE_CPU,
+    _GGML_DEV_TYPE_GPU,
+    _GGML_DEV_TYPE_IGPU,
+    _LLAMA_DEVICE_PATCH_LOCK,
+    _LLAMA_SPLIT_MODE_NONE,
+    _build_step_down_candidates,
+    _detect_backend_from_text,
+    _load_ggml_device_libs,
+    _register_cuda_runtime_dll_dirs,
+    _resolve_ggml_lib_paths,  # noqa: F401
+    format_gpu_backend_label,  # noqa: F401
+)
 from src.engines.vlm.parsers import (
-    _RE_CLOSE_THINK,
-    _RE_FULL_THINK_BLOCK,
-    _RE_OPEN_THINK,
-    _RE_RESIDUAL_THINK_TAG,
-    _RE_UNCLOSED_THINK_BLOCK,
+    _RE_CLOSE_THINK,  # noqa: F401
+    _RE_FULL_THINK_BLOCK,  # noqa: F401
+    _RE_OPEN_THINK,  # noqa: F401
+    _RE_RESIDUAL_THINK_TAG,  # noqa: F401
+    _RE_UNCLOSED_THINK_BLOCK,  # noqa: F401
     _extract_choice_text,
     _should_enforce_thinking_closure,
     get_document_language_spec,
@@ -81,25 +109,6 @@ from src.engines.vlm.parsers import (
     strip_forbidden_doc_tags,
     strip_markdown_fences,
     strip_thinking_content,
-)
-from src.engines.vlm.gguf_header import (
-    _GGUF_SCALAR_SIZES,
-    _GGUF_TYPE_ARRAY,
-    _GGUF_TYPE_BOOL,
-    _GGUF_TYPE_FLOAT32,
-    _GGUF_TYPE_FLOAT64,
-    _GGUF_TYPE_INT16,
-    _GGUF_TYPE_INT32,
-    _GGUF_TYPE_INT64,
-    _GGUF_TYPE_INT8,
-    _GGUF_TYPE_STRING,
-    _GGUF_TYPE_UINT16,
-    _GGUF_TYPE_UINT32,
-    _GGUF_TYPE_UINT64,
-    _GGUF_TYPE_UINT8,
-    _read_gguf_int_value,
-    _skip_gguf_value,
-    read_gguf_layer_count,
 )
 from src.utils.atomic_io import write_text_atomic
 
@@ -115,213 +124,11 @@ class VLMUnavailableError(RuntimeError):
 
 
 # ==============================================================================
-# Funções Auxiliares Puras (Re-exportadas de src/engines/vlm/ + Processamento de Imagem)
+# Funções Auxiliares Puras (Re-exportadas de src/engines/vlm/ + Contexto CPU GGML)
 # ==============================================================================
 
 
-def encode_image_to_data_uri(
-    image_input: Union[bytes, np.ndarray, Image.Image],
-    max_megapixels: float = 1.0,
-) -> Tuple[str, int, int]:
-    """
-    Codifica imagem para Data URI base64 no formato data:image/png;base64,...
-    
-    Aceita bytes (PNG/JPEG), numpy.ndarray (RGB ou monocromático) ou PIL.Image.Image.
-    Redimensiona proporcionalmente mantendo o aspect ratio se width * height
-    ultrapassar max_megapixels * 1.000.000, reduzindo o consumo de tokens visuais.
-    
-    Retorna:
-        Tuple[str, int, int]: (data_uri, orig_width, orig_height)
-        onde orig_width e orig_height são as dimensões originais da imagem de entrada.
-    """
-    import math
-
-    if not math.isfinite(float(max_megapixels)) or float(max_megapixels) <= 0.0:
-        raise ValueError(f"max_megapixels inválido: {max_megapixels}")
-
-    Image.MAX_IMAGE_PIXELS = 50_000_000
-
-    def _to_rgb_white_bg(im: Image.Image) -> Image.Image:
-        if im.mode in ("RGBA", "LA", "PA") or (
-            im.mode == "P" and "transparency" in im.info
-        ):
-            rgba = im.convert("RGBA")
-            bg = Image.new("RGB", rgba.size, (255, 255, 255))
-            bg.paste(rgba, mask=rgba.split()[3])
-            return bg
-        return im if im.mode == "RGB" else im.convert("RGB")
-
-    if isinstance(image_input, bytes):
-        if not image_input:
-            raise ValueError("Imagem em bytes vazia.")
-        pil_img = Image.open(io.BytesIO(image_input))
-        w_chk, h_chk = pil_img.size
-        if (w_chk * h_chk) > 50_000_000:
-            raise ValueError(f"Imagem excede limite seguro de 50 MPx: {w_chk}x{h_chk}")
-        pil_img.load()
-        pil_img = _to_rgb_white_bg(pil_img)
-    elif isinstance(image_input, np.ndarray):
-        if image_input.size == 0:
-            raise ValueError("Matriz de imagem vazia.")
-        arr = image_input
-        if arr.dtype != np.uint8:
-            arr = np.clip(arr, 0, 255).astype(np.uint8)
-        if arr.ndim == 3 and arr.shape[2] == 1:
-            arr = arr[:, :, 0]
-        if arr.ndim == 2:
-            pil_img = Image.fromarray(arr).convert("RGB")
-        elif arr.ndim == 3 and arr.shape[2] in (3, 4):
-            pil_img = _to_rgb_white_bg(Image.fromarray(arr))
-        else:
-            raise ValueError(f"Dimensão de matriz de imagem não suportada: {image_input.shape}")
-    elif isinstance(image_input, Image.Image):
-        pil_img = _to_rgb_white_bg(image_input)
-    else:
-        raise TypeError(f"Tipo de entrada não suportado para imagem: {type(image_input)}")
-
-    orig_width, orig_height = pil_img.size
-
-    # Controle de resolução e tokens de visão via redimensionamento LANCZOS
-    total_pixels = orig_width * orig_height
-    max_pixels = max(1, int(float(max_megapixels) * 1_000_000))
-    if total_pixels > max_pixels and total_pixels > 0:
-        scale = (max_pixels / float(total_pixels)) ** 0.5
-        new_w = max(1, int(round(orig_width * scale)))
-        new_h = max(1, int(round(orig_height * scale)))
-        pil_img = pil_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
-
-    buf = io.BytesIO()
-    pil_img.save(buf, format="PNG")
-    b64_str = base64.b64encode(buf.getvalue()).decode("utf-8")
-    data_uri = f"data:image/png;base64,{b64_str}"
-    return data_uri, orig_width, orig_height
-
-
-# Constantes da ABI nativa GGML
-_GGML_DEV_TYPE_CPU = 0
-_GGML_DEV_TYPE_GPU = 1
-_GGML_DEV_TYPE_IGPU = 2
-_LLAMA_SPLIT_MODE_NONE = 0
-_LLAMA_DEVICE_PATCH_LOCK = threading.Lock()
-
-_BACKEND_ALIAS_MAP: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
-    ("vulkan", ("vulkan",)),
-    ("cuda", ("cuda",)),
-    ("rocm", ("rocm", "hip", "hipblas")),
-    ("metal", ("metal",)),
-    ("sycl", ("sycl",)),
-    ("opencl", ("opencl",)),
-)
-
-
-def format_gpu_backend_label(backend: Optional[str]) -> str:
-    """Retorna rótulo padronizado em caixa alta para o backend de GPU (ex.: VULKAN, CUDA, GPU)."""
-    norm = str(backend or "").strip().lower()
-    if norm in KNOWN_GPU_BACKENDS:
-        return norm.upper()
-    return "GPU"
-
-
-def _detect_backend_from_text(text: str, default: str = "gpu") -> str:
-    """Inferência de nome canônico de backend a partir de identificador de dispositivo/DLL/sysinfo."""
-    low = (text or "").lower()
-    for canonical, tokens in _BACKEND_ALIAS_MAP:
-        if any(tok in low for tok in tokens):
-            return canonical
-    return default
-
-
-def _resolve_ggml_lib_paths(llama_cpp_mod: Any) -> Tuple[Optional[Path], Optional[Path]]:
-    """
-    Resolve os caminhos das bibliotecas compartilhadas nativas ggml e ggml-base
-    de forma multiplataforma (Windows .dll, macOS .dylib, Linux/BSD .so).
-    """
-    candidate_dirs: List[Path] = []
-    pkg_file = getattr(llama_cpp_mod, "__file__", None)
-    if pkg_file:
-        candidate_dirs.append(Path(pkg_file).resolve().parent / "lib")
-
-    try:
-        from src.config.constants import APP_DIR, BUNDLE_DIR
-        for root_dir in (BUNDLE_DIR, APP_DIR):
-            cand = root_dir / "llama_cpp" / "lib"
-            if cand not in candidate_dirs:
-                candidate_dirs.append(cand)
-    except Exception:
-        pass
-
-    if sys.platform == "win32":
-        ggml_names = ("ggml.dll", "libggml.dll")
-        base_names = ("ggml-base.dll", "libggml-base.dll")
-    elif sys.platform == "darwin":
-        ggml_names = ("libggml.dylib", "ggml.dylib")
-        base_names = ("libggml-base.dylib", "ggml-base.dylib")
-    else:
-        ggml_names = ("libggml.so", "ggml.so")
-        base_names = ("libggml-base.so", "ggml-base.so")
-
-    for lib_dir in candidate_dirs:
-        if not lib_dir.is_dir():
-            continue
-        ggml_path = next((lib_dir / n for n in ggml_names if (lib_dir / n).is_file()), None)
-        base_path = next((lib_dir / n for n in base_names if (lib_dir / n).is_file()), None)
-        if sys.platform not in ("win32", "darwin"):
-            if ggml_path is None:
-                ggml_path = next(iter(sorted(p for p in lib_dir.glob("libggml.so.*") if p.is_file())), None)
-            if base_path is None:
-                base_path = next(iter(sorted(p for p in lib_dir.glob("libggml-base.so.*") if p.is_file())), None)
-        if ggml_path and base_path:
-            return ggml_path, base_path
-    return None, None
-
-
-def _load_ggml_device_libs(llama_cpp_mod: Any) -> Optional[Tuple[Any, Any]]:
-    """
-    Carrega ggml e ggml-base com as assinaturas mínimas de consulta de dispositivos.
-    Retorna `(ggml, ggml_base)` ou `None` quando o binário nativo não está disponível.
-    """
-    ggml_path, ggml_base_path = _resolve_ggml_lib_paths(llama_cpp_mod)
-    if not ggml_path or not ggml_base_path:
-        return None
-
-    if hasattr(llama_cpp_mod, "llama_backend_init"):
-        try:
-            llama_cpp_mod.llama_backend_init()
-        except Exception:
-            pass
-
-    ggml = ctypes.CDLL(str(ggml_path))
-    ggml_base = ctypes.CDLL(str(ggml_base_path))
-    if not (hasattr(ggml, "ggml_backend_dev_count") and hasattr(ggml, "ggml_backend_dev_get")):
-        return None
-    if not (
-        hasattr(ggml_base, "ggml_backend_dev_name")
-        and hasattr(ggml_base, "ggml_backend_dev_description")
-        and hasattr(ggml_base, "ggml_backend_dev_type")
-        and hasattr(ggml_base, "ggml_backend_dev_memory")
-    ):
-        return None
-
-    ggml.ggml_backend_dev_count.restype = ctypes.c_size_t
-    ggml.ggml_backend_dev_get.argtypes = [ctypes.c_size_t]
-    ggml.ggml_backend_dev_get.restype = ctypes.c_void_p
-
-    ggml_base.ggml_backend_dev_name.argtypes = [ctypes.c_void_p]
-    ggml_base.ggml_backend_dev_name.restype = ctypes.c_char_p
-    ggml_base.ggml_backend_dev_description.argtypes = [ctypes.c_void_p]
-    ggml_base.ggml_backend_dev_description.restype = ctypes.c_char_p
-    ggml_base.ggml_backend_dev_type.argtypes = [ctypes.c_void_p]
-    ggml_base.ggml_backend_dev_type.restype = ctypes.c_int
-    ggml_base.ggml_backend_dev_memory.argtypes = [
-        ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_size_t),
-        ctypes.POINTER(ctypes.c_size_t),
-    ]
-    ggml_base.ggml_backend_dev_memory.restype = None
-    return ggml, ggml_base
-
-
-def _get_ggml_cpu_device_ptrs(llama_cpp_mod: Any) -> List[int]:
+def _get_ggml_cpu_device_ptrs(llama_cpp_mod: Any) -> list[int]:
     """Retorna os ponteiros nativos ggml_backend_dev_t exclusivos de CPU (dev_type == 0)."""
     try:
         libs = _load_ggml_device_libs(llama_cpp_mod)
@@ -329,7 +136,7 @@ def _get_ggml_cpu_device_ptrs(llama_cpp_mod: Any) -> List[int]:
             return []
         ggml, ggml_base = libs
         count = int(ggml.ggml_backend_dev_count())
-        cpu_ptrs: List[int] = []
+        cpu_ptrs: list[int] = []
         for i in range(count):
             dev = ggml.ggml_backend_dev_get(i)
             if dev and int(ggml_base.ggml_backend_dev_type(dev)) == _GGML_DEV_TYPE_CPU:
@@ -380,7 +187,7 @@ def _strict_cpu_devices_context(llama_cpp_mod: Any, enabled: bool = True):
             target_mod.llama_model_default_params = orig_fn
 
 
-def _filter_supported_llama_kwargs(llama_cls: Any, kwargs: Dict[str, Any]) -> Dict[str, Any]:
+def _filter_supported_llama_kwargs(llama_cls: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
     """Filtra argumentos opcionais (ex.: op_offload/offload_kqv) conforme assinatura de Llama.__init__."""
     try:
         sig = inspect.signature(llama_cls.__init__)
@@ -390,82 +197,6 @@ def _filter_supported_llama_kwargs(llama_cls: Any, kwargs: Dict[str, Any]) -> Di
         return {k: v for k, v in kwargs.items() if k in supported}
     except Exception:
         return kwargs
-
-
-_CUDA_DLL_DIRS_LOCK = threading.Lock()
-_CUDA_DLL_DIRS_REGISTERED = False
-
-
-def _register_cuda_runtime_dll_dirs() -> None:
-    """
-    Registra diretórios de DLLs do CUDA Runtime instalados via pip (nvidia/*/bin)
-    no loader do Windows antes de importar llama_cpp com backend CUDA.
-    Operação idempotente, thread-safe e 100% offline.
-    """
-    global _CUDA_DLL_DIRS_REGISTERED
-    if sys.platform != "win32" or not hasattr(os, "add_dll_directory"):
-        return
-    with _CUDA_DLL_DIRS_LOCK:
-        if _CUDA_DLL_DIRS_REGISTERED:
-            return
-        try:
-            import site
-            site_dirs: List[str] = []
-            try:
-                site_dirs.extend(site.getsitepackages())
-            except Exception:
-                pass
-            try:
-                user_site = site.getusersitepackages()
-                if user_site and user_site not in site_dirs:
-                    site_dirs.append(user_site)
-            except Exception:
-                pass
-            for base in site_dirs:
-                nvidia_root = Path(base) / "nvidia"
-                if not nvidia_root.is_dir():
-                    continue
-                for sub_dir in nvidia_root.iterdir():
-                    bin_dir = sub_dir / "bin"
-                    if bin_dir.is_dir():
-                        try:
-                            os.add_dll_directory(str(bin_dir))
-                        except Exception:
-                            pass
-            # Em builds empacotados (PyInstaller), registra também llama_cpp/lib em _internal
-            from src.config.constants import APP_DIR, BUNDLE_DIR
-            for root_dir in (BUNDLE_DIR, APP_DIR):
-                llama_lib_dir = root_dir / "llama_cpp" / "lib"
-                if llama_lib_dir.is_dir():
-                    try:
-                        os.add_dll_directory(str(llama_lib_dir))
-                    except Exception:
-                        pass
-            _CUDA_DLL_DIRS_REGISTERED = True
-        except Exception:
-            pass
-
-
-def _build_step_down_candidates(
-    initial_layers: int,
-    total_layers: Optional[int],
-) -> List[int]:
-    """
-    Constrói sequência decrescente e sem duplicatas de tentativas de offload GPU
-    terminando sempre em 0 (fallback CPU seguro).
-    """
-    if initial_layers == 0:
-        return [0]
-    candidates: List[int] = [initial_layers]
-    reference = total_layers if initial_layers == -1 else initial_layers
-    if reference and reference > 1:
-        for ratio in VLM_GPU_STEP_DOWN_RATIOS:
-            step = max(1, int(reference * ratio))
-            if step != initial_layers and step not in candidates:
-                candidates.append(step)
-    if 0 not in candidates:
-        candidates.append(0)
-    return candidates
 
 
 # ==============================================================================
@@ -540,7 +271,7 @@ class VLMSession:
         self.active_gpu_name: str = ""
 
     @staticmethod
-    def _query_ggml_devices() -> Optional[List[Dict[str, Any]]]:
+    def _query_ggml_devices() -> Optional[list[dict[str, Any]]]:
         """
         Consulta a ABI nativa da biblioteca ggml/ggml-base (Windows/Linux/macOS).
         Retorna:
@@ -561,7 +292,7 @@ class VLMSession:
             if count <= 0:
                 return None
 
-            devices: List[Dict[str, Any]] = []
+            devices: list[dict[str, Any]] = []
             gpu_idx = 0
             for i in range(count):
                 dev = ggml.ggml_backend_dev_get(i)
@@ -598,7 +329,7 @@ class VLMSession:
             return None
 
     @classmethod
-    def detect_gpu_devices(cls) -> List[Dict[str, Any]]:
+    def detect_gpu_devices(cls) -> list[dict[str, Any]]:
         """
         Enumera dispositivos de GPU reconhecidos nativamente pela biblioteca ggml
         (Vulkan, CUDA, ROCm, Metal, SYCL), retornando índice, nome, tipo e VRAM livre/total em MB.
@@ -661,9 +392,7 @@ class VLMSession:
                     return False
                 # Se ggml nativo enumerou com sucesso e não encontrou nenhuma GPU (apenas CPU), evita falso positivo
                 probed = cls._query_ggml_devices()
-                if probed is not None and len(probed) == 0:
-                    return False
-                return True
+                return not (probed is not None and len(probed) == 0)
             if hasattr(llama_cpp, "llama_print_system_info"):
                 raw_info = llama_cpp.llama_print_system_info()
                 info_str = (
@@ -681,7 +410,7 @@ class VLMSession:
             return False
 
     @classmethod
-    def get_hardware_diagnostics(cls) -> Dict[str, Any]:
+    def get_hardware_diagnostics(cls) -> dict[str, Any]:
         """
         Consolida diagnóstico completo de GPU física vs backend suportado pelo llama-cpp-python,
         selecionando automaticamente a GPU dedicada de maior VRAM quando houver múltiplas GPUs.
@@ -693,7 +422,7 @@ class VLMSession:
         ggml_devices = cls.detect_gpu_devices() if gpu_supported else []
         hw_info = detect_gpu_hardware()
 
-        selected: Optional[Dict[str, Any]] = None
+        selected: Optional[dict[str, Any]] = None
         # O llama.cpp filtra iGPUs quando ha GPUs discretas: main_gpu indexa apenas o conjunto efetivo
         discrete_devices = [d for d in ggml_devices if d.get("is_discrete")]
         effective_pool = discrete_devices if discrete_devices else ggml_devices
@@ -727,10 +456,17 @@ class VLMSession:
         )
 
         # Fallback: se Vulkan reportou 0 na VRAM mas nvidia-smi tem dados para a mesma GPU
-        if selected and vram_free_mb <= 0.0 and hw_info.get("vram_free_mb", 0.0) > 0.0:
-            if selected_name.lower() in str(hw_info.get("name", "")).lower() or str(hw_info.get("name", "")).lower() in selected_name.lower():
-                vram_free_mb = float(hw_info.get("vram_free_mb", 0.0))
-                vram_total_mb = float(hw_info.get("vram_total_mb", 0.0))
+        if (
+            selected
+            and vram_free_mb <= 0.0
+            and hw_info.get("vram_free_mb", 0.0) > 0.0
+            and (
+                selected_name.lower() in str(hw_info.get("name", "")).lower()
+                or str(hw_info.get("name", "")).lower() in selected_name.lower()
+            )
+        ):
+            vram_free_mb = float(hw_info.get("vram_free_mb", 0.0))
+            vram_total_mb = float(hw_info.get("vram_total_mb", 0.0))
 
         hardware_gpu_detected = bool(ggml_devices) or bool(hw_info.get("has_gpu"))
         binary_missing_gpu_support = (not gpu_supported) and bool(hw_info.get("has_gpu"))
@@ -755,7 +491,7 @@ class VLMSession:
         cls,
         acceleration: Optional[str] = None,
         gpu_supported: Optional[bool] = None,
-    ) -> Tuple[str, int, bool]:
+    ) -> tuple[str, int, bool]:
         """
         Resolve o modo efetivo de aceleração ('auto', 'cpu', 'gpu'),
         o valor de n_gpu_layers (-1 para GPU ou 0 para CPU) e a disponibilidade de GPU.
@@ -783,8 +519,8 @@ class VLMSession:
         mmproj_path: Optional[Union[str, Path]] = None,
         n_ctx: Optional[int] = None,
         acceleration: Optional[str] = None,
-        diagnostics: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        diagnostics: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
         """
         Calcula o plano adaptativo de alocação em GPU (n_gpu_layers, main_gpu, split_mode e
         mmproj_use_gpu) respeitando a VRAM livre real para evitar OOM em GPUs de 4–6 GB.
@@ -957,7 +693,7 @@ class VLMSession:
         mmproj_path: Optional[Union[str, Path]] = None,
         min_free_ram_mb: float = VLM_MIN_FREE_RAM_MB,
         acceleration: Optional[str] = None,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Verifica a prontidão da estação de trabalho para execução do motor VLM local.
         Retorna dicionário estruturado para consumo pela interface gráfica e pelo orquestrador.
@@ -1115,7 +851,7 @@ class VLMSession:
                     f"Falha ao instanciar handler multimodal para {self.mmproj_path}: {exc_mtmd}"
                 ) from exc_qwen
 
-    def _load_llama_with_step_down(self, plan: Dict[str, Any]) -> Tuple[Any, int]:
+    def _load_llama_with_step_down(self, plan: dict[str, Any]) -> tuple[Any, int]:
         """
         Carrega a instância Llama seguindo os degraus do plano adaptativo de VRAM.
         Em caso de falha de alocação na GPU, reduz progressivamente n_gpu_layers até CPU (0),
@@ -1129,7 +865,7 @@ class VLMSession:
         split_mode = int(plan.get("split_mode", _LLAMA_SPLIT_MODE_NONE))
         use_explicit_gpu = bool(plan.get("use_explicit_gpu_selection", False))
         n_gpu_layers = int(plan["n_gpu_layers"])
-        step_candidates: List[int] = list(
+        step_candidates: list[int] = list(
             plan.get("step_down_candidates") or ([n_gpu_layers, 0] if n_gpu_layers != 0 else [0])
         )
         threads = min(8, os.cpu_count() or 4)
@@ -1146,7 +882,7 @@ class VLMSession:
                 handler = self._build_chat_handler(False)
                 self.chat_handler = handler
 
-            llama_kwargs: Dict[str, Any] = {
+            llama_kwargs: dict[str, Any] = {
                 "model_path": str(self.model_path),
                 "chat_handler": handler,
                 "n_ctx": self.n_ctx,
@@ -1345,12 +1081,12 @@ class VLMSession:
 
     def create_chat_completion(
         self,
-        messages: List[Dict[str, Any]],
+        messages: list[dict[str, Any]],
         max_tokens: int = 512,
         temperature: Optional[float] = None,
         thinking_mode: bool = False,
         **kwargs,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Executa inferência compatível com chat_handler e create_chat_completion.
         Aplica os parâmetros de sampling configurados (sobrescrevendo defaults ocultos do handler)
@@ -1405,7 +1141,7 @@ class VLMSession:
         )
 
     @staticmethod
-    def _filter_supported_kwargs(callable_obj: Any, candidate_kwargs: Dict[str, Any]) -> Dict[str, Any]:
+    def _filter_supported_kwargs(callable_obj: Any, candidate_kwargs: dict[str, Any]) -> dict[str, Any]:
         """Filtra kwargs aceitos via inspect.signature para evitar fallback amplo por TypeError."""
         if not candidate_kwargs:
             return {}
@@ -1419,8 +1155,8 @@ class VLMSession:
         if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
             return dict(candidate_kwargs)
 
-        accepted: Dict[str, Any] = {}
-        omitted: List[str] = []
+        accepted: dict[str, Any] = {}
+        omitted: list[str] = []
         for k, v in candidate_kwargs.items():
             param = params.get(k)
             if param is not None and param.kind in (
@@ -1436,7 +1172,7 @@ class VLMSession:
             )
         return accepted
 
-    def locate_regions(self, image_rgb: Any) -> List[VlmRegion]:
+    def locate_regions(self, image_rgb: Any) -> list[VlmRegion]:
         """
         Localiza caixas delimitadoras e classifica regiões de interesse na imagem da página inteira.
         Solicita saída JSON com coordenadas normalizadas [0, 1000] agrupadas em macro-regiões
@@ -1771,9 +1507,12 @@ class LocalAIEngine:
             desired_accel = "auto"
 
         with cls._lock:
-            if cls._session_instance is not None and cls._current_model_path == str(m_path):
-                if cls._session_instance.acceleration == desired_accel:
-                    return cls._session_instance.model
+            if (
+                cls._session_instance is not None
+                and cls._current_model_path == str(m_path)
+                and cls._session_instance.acceleration == desired_accel
+            ):
+                return cls._session_instance.model
 
             cls.unload_model()
             is_real_model = m_path.stat().st_size > 10 * 1024 * 1024
@@ -1803,7 +1542,7 @@ class LocalAIEngine:
     def _build_rules_system_prompt(
         lang: str = "por",
         custom_prompt: str = "",
-        active_rules: Optional[List[str]] = None,
+        active_rules: Optional[list[str]] = None,
     ) -> str:
         """Compila o system prompt institucional com as diretrizes da CGM-Rio e instrução da tarefa."""
         lang_name, _ = get_document_language_spec(lang)
@@ -1834,7 +1573,7 @@ class LocalAIEngine:
         thinking_mode: bool = False,
         lang: str = "por",
         acceleration: Optional[str] = None,
-        active_rules: Optional[List[str]] = None,
+        active_rules: Optional[list[str]] = None,
     ) -> str:
         """
         Executa transcrição semântica aplicando as diretrizes institucionais do repositório.
@@ -1896,14 +1635,14 @@ class LocalAIEngine:
         input_path: Union[str, Path],
         output_md_path: Optional[Union[str, Path]] = None,
         custom_prompt: str = "",
-        pages: Optional[List[int]] = None,
+        pages: Optional[list[int]] = None,
         worker: Any = None,
         model_path: Optional[Union[str, Path]] = None,
         mmproj_path: Optional[Union[str, Path]] = None,
         thinking_mode: bool = False,
         lang: str = "por",
         acceleration: Optional[str] = None,
-        active_rules: Optional[List[str]] = None,
+        active_rules: Optional[list[str]] = None,
     ) -> str:
         """
         Transcreve um documento completo mantendo uma única VLMSession aberta durante todo o job.
@@ -1938,7 +1677,7 @@ class LocalAIEngine:
                 MemoryGovernor.enforce_clean_cycle()
             return ""
 
-        transcribed_sections: List[str] = []
+        transcribed_sections: list[str] = []
         lang_name, _ = get_document_language_spec(lang)
         user_task = (
             (custom_prompt or "").strip()

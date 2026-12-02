@@ -19,12 +19,12 @@ Utilitário de Escrita Atômica Resiliente a Falhas de Energia e Desligamentos A
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 Garante flush + fsync em arquivo temporário antes de os.replace atômico.
 """
-import os
 import json
-import time
-import threading
-import uuid
 import logging
+import os
+import threading
+import time
+import uuid
 import zlib
 from pathlib import Path
 from typing import Any

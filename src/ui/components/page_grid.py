@@ -21,15 +21,12 @@ Utiliza ícones vetoriais SVG e reflui colunas dinamicamente conforme a largura 
 """
 import logging
 from collections import OrderedDict
-from typing import Callable, Dict, Optional, Set, Union
-from PySide6.QtWidgets import (
-    QWidget, QScrollArea, QGridLayout, QLabel, QPushButton,
-    QVBoxLayout, QHBoxLayout, QFrame
-)
-from PySide6.QtCore import Qt, Signal, QSize, QTimer
-from PySide6.QtGui import QPixmap, QImage, QMouseEvent
+from typing import Callable, Optional, Union
 
-from src.config.settings import settings
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QImage, QMouseEvent, QPixmap
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+
 from src.ui.components.icon_provider import IconProvider
 from src.ui.theme import get_token
 
@@ -143,10 +140,10 @@ class PageGridWorkspace(QScrollArea):
         self.grid_layout.setAlignment(Qt.AlignTop | Qt.AlignLeft)
 
         self.setWidget(self.container)
-        self.cards: Dict[int, PageThumbnailCard] = {}
+        self.cards: dict[int, PageThumbnailCard] = {}
         self._current_cols: int = 4
-        self._texture_cache: "OrderedDict[int, QImage]" = OrderedDict()
-        self._resident_pages: Set[int] = set()
+        self._texture_cache: OrderedDict[int, QImage] = OrderedDict()
+        self._resident_pages: set[int] = set()
         self._thumbnail_loader: Optional[Callable[[int], Optional[Union[QPixmap, QImage]]]] = None
         self._scroll_debounce_timer = QTimer(self)
         self._scroll_debounce_timer.setSingleShot(True)
@@ -208,7 +205,7 @@ class PageGridWorkspace(QScrollArea):
             self._reflow_grid(new_cols)
         self._update_visible_textures()
 
-    def _visible_page_window(self) -> Set[int]:
+    def _visible_page_window(self) -> set[int]:
         """Retorna o conjunto de páginas na janela visível do scroll (± 3 linhas de buffer)."""
         total = len(self.cards)
         if total == 0:
@@ -282,7 +279,7 @@ class PageGridWorkspace(QScrollArea):
     def populate_pages(
         self,
         total_pages: int,
-        thumbnails: Optional[Dict[int, Union[QPixmap, QImage]]] = None,
+        thumbnails: Optional[dict[int, Union[QPixmap, QImage]]] = None,
     ) -> None:
         """Popula o grid com os cards de páginas (incremental via QTimer para docs muito longos)."""
         self.clear()

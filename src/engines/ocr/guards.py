@@ -28,7 +28,7 @@ import logging
 import re
 import unicodedata
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import Optional
 
 import numpy as np
 
@@ -58,7 +58,7 @@ class GuardResult:
     length_ratio: float = 1.0
 
 
-def truncate_repetition_loops(text: str, max_repeats: int = 4) -> Tuple[str, bool]:
+def truncate_repetition_loops(text: str, max_repeats: int = 4) -> tuple[str, bool]:
     """
     Identifica e elimina laços de repetição degenerados comuns em saídas de modelos VLM pequenos:
     - Trunca repetições consecutivas de um mesmo caractere excedentes a 12 ocorrências.
@@ -152,7 +152,7 @@ def compute_text_similarity(text_a: str, text_b: str) -> float:
 
 def validate_orphan_region_ink(
     crop_bgr: Optional[np.ndarray], min_ink_ratio: float = 0.01
-) -> Tuple[bool, float, str]:
+) -> tuple[bool, float, str]:
     """
     Verifica se uma região recortada apontada como órfã (manuscrito, carimbo)
     contém quantidade mínima de tinta física na imagem via binarização de Otsu invertida.

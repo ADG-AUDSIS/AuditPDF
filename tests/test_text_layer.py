@@ -23,16 +23,15 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
-from typing import List
 
-import pymupdf as fitz
 import numpy as np
+import pymupdf as fitz
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 # Importação defensiva para evitar circular import
-import src.engines.ocr.models
 from src.engines.ocr.models import BBox, PlacedWord
+from src.engines.ocr.pipeline import HybridOcrPipeline
 from src.engines.ocr.preprocess import PreparedPage
 from src.engines.ocr.text_layer import (
     GLYPHLESS_FONT_PATH,
@@ -41,7 +40,6 @@ from src.engines.ocr.text_layer import (
     strip_existing_invisible_ocr_text,
     write_invisible_text_layer,
 )
-from src.engines.ocr.pipeline import HybridOcrPipeline
 
 
 def calculate_iou(rect_a: fitz.Rect, rect_b: fitz.Rect) -> float:
@@ -60,7 +58,7 @@ def calculate_iou(rect_a: fitz.Rect, rect_b: fitz.Rect) -> float:
 
 def create_synthetic_raster_pdf(
     target_path: Path,
-    words: List[str] = None,
+    words: list[str] = None,
     img_w: int = 1200,
     img_h: int = 1600,
     page_w: float = 600.0,
@@ -411,7 +409,7 @@ class TestPdfaMetadataApplication:
 
         extracted_words = page.get_text("words")
         assert len(extracted_words) == 3
-        for ew, pw in zip(extracted_words, words):
+        for ew, pw in zip(extracted_words, words, strict=True):
             target_w = pw.rect_pdf[2] - pw.rect_pdf[0]
             actual_w = ew[2] - ew[0]
             coverage = actual_w / target_w

@@ -19,6 +19,7 @@ Suíte unitária dedicada à camada SQLite (`src/db/`), `system_info.py`,
 `formatters.py` e bordas de `ChunkStreamer`.
 """
 import sqlite3
+
 import pytest
 
 from src.core.chunk_streamer import ChunkStreamer
@@ -29,9 +30,9 @@ from src.db.repository import (
     get_recent_audit_logs,
     get_recent_sessions,
     get_session,
+    get_session_pages,
     record_audit_log,
     save_pages_metadata,
-    get_session_pages,
 )
 from src.db.schema import SCHEMA_VERSION, initialize_database
 from src.db.seed import BUILTIN_PROMPT_RULES, seed_database
@@ -70,12 +71,10 @@ def test_db_schema_version_seed_idempotent_and_immutability_triggers():
     assert "segredo123" not in latest["details"]
 
     # Triggers impedem UPDATE/DELETE em audit_logs
-    with pytest.raises(sqlite3.DatabaseError):
-        with db_conn.get_db_cursor() as cur:
-            cur.execute("UPDATE audit_logs SET action='TAMPER' WHERE id = ?", (latest["id"],))
-    with pytest.raises(sqlite3.DatabaseError):
-        with db_conn.get_db_cursor() as cur:
-            cur.execute("DELETE FROM audit_logs WHERE id = ?", (latest["id"],))
+    with pytest.raises(sqlite3.DatabaseError), db_conn.get_db_cursor() as cur:
+        cur.execute("UPDATE audit_logs SET action='TAMPER' WHERE id = ?", (latest["id"],))
+    with pytest.raises(sqlite3.DatabaseError), db_conn.get_db_cursor() as cur:
+        cur.execute("DELETE FROM audit_logs WHERE id = ?", (latest["id"],))
 
 
 def test_db_savepoint_nesting_and_unique_page_constraint():
@@ -158,6 +157,8 @@ def test_prompt_rules_builtin_filter_toggle_persistence_and_local_ai_forwarding(
     """
     import pymupdf as fitz
     from PySide6.QtWidgets import QMessageBox
+
+    from src.core.job_controller import JobController
     from src.db.repository import (
         compile_prompt_rules_text,
         get_active_prompt_rules,
@@ -167,7 +168,6 @@ def test_prompt_rules_builtin_filter_toggle_persistence_and_local_ai_forwarding(
     from src.ui.components.progress_modal import ProgressModal
     from src.ui.drawers.tool_options import AIOptionsWidget
     from src.ui.main_window import MainWindow
-    from src.core.job_controller import JobController
 
     initialize_database()
     seed_database()
@@ -287,9 +287,10 @@ def test_prompt_rules_builtin_filter_toggle_persistence_and_local_ai_forwarding(
 def test_background_probe_does_not_block_job_controller_and_lazy_inits(qapp):
     """run_in_background_responsive marca is_background_probe=True e __init__.py expõe símbolos lazy."""
     import time
-    from src.core.job_controller import JobController, run_in_background_responsive
+
     import src.engines.ocr as ocr_pkg
     import src.engines.providers as prov_pkg
+    from src.core.job_controller import JobController, run_in_background_responsive
 
     saw_is_running = []
 
@@ -309,6 +310,7 @@ def test_background_probe_does_not_block_job_controller_and_lazy_inits(qapp):
 def test_close_all_connections_skips_foreign_thread_without_crashing(tmp_path):
     """close_all_connections não tenta fechar conexão pertencente a outra thread diretamente."""
     import threading
+
     from src.config import constants as const_mod
 
     orig_db = const_mod.DB_PATH

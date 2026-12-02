@@ -20,15 +20,15 @@ AuditPDF - CGM-Rio.
 Utiliza ícones vetoriais SVG e padronização visual da CGM.
 """
 import html
-from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QProgressBar, QPushButton, QFrame, QSizePolicy
-)
-from PySide6.QtCore import Qt, Signal, QSize
+
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout
 
 from src.config.constants import RAM_HARD_LIMIT_MB
 from src.config.settings import settings
 from src.ui.components.icon_provider import IconProvider
 from src.ui.theme import get_theme_tokens, get_token
+
 
 class ProgressModal(QDialog):
     """Diálogo modal de progresso durante tarefas assíncronas em lotes."""

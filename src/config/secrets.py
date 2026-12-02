@@ -20,13 +20,13 @@ Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 Armazena segredos exclusivamente no Windows Credential Manager (keyring) com fallback DPAPI e variáveis de ambiente.
 Nunca expõe segredos em logs ou texto plano.
 """
-import os
-import json
 import base64
 import ctypes
+import json
 import logging
+import os
 import threading
-from typing import Optional, Dict
+from typing import Optional
 
 from src.config.constants import DATA_DIR
 from src.utils.atomic_io import write_json_atomic
@@ -38,7 +38,7 @@ DEFAULT_KEY_NAME = "external_ai_api_key"
 
 # Lock reentrante e cache em memória para sessão ativa
 _VAULT_LOCK = threading.RLock()
-_IN_MEMORY_SECRETS: Dict[str, str] = {}
+_IN_MEMORY_SECRETS: dict[str, str] = {}
 
 
 # -----------------------------------------------------------------------------
@@ -130,12 +130,12 @@ def _get_vault_file():
     return DATA_DIR / ".vault.dat"
 
 
-def _read_vault() -> Dict[str, str]:
+def _read_vault() -> dict[str, str]:
     vault_file = _get_vault_file()
     with _VAULT_LOCK:
         if vault_file.is_file():
             try:
-                with open(vault_file, "r", encoding="utf-8") as f:
+                with open(vault_file, encoding="utf-8") as f:
                     data = json.load(f)
                 if isinstance(data, dict):
                     return data
@@ -144,7 +144,7 @@ def _read_vault() -> Dict[str, str]:
         return {}
 
 
-def _write_vault(vault: Dict[str, str]) -> bool:
+def _write_vault(vault: dict[str, str]) -> bool:
     vault_file = _get_vault_file()
     with _VAULT_LOCK:
         try:

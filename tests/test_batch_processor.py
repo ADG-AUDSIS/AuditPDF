@@ -18,10 +18,11 @@
 Testes unitários automatizados para o BatchProcessor e processamento em lote das 4 ferramentas.
 Verifica ordenação natural, resolução de destinos e resiliência a erros.
 """
-import pymupdf as fitz
 from pathlib import Path
 
-from src.core.batch_processor import BatchProcessor, scan_pdf_folder, natural_sort_key
+import pymupdf as fitz
+
+from src.core.batch_processor import BatchProcessor, natural_sort_key, scan_pdf_folder
 
 
 def test_natural_sort_key():
@@ -95,6 +96,7 @@ def test_scan_pdf_folder_includes_images_and_ignores_hidden(tmp_path):
 
 def test_batch_process_single_image_ocr_and_duration_format(tmp_path, monkeypatch):
     from PIL import Image, ImageDraw
+
     from src.utils.hasher import compute_file_sha256
 
     img_path = tmp_path / "comprovante.png"

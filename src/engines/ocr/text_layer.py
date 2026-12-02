@@ -36,13 +36,14 @@ import logging
 import math
 import re
 import threading
+from datetime import UTC
 from pathlib import Path
-from typing import TYPE_CHECKING, List, Optional, Tuple
+from typing import TYPE_CHECKING, Optional
 
 import pymupdf as fitz
 
 from src.config.constants import FONTS_DIR
-from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrWord, PlacedWord
+from src.engines.ocr.models import BBox, OcrBlock, PlacedWord
 
 if TYPE_CHECKING:
     from src.engines.ocr.preprocess import PreparedPage
@@ -55,9 +56,9 @@ GLYPHLESS_FONT_PATH = FONTS_DIR / "GlyphLessFont.ttf"
 
 def map_preprocessed_bbox_to_pdf_rect(
     page: fitz.Page,
-    prep: "PreparedPage",
+    prep: PreparedPage,
     bbox: BBox,
-) -> Tuple[float, float, float, float]:
+) -> tuple[float, float, float, float]:
     """
     Converte coordenadas de uma bounding box (bbox) da imagem pré-processada
     para coordenadas de pontos tipográficos (points) no sistema de coordenadas
@@ -183,9 +184,9 @@ def map_preprocessed_bbox_to_pdf_rect(
 
 def build_placed_words(
     page: fitz.Page,
-    prep: "PreparedPage",
-    blocks: List[OcrBlock],
-) -> List[PlacedWord]:
+    prep: PreparedPage,
+    blocks: list[OcrBlock],
+) -> list[PlacedWord]:
     """
     Percorre hierarquicamente a estrutura de blocos, linhas e palavras geradas
     pelo motor de OCR (Tesseract / VLM), converte a bounding box de cada palavra
@@ -196,7 +197,7 @@ def build_placed_words(
     :param blocks: Lista de blocos `OcrBlock` contendo linhas e palavras reconhecidas.
     :return: Lista de objetos `PlacedWord` com coordenadas PDF prontas para escrita.
     """
-    placed_words: List[PlacedWord] = []
+    placed_words: list[PlacedWord] = []
     deskew_angle = float(getattr(prep, "deskew_angle_deg", 0.0) or 0.0)
     osd_rotation = int(getattr(prep, "osd_rotation_deg", 0) or 0)
 
@@ -370,7 +371,7 @@ def _resolve_cached_ocr_font(font_path: Optional[Path]) -> tuple:
 
 def write_invisible_text_layer(
     page: fitz.Page,
-    placed_words: List[PlacedWord],
+    placed_words: list[PlacedWord],
     font_path: Optional[Path] = None,
 ) -> int:
     """
@@ -554,8 +555,8 @@ def apply_pdfa2b_metadata(doc: fitz.Document, title: Optional[str] = "Documento 
         .replace("'", "&apos;")
     )
 
-    from datetime import datetime, timezone
-    now_utc = datetime.now(timezone.utc)
+    from datetime import datetime
+    now_utc = datetime.now(UTC)
     xmp_date = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     pdf_date = now_utc.strftime("D:%Y%m%d%H%M%SZ")
 

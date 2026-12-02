@@ -27,11 +27,18 @@ import difflib
 import logging
 import re
 import unicodedata
-from typing import Dict, List, Optional, Tuple
+from typing import Optional
 
-import cv2
 import numpy as np
 
+from src.engines.ocr._aligner_ink import (
+    _binarize_crop_for_bands,
+    _extract_visual_bands_from_crop,  # noqa: F401
+    _extract_visual_bands_with_mask,
+    _find_valley_split_y,
+    _measure_band_horizontal_segments,
+    _strip_thin_ruled_lines,  # noqa: F401
+)
 from src.engines.ocr.guards import evaluate_vlm_block_transcription
 from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrWord
 from src.engines.ocr.preprocess import compute_page_ink_bbox
@@ -59,7 +66,7 @@ def _create_ocr_word(
     )
 
 
-def _create_ocr_line(words: List[OcrWord], bbox: BBox, line_index: int) -> OcrLine:
+def _create_ocr_line(words: list[OcrWord], bbox: BBox, line_index: int) -> OcrLine:
     """Instancia uma OcrLine tipada."""
     return OcrLine(words=words, bbox=bbox, line_index=line_index)
 
@@ -105,7 +112,7 @@ def _token_visual_weight(token: str) -> float:
     return max(0.8, weight)
 
 
-def tokenize_vlm_text(text: str) -> List[str]:
+def tokenize_vlm_text(text: str) -> list[str]:
     """
     Higieniza e tokeniza a transcrição textual fornecida pelo VLM:
     - Remove delimitadores de cercas Markdown preservando o conteúdo útil.
@@ -119,12 +126,12 @@ def tokenize_vlm_text(text: str) -> List[str]:
 
 
 def interpolate_words_in_bbox(
-    tokens: List[str],
+    tokens: list[str],
     target_bbox: BBox,
     confidence: float = 90.0,
     line_index: int = 0,
     source: str = "vlm_interpolated",
-) -> List[OcrWord]:
+) -> list[OcrWord]:
     """
     Dada uma lista de tokens e uma caixa delimitadora (target_bbox), distribui
     horizontalmente as caixas de cada token proporcionalmente à quantidade de
@@ -167,7 +174,7 @@ def interpolate_words_in_bbox(
     unit_width = total_width / max(1e-6, total_weight)
     gap_width = space_weight * unit_width
 
-    words: List[OcrWord] = []
+    words: list[OcrWord] = []
     current_x = x0
 
     for i, tok in enumerate(tokens):
@@ -204,333 +211,6 @@ def interpolate_words_in_bbox(
     return words
 
 
-def _strip_thin_ruled_lines(thresh_raw: np.ndarray, crop_h: int, crop_w: int) -> np.ndarray:
-    """
-    Remove traços horizontais longos e finos (pautas de caderno, sublinhados e linhas de grade)
-    e bordas verticais finas, preservando integralmente hastes de letras que cruzam as pautas
-    e blocos espessos de texto ou cabeçalhos.
-    """
-    if crop_w < 60 or crop_h < 40:
-        return thresh_raw
-    raw_count = int(np.count_nonzero(thresh_raw))
-    if raw_count < 30:
-        return thresh_raw
-
-    cleaned = thresh_raw
-
-    # 1. Remoção de linhas pautadas horizontais finas (altura <= thick_h) com kernels estritamente ímpares
-    h_len = max(25, crop_w // 6) | 1
-    h_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (h_len, 1))
-    h_candidates = cv2.morphologyEx(cleaned, cv2.MORPH_OPEN, h_kernel)
-    if np.any(h_candidates):
-        thick_h = max(3, min(9, crop_h // 80)) | 1
-        v_thick_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, thick_h))
-        tall_strokes = cv2.morphologyEx(cleaned, cv2.MORPH_OPEN, v_thick_kernel)
-        if np.any(tall_strokes):
-            tall_strokes = cv2.dilate(
-                tall_strokes,
-                cv2.getStructuringElement(cv2.MORPH_RECT, (3, 1)),
-                iterations=1,
-            )
-        thin_h_lines = cv2.bitwise_and(h_candidates, cv2.bitwise_not(tall_strokes))
-        cleaned = cv2.bitwise_and(cleaned, cv2.bitwise_not(thin_h_lines))
-
-    # 2. Remoção de linhas verticais longas e finas (bordas/margens de tabela) com kernels ímpares
-    v_len = max(35, crop_h // 5) | 1
-    v_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, v_len))
-    v_candidates = cv2.morphologyEx(cleaned, cv2.MORPH_OPEN, v_kernel)
-    if np.any(v_candidates):
-        thick_w = max(3, min(9, crop_w // 80)) | 1
-        h_thick_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (thick_w, 1))
-        wide_strokes = cv2.morphologyEx(cleaned, cv2.MORPH_OPEN, h_thick_kernel)
-        if np.any(wide_strokes):
-            wide_strokes = cv2.dilate(
-                wide_strokes,
-                cv2.getStructuringElement(cv2.MORPH_RECT, (1, 3)),
-                iterations=1,
-            )
-        thin_v_lines = cv2.bitwise_and(v_candidates, cv2.bitwise_not(wide_strokes))
-        cleaned = cv2.bitwise_and(cleaned, cv2.bitwise_not(thin_v_lines))
-
-    # Fallback seguro se a filtragem remover quase toda a tinta do recorte
-    if int(np.count_nonzero(cleaned)) < max(15, int(raw_count * 0.12)):
-        return thresh_raw
-    return cleaned
-
-
-def _binarize_crop_for_bands(crop_bgr: np.ndarray) -> np.ndarray:
-    """
-    Binariza um recorte de imagem para projeção de tinta com robustez a iluminação irregular:
-    - Normaliza sombras de scanner quando detecta gradiente forte de fundo.
-    - Aplica limiar de Otsu com teto adaptativo ao brilho do papel.
-    - Remove pautas finas horizontais e bordas verticais preservando hastes de letras.
-    """
-    crop_h, crop_w = crop_bgr.shape[:2]
-    gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY) if len(crop_bgr.shape) == 3 else crop_bgr.copy()
-
-    # Normalização leve de fundo somente quando há sombra/gradiente real de scanner
-    if crop_h >= 60 and crop_w >= 60:
-        scale = 4
-        small_w = max(16, crop_w // scale)
-        small_h = max(16, crop_h // scale)
-        small = cv2.resize(gray, (small_w, small_h), interpolation=cv2.INTER_AREA)
-        k_size = max(11, min(31, min(small_h, small_w) // 4)) | 1
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_size, k_size))
-        bg_small = cv2.morphologyEx(small, cv2.MORPH_CLOSE, kernel)
-        p10, p95 = np.percentile(bg_small, [10, 95])
-        if (float(p95) - float(p10)) >= 28.0 and float(p95) >= 150.0:
-            bg = cv2.resize(bg_small, (crop_w, crop_h), interpolation=cv2.INTER_LINEAR)
-            gray = cv2.divide(gray, np.maximum(bg, 1), scale=255)
-
-    bg_med = float(np.median(gray))
-    otsu_val, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-    max_cap = 205.0 if bg_med >= 220.0 else 185.0
-    eff_thresh = min(float(otsu_val), max_cap) if otsu_val > 0 else 185.0
-    thresh_raw = (gray < eff_thresh).astype(np.uint8) * 255
-    return _strip_thin_ruled_lines(thresh_raw, crop_h, crop_w)
-
-
-def _find_valley_split_y(
-    ink_profile: np.ndarray,
-    sy: int,
-    ey: int,
-    max_valley_ratio: float = 0.40,
-) -> Optional[int]:
-    """
-    Localiza um vale real de mínima tinta no interior de uma faixa [sy, ey) para
-    subdividir linhas tocantes sem cortar letras ao meio.
-    """
-    h = ey - sy
-    if h < 12 or ink_profile is None or ey > len(ink_profile):
-        return None
-    sub = ink_profile[sy:ey].astype(np.float64)
-    if sub.size < 12:
-        return None
-    # Suavização leve de 3 linhas para evitar mínimos espúrios de 1 px
-    kernel = np.array([0.25, 0.5, 0.25], dtype=np.float64)
-    smooth = np.convolve(sub, kernel, mode="same")
-    lo = max(3, int(round(h * 0.25)))
-    hi = min(h - 3, int(round(h * 0.75)))
-    if hi <= lo:
-        return None
-    rel_min = int(np.argmin(smooth[lo:hi])) + lo
-    valley_val = float(smooth[rel_min])
-    peak_top = float(np.max(smooth[:rel_min])) if rel_min > 0 else 0.0
-    peak_bot = float(np.max(smooth[rel_min + 1 :])) if rel_min + 1 < h else 0.0
-    min_peak = min(peak_top, peak_bot)
-    if min_peak <= 0.0:
-        return None
-    if valley_val <= min_peak * max_valley_ratio:
-        return sy + rel_min
-    return None
-
-
-def _measure_band_horizontal_segments(
-    band_slice: np.ndarray,
-    crop_w: int,
-    split_gap_ratio: float = 0.14,
-) -> List[Tuple[int, int]]:
-    """
-    Mede os segmentos horizontais reais de tinta dentro de uma faixa vertical [sy:ey],
-    descartando ruídos minúsculos nas margens extremas e identificando colunas separadas.
-    Retorna lista ordenada de tuplas (cx0, cx1) em pixels do crop.
-    """
-    if band_slice is None or band_slice.size == 0 or crop_w <= 0:
-        return [(0, max(1, crop_w))]
-
-    col_ink = np.sum(band_slice > 0, axis=0)
-    active_cols = np.where(col_ink > 0)[0]
-    if active_cols.size == 0:
-        return [(0, crop_w)]
-
-    bh = max(1, int(band_slice.shape[0]))
-    min_col_gap = max(18, int(round(max(crop_w * split_gap_ratio, bh * 2.5))))
-    noise_gap = max(10, int(round(crop_w * 0.05)))
-
-    clusters: List[Tuple[int, int, int]] = []  # (start_x, end_x_excl, ink_pixels)
-    c_start = int(active_cols[0])
-    c_prev = c_start
-    c_ink = int(col_ink[c_start])
-
-    for col in active_cols[1:]:
-        col_i = int(col)
-        if col_i - c_prev > noise_gap:
-            clusters.append((c_start, c_prev + 1, c_ink))
-            c_start = col_i
-            c_ink = int(col_ink[col_i])
-        else:
-            c_ink += int(col_ink[col_i])
-        c_prev = col_i
-    clusters.append((c_start, c_prev + 1, c_ink))
-
-    total_ink = sum(c[2] for c in clusters)
-    min_cluster_ink = max(4, int(round(min(20.0, total_ink * 0.015))))
-    min_v_span = max(3, bh // 4)
-    valid: List[Tuple[int, int, int]] = []
-    for cs, ce, c_px in clusters:
-        if c_px >= min_cluster_ink:
-            valid.append((cs, ce, c_px))
-        elif (ce - cs) >= 6:
-            v_span = int(np.count_nonzero(np.any(band_slice[:, cs:ce] > 0, axis=1)))
-            if v_span >= min_v_span:
-                valid.append((cs, ce, c_px))
-    if not valid:
-        valid = clusters
-
-    segments: List[Tuple[int, int]] = []
-    seg_s, seg_e = valid[0][0], valid[0][1]
-    for cs, ce, _ in valid[1:]:
-        if cs - seg_e >= min_col_gap:
-            segments.append((seg_s, seg_e))
-            seg_s, seg_e = cs, ce
-        else:
-            seg_e = max(seg_e, ce)
-    segments.append((seg_s, seg_e))
-    return segments
-
-
-def _extract_visual_bands_with_mask(
-    crop_bgr: Optional[np.ndarray],
-    bbox: BBox,
-) -> Tuple[List[Tuple[int, int, List[Tuple[int, int]]]], int, int, Optional[np.ndarray]]:
-    """
-    Detecta faixas verticais reais de tinta em crop_bgr após normalização de fundo e
-    remoção de pautas finas, fundindo diacríticos próximos, separando linhas tocantes
-    por vale de projeção e medindo os segmentos horizontais de cada faixa.
-    Retorna (lista de (sy, ey, horizontal_segments), crop_h, crop_w, thresh_mask).
-    """
-    if crop_bgr is None or not isinstance(crop_bgr, np.ndarray) or crop_bgr.size == 0:
-        return ([], 0, 0, None)
-
-    crop_h, crop_w = crop_bgr.shape[:2]
-    if crop_h < 5 or crop_w < 5:
-        return ([], crop_h, crop_w, None)
-
-    thresh = _binarize_crop_for_bands(crop_bgr)
-
-    ink_profile = np.sum(thresh > 0, axis=1)
-    min_ink_pixels = max(1.0, min(12.0, 0.008 * crop_w))
-    has_ink = ink_profile >= min_ink_pixels
-
-    raw_bands: List[Tuple[int, int]] = []
-    in_band = False
-    start_y = 0
-    for y in range(crop_h):
-        if has_ink[y] and not in_band:
-            in_band = True
-            start_y = y
-        elif not has_ink[y] and in_band:
-            in_band = False
-            if (y - start_y) >= 3:
-                raw_bands.append((start_y, y))
-    if in_band and (crop_h - start_y) >= 3:
-        raw_bands.append((start_y, crop_h))
-
-    if not raw_bands:
-        return ([], crop_h, crop_w, thresh)
-
-    # Fusão de faixas excessivamente próximas (gap < 4 pixels)
-    merged_bands: List[Tuple[int, int]] = []
-    for band in raw_bands:
-        if not merged_bands:
-            merged_bands.append(band)
-        else:
-            prev_s, prev_e = merged_bands[-1]
-            if band[0] - prev_e < 4:
-                merged_bands[-1] = (prev_s, band[1])
-            else:
-                merged_bands.append(band)
-
-    # Fusão adaptativa de diacríticos/acentos isolados acima ou abaixo da linha principal
-    if len(merged_bands) >= 2:
-        band_hs = [ey - sy for sy, ey in merged_bands]
-        med_h = float(np.median(band_hs))
-        if med_h >= 14.0:
-            diacritic_max_h = max(6.0, med_h * 0.35)
-            diacritic_max_gap = max(5.0, med_h * 0.42)
-            changed = True
-            while changed and len(merged_bands) >= 2:
-                changed = False
-                for idx, (sy, ey) in enumerate(merged_bands):
-                    bh = ey - sy
-                    if bh >= diacritic_max_h:
-                        continue
-                    gap_above = (sy - merged_bands[idx - 1][1]) if idx > 0 else float("inf")
-                    gap_below = (merged_bands[idx + 1][0] - ey) if idx + 1 < len(merged_bands) else float("inf")
-                    # Prefere fundir com a faixa imediatamente abaixo (acentos sobre letras)
-                    if gap_below <= diacritic_max_gap and gap_below <= gap_above + 2.0:
-                        merged_bands[idx + 1] = (sy, merged_bands[idx + 1][1])
-                        merged_bands.pop(idx)
-                        changed = True
-                        break
-                    elif gap_above <= diacritic_max_gap:
-                        merged_bands[idx - 1] = (merged_bands[idx - 1][0], ey)
-                        merged_bands.pop(idx)
-                        changed = True
-                        break
-
-    # Separa faixas anomalamente altas quando há vale nítido de projeção
-    if len(merged_bands) >= 2:
-        band_hs = [ey - sy for sy, ey in merged_bands]
-        if len(merged_bands) >= 3:
-            ref_h = float(np.median(band_hs))
-            tall_mult = 1.85
-            min_tall_px = 24.0
-            valley_ratio = 0.22
-            min_ref_h = 12.0
-        else:
-            ref_h = float(min(band_hs))
-            tall_mult = 1.95
-            min_tall_px = 28.0
-            valley_ratio = 0.20
-            min_ref_h = 14.0
-        if ref_h >= min_ref_h:
-            split_bands: List[Tuple[int, int]] = []
-            for sy, ey in merged_bands:
-                if (ey - sy) >= max(min_tall_px, ref_h * tall_mult):
-                    valley_y = _find_valley_split_y(ink_profile, sy, ey, max_valley_ratio=valley_ratio)
-                    if valley_y is not None and (valley_y - sy) >= 5 and (ey - valley_y) >= 5:
-                        split_bands.append((sy, valley_y))
-                        split_bands.append((valley_y, ey))
-                        continue
-                split_bands.append((sy, ey))
-            merged_bands = split_bands
-
-    # Descarta eventuais faixas espúrias minúsculas (poeira/borda residual) mantendo linhas curtas reais
-    if len(merged_bands) >= 3:
-        band_inks = [int(np.count_nonzero(thresh[sy:ey, :])) for sy, ey in merged_bands]
-        band_hs = [ey - sy for sy, ey in merged_bands]
-        med_ink = float(np.median(band_inks))
-        med_h = float(np.median(band_hs))
-        filtered: List[Tuple[int, int]] = []
-        for (sy, ey), b_ink, b_h in zip(merged_bands, band_inks, band_hs):
-            if b_ink < max(8, int(round(med_ink * 0.03))) and b_h < max(5, int(round(med_h * 0.25))):
-                continue
-            filtered.append((sy, ey))
-        if filtered:
-            merged_bands = filtered
-
-    visual_entries: List[Tuple[int, int, List[Tuple[int, int]]]] = []
-    for sy, ey in merged_bands:
-        segs = _measure_band_horizontal_segments(thresh[sy:ey, :], crop_w)
-        visual_entries.append((sy, ey, segs))
-
-    return (visual_entries, crop_h, crop_w, thresh)
-
-
-def _extract_visual_bands_from_crop(
-    crop_bgr: Optional[np.ndarray],
-    bbox: BBox,
-) -> Tuple[List[Tuple[int, int, List[Tuple[int, int]]]], int, int]:
-    """
-    Detecta faixas verticais reais de tinta em crop_bgr após remoção de pautas finas
-    e mede os segmentos horizontais de tinta de cada faixa.
-    Retorna (lista de (sy, ey, horizontal_segments), crop_h, crop_w).
-    """
-    visual_entries, crop_h, crop_w, _ = _extract_visual_bands_with_mask(crop_bgr, bbox)
-    return (visual_entries, crop_h, crop_w)
-
-
 def _crop_rect_to_bbox(
     cx0: int,
     cy0: int,
@@ -559,10 +239,10 @@ def _crop_rect_to_bbox(
 
 
 def _place_words_in_visual_band(
-    tokens: List[str],
+    tokens: list[str],
     sy: int,
     ey: int,
-    segments: List[Tuple[int, int]],
+    segments: list[tuple[int, int]],
     thresh_mask: Optional[np.ndarray],
     crop_w: int,
     crop_h: int,
@@ -570,7 +250,7 @@ def _place_words_in_visual_band(
     line_index: int,
     confidence: float = 88.0,
     source: str = "vlm_orphan",
-) -> Tuple[List[OcrWord], BBox]:
+) -> tuple[list[OcrWord], BBox]:
     """
     Posiciona palavras dentro de uma faixa visual real utilizando os segmentos
     horizontais de tinta e, quando detectáveis, os agrupamentos reais de palavras
@@ -599,8 +279,8 @@ def _place_words_in_visual_band(
             for seg_s, seg_e in segments
         ]
         distributed = _distribute_tokens_across_bands(tokens, seg_bboxes)
-        all_words: List[OcrWord] = []
-        seg_lookup = {id(sb): seg for sb, seg in zip(seg_bboxes, segments)}
+        all_words: list[OcrWord] = []
+        seg_lookup = {id(sb): seg for sb, seg in zip(seg_bboxes, segments, strict=True)}
         for sub_toks, sb in distributed:
             seg_pair = seg_lookup.get(id(sb))
             if seg_pair is not None:
@@ -678,7 +358,7 @@ def _place_words_in_visual_band(
     # Limiar de espaço entre palavras proporcional à altura da linha
     word_gap_px = max(3, int(round(bh * 0.22)))
 
-    raw_clusters: List[Tuple[int, int, int]] = []  # (cs, ce, ink_px)
+    raw_clusters: list[tuple[int, int, int]] = []  # (cs, ce, ink_px)
     c_start = int(active_cols[0])
     c_prev = c_start
     c_ink = int(col_ink[c_start])
@@ -696,7 +376,7 @@ def _place_words_in_visual_band(
     total_seg_ink = sum(c[2] for c in raw_clusters)
     if total_seg_ink >= 30 and len(raw_clusters) > 1:
         filtered_clusters = [(cs, ce) for cs, ce, px in raw_clusters if not (px <= 2 and (ce - cs) <= 2)]
-        clusters: List[Tuple[int, int]] = filtered_clusters if filtered_clusters else [(cs, ce) for cs, ce, _ in raw_clusters]
+        clusters: list[tuple[int, int]] = filtered_clusters if filtered_clusters else [(cs, ce) for cs, ce, _ in raw_clusters]
     else:
         clusters = [(cs, ce) for cs, ce, _ in raw_clusters]
 
@@ -720,7 +400,7 @@ def _place_words_in_visual_band(
         sum_cw = sum(c_widths)
         sum_tw = sum(t_weights)
         plausible = True
-        for cw, tw in zip(c_widths, t_weights):
+        for cw, tw in zip(c_widths, t_weights, strict=True):
             c_share = cw / sum_cw
             t_share = tw / sum_tw
             ratio = max(c_share, 1e-4) / max(t_share, 1e-4)
@@ -728,8 +408,8 @@ def _place_words_in_visual_band(
                 plausible = False
                 break
         if plausible:
-            snapped_words: List[OcrWord] = []
-            for tok, (cs, ce) in zip(tokens, clusters):
+            snapped_words: list[OcrWord] = []
+            for tok, (cs, ce) in zip(tokens, clusters, strict=True):
                 wb = _crop_rect_to_bbox(cs, sy, ce, ey, crop_w, crop_h, parent_bbox, h_pad_px=1)
                 snapped_words.append(
                     _create_ocr_word(
@@ -754,7 +434,7 @@ def _place_words_in_visual_band(
             for cs, ce in clusters
         ]
         distributed = _distribute_tokens_across_bands(tokens, cluster_bboxes)
-        grouped_words: List[OcrWord] = []
+        grouped_words: list[OcrWord] = []
         for sub_toks, cb in distributed:
             grouped_words.extend(
                 interpolate_words_in_bbox(
@@ -783,12 +463,12 @@ def _place_words_in_visual_band(
 
 
 def _reconcile_visual_bands_to_count(
-    visual_entries: List[Tuple[int, int, List[Tuple[int, int]]]],
+    visual_entries: list[tuple[int, int, list[tuple[int, int]]]],
     n_lines: int,
     ink_profile: Optional[np.ndarray] = None,
     thresh_mask: Optional[np.ndarray] = None,
     crop_w: int = 0,
-) -> List[Tuple[int, int, int, int, List[Tuple[int, int]]]]:
+) -> list[tuple[int, int, int, int, list[tuple[int, int]]]]:
     """
     Reconcilia a lista de faixas visuais detectadas com a quantidade alvo n_lines:
     - Expande faixas multicoluna quando há déficit de faixas.
@@ -796,13 +476,13 @@ def _reconcile_visual_bands_to_count(
     - Subdivide a faixa mais alta no vale de mínima tinta (fallback no ponto médio),
       recalculando os limites horizontais reais de cada subfaixa quando thresh_mask está disponível.
     """
-    reconciled: List[Tuple[int, int, int, int, List[Tuple[int, int]]]] = [
+    reconciled: list[tuple[int, int, int, int, list[tuple[int, int]]]] = [
         (sy, ey, segs[0][0], segs[-1][1], segs)
         for sy, ey, segs in visual_entries
     ]
 
     if len(reconciled) < n_lines:
-        expanded: List[Tuple[int, int, int, int, List[Tuple[int, int]]]] = []
+        expanded: list[tuple[int, int, int, int, list[tuple[int, int]]]] = []
         remaining_deficit = n_lines - len(reconciled)
         for sy, ey, cx0, cx1, segs in reconciled:
             if remaining_deficit > 0 and len(segs) >= 2:
@@ -860,7 +540,7 @@ def detect_horizontal_text_bands(
     crop_bgr: Optional[np.ndarray],
     bbox: BBox,
     num_expected_lines: int,
-) -> List[BBox]:
+) -> list[BBox]:
     """
     Detecta as faixas horizontais de texto em uma região do documento:
     - Remove pautas horizontais finas e bordas antes do perfil de projeção.
@@ -874,9 +554,9 @@ def detect_horizontal_text_bands(
     x0, y0, x1, y1 = float(bbox.x0), float(bbox.y0), float(bbox.x1), float(bbox.y1)
     total_h = max(1.0, y1 - y0)
 
-    def _uniform_bands() -> List[BBox]:
+    def _uniform_bands() -> list[BBox]:
         """Divisão geométrica uniforme de fallback."""
-        bands: List[BBox] = []
+        bands: list[BBox] = []
         slot_h = total_h / n_lines
         pad = slot_h * 0.10  # 10% de padding vertical
         for k in range(n_lines):
@@ -909,9 +589,9 @@ def detect_horizontal_text_bands(
 
 
 def _distribute_tokens_across_bands(
-    tokens: List[str],
-    sub_bands: List[BBox],
-) -> List[Tuple[List[str], BBox]]:
+    tokens: list[str],
+    sub_bands: list[BBox],
+) -> list[tuple[list[str], BBox]]:
     """
     Reparte os tokens de uma linha lógica longa em k faixas visuais físicas proporcionais
     à largura real de tinta de cada faixa, preservando a ordem natural das palavras.
@@ -927,7 +607,7 @@ def _distribute_tokens_across_bands(
     tok_weights = [_token_visual_weight(t) + 0.65 for t in tokens]
     total_chars = sum(tok_weights)
 
-    assigned: List[Tuple[List[str], BBox]] = []
+    assigned: list[tuple[list[str], BBox]] = []
     tok_idx = 0
     cum_target = 0.0
     cum_chars = 0.0
@@ -944,7 +624,7 @@ def _distribute_tokens_across_bands(
             continue
 
         cum_target += (widths[b_i] / total_w) * total_chars
-        chunk: List[str] = []
+        chunk: list[str] = []
         # Garante ao menos 1 token para esta faixa e reserva ao menos 1 para cada faixa restante
         while tok_idx < len(tokens) - (remaining_bands - 1):
             w_tok = tok_weights[tok_idx]
@@ -964,7 +644,7 @@ def _align_orphan_block(
     bbox: BBox,
     vlm_text: str,
     crop_bgr: Optional[np.ndarray] = None,
-) -> List[OcrLine]:
+) -> list[OcrLine]:
     """
     Estrutura linhas e palavras para blocos órfãos (ex.: manuscritos, carimbos)
     ou blocos de baixa confiança:
@@ -993,10 +673,10 @@ def _align_orphan_block(
     ink_profile = np.sum(thresh_mask > 0, axis=1) if thresh_mask is not None else None
 
     # Cada item visual: (tokens, sy, ey, segments) ou fallback (tokens, None, None, None, line_bbox)
-    visual_assignments: List[Tuple[List[str], Optional[int], Optional[int], Optional[List[Tuple[int, int]]], Optional[BBox]]] = []
+    visual_assignments: list[tuple[list[str], Optional[int], Optional[int], Optional[list[tuple[int, int]]], Optional[BBox]]] = []
 
     if visual_entries and crop_h > 0 and crop_w > 0 and len(visual_entries) > len(raw_lines):
-        visual_rects: List[Tuple[int, int, int, int, List[Tuple[int, int]]]] = [
+        visual_rects: list[tuple[int, int, int, int, list[tuple[int, int]]]] = [
             (sy, ey, segs[0][0], segs[-1][1], segs)
             for sy, ey, segs in visual_entries
         ]
@@ -1060,7 +740,7 @@ def _align_orphan_block(
                 sub_bboxes = [visual_bboxes[-1]]
                 sub_rects = [visual_rects[-1]]
             dist = _distribute_tokens_across_bands(tokens, sub_bboxes)
-            rect_lookup = {id(sb): sr for sb, sr in zip(sub_bboxes, sub_rects)}
+            rect_lookup = {id(sb): sr for sb, sr in zip(sub_bboxes, sub_rects, strict=False)}
             for chunk_toks, sb in dist:
                 sr = rect_lookup.get(id(sb))
                 if sr is not None:
@@ -1081,7 +761,7 @@ def _align_orphan_block(
         # Sem imagem (crop_bgr=None) ou sem tinta detectável: fallback geométrico uniforme
         if bbox.height > 60.0:
             words_per_line = max(5, min(22, int(np.ceil(bbox.width / 100.0))))
-            partitioned: List[str] = []
+            partitioned: list[str] = []
             for line_str in raw_lines:
                 line_tokens = line_str.split()
                 if len(line_tokens) > int(words_per_line * 1.5):
@@ -1098,7 +778,7 @@ def _align_orphan_block(
             line_bbox = bands[idx] if idx < len(bands) else bands[-1]
             visual_assignments.append((line_str.split(), None, None, None, line_bbox))
 
-    ocr_lines: List[OcrLine] = []
+    ocr_lines: list[OcrLine] = []
     for idx, (words_tokens, sy, ey, segs, fallback_bbox) in enumerate(visual_assignments):
         line_bbox = fallback_bbox if fallback_bbox is not None else bbox
         if words_tokens:
@@ -1161,7 +841,7 @@ def layout_orphan_block_lines(
     bbox: BBox,
     vlm_text: str,
     crop_bgr: Optional[np.ndarray] = None,
-) -> List[OcrLine]:
+) -> list[OcrLine]:
     """
     Estrutura linhas e palavras para blocos órfãos (compatibilidade retroativa).
     Delega para _align_orphan_block.
@@ -1169,7 +849,7 @@ def layout_orphan_block_lines(
     return _align_orphan_block(bbox=bbox, vlm_text=vlm_text, crop_bgr=crop_bgr)
 
 
-def align_vlm_to_tesseract_block(block: OcrBlock, vlm_text: str) -> List[OcrLine]:
+def align_vlm_to_tesseract_block(block: OcrBlock, vlm_text: str) -> list[OcrLine]:
     """
     Casa a transcrição textual de alta qualidade do VLM com a geometria de palavras do Tesseract:
     - Se o bloco for órfão (sem palavras no Tesseract), delega para layout_orphan_block_lines.
@@ -1182,7 +862,7 @@ def align_vlm_to_tesseract_block(block: OcrBlock, vlm_text: str) -> List[OcrLine
         * 'delete': descarta artefatos e ruídos espúrios do Tesseract.
     - Reagrupa o resultado final por line_index em instâncias de OcrLine com BBox recalculada.
     """
-    tess_words: List[OcrWord] = list(getattr(block, "words", []))
+    tess_words: list[OcrWord] = list(getattr(block, "words", []))
 
     # Caso órfão: bloco sem palavras extraídas previamente pelo Tesseract
     if not tess_words:
@@ -1200,7 +880,7 @@ def align_vlm_to_tesseract_block(block: OcrBlock, vlm_text: str) -> List[OcrLine
     matcher = difflib.SequenceMatcher(None, norm_tess, norm_vlm, autojunk=False)
     opcodes = matcher.get_opcodes()
 
-    result_words: List[OcrWord] = []
+    result_words: list[OcrWord] = []
 
     for tag, i1, i2, j1, j2 in opcodes:
         if tag == "equal":
@@ -1236,7 +916,7 @@ def align_vlm_to_tesseract_block(block: OcrBlock, vlm_text: str) -> List[OcrLine
                             max(tw_i / sum_tw, 1e-4) / max(vw_i / sum_vw, 1e-4)
                             if (tw_i / sum_tw) >= (vw_i / sum_vw)
                             else max(vw_i / sum_vw, 1e-4) / max(tw_i / sum_tw, 1e-4)
-                            for tw_i, vw_i in zip(t_w, v_w)
+                            for tw_i, vw_i in zip(t_w, v_w, strict=True)
                         )
                         if max_div > 2.8:
                             use_union_interp = True
@@ -1274,7 +954,7 @@ def align_vlm_to_tesseract_block(block: OcrBlock, vlm_text: str) -> List[OcrLine
                         result_words.append(word)
             else:
                 # Substituição N:M (diferente quantidade de tokens)
-                lines_map: Dict[int, List[OcrWord]] = {}
+                lines_map: dict[int, list[OcrWord]] = {}
                 for tw in sub_tess:
                     l_idx = getattr(tw, "line_index", 0)
                     lines_map.setdefault(l_idx, []).append(tw)
@@ -1439,12 +1119,12 @@ def align_vlm_to_tesseract_block(block: OcrBlock, vlm_text: str) -> List[OcrLine
         return []
 
     # Reagrupamento das palavras geradas por line_index
-    grouped_lines: Dict[int, List[OcrWord]] = {}
+    grouped_lines: dict[int, list[OcrWord]] = {}
     for w in result_words:
         l_idx = getattr(w, "line_index", 0)
         grouped_lines.setdefault(l_idx, []).append(w)
 
-    reconstructed_lines: List[OcrLine] = []
+    reconstructed_lines: list[OcrLine] = []
     for l_idx in sorted(grouped_lines.keys()):
         words_in_line = grouped_lines[l_idx]
         # Ordena as palavras da linha da esquerda para a direita (x0 ascendente)
@@ -1490,7 +1170,7 @@ def validate_and_align(
     vlm_text: str,
     crop_bgr: Optional[np.ndarray] = None,
     trust_vlm: bool = False,
-) -> Tuple[bool, List[OcrLine], str]:
+) -> tuple[bool, list[OcrLine], str]:
     """
     Valida e alinha a transcrição visual com a geometria do bloco:
     - Se o bloco for órfão ou manuscrito/assinatura: valida contra vazio/ilegível/recusas,
@@ -1636,14 +1316,14 @@ def _line_to_anchor_block(line: OcrLine, block_id: int) -> OcrBlock:
 
 def _find_best_vlm_span(
     anchor: OcrBlock,
-    vlm_norms: List[str],
-    claimed: List[bool],
+    vlm_norms: list[str],
+    claimed: list[bool],
     h_img: int,
     min_sim: float = 0.72,
     allow_fuzzy_head: bool = True,
     ink_y0: float = 0.0,
     ink_y1: Optional[float] = None,
-) -> Optional[Tuple[float, int, int]]:
+) -> Optional[tuple[float, int, int]]:
     """
     Localiza a melhor fatia contígua não reivindicada [bs, be) em vlm_norms para uma
     âncora impressa do Tesseract, utilizando múltiplas sementes de início, fallback fuzzy
@@ -1667,7 +1347,7 @@ def _find_best_vlm_span(
         tok = a_norms[0]
         if len(re.sub(r"\W+", "", tok)) < 4:
             return None
-        best_single: Optional[Tuple[float, int, int]] = None
+        best_single: Optional[tuple[float, int, int]] = None
         max_dist = max(8.0, 0.35 * float(n_vlm))
         for s in range(n_vlm):
             if claimed[s] or vlm_norms[s] != tok:
@@ -1708,7 +1388,7 @@ def _find_best_vlm_span(
         return None
 
     cand_starts = sorted(cand_set, key=lambda s_idx: abs(float(s_idx) - expected_pos))
-    best_match: Optional[Tuple[float, float, int, int]] = None  # (score, sim, bs, be)
+    best_match: Optional[tuple[float, float, int, int]] = None  # (score, sim, bs, be)
 
     for s in cand_starts:
         win_limit = min(n_vlm, s + max_win_len)
@@ -1750,13 +1430,13 @@ def _find_best_vlm_span(
     return (best_match[1], best_match[2], best_match[3])
 
 
-def _reconstruct_vlm_slice_text(vlm_tokens: List[Tuple[str, str, int]], start: int, end: int) -> str:
+def _reconstruct_vlm_slice_text(vlm_tokens: list[tuple[str, str, int]], start: int, end: int) -> str:
     """Reconstrói o texto de uma fatia de tokens preservando quebras de linha originais."""
     if start >= end:
         return ""
-    lines_out: List[str] = []
+    lines_out: list[str] = []
     curr_line_idx = vlm_tokens[start][2]
-    curr_words: List[str] = []
+    curr_words: list[str] = []
     for k in range(start, end):
         raw_tok, _norm_tok, l_idx = vlm_tokens[k]
         if l_idx != curr_line_idx:
@@ -1773,10 +1453,10 @@ def _reconstruct_vlm_slice_text(vlm_tokens: List[Tuple[str, str, int]], start: i
 
 def align_full_page_vlm_with_anchors(
     page_bgr: np.ndarray,
-    tess_blocks: List[OcrBlock],
+    tess_blocks: list[OcrBlock],
     vlm_text: str,
     dpi: int = 300,
-) -> Tuple[bool, List[OcrBlock], str]:
+) -> tuple[bool, list[OcrBlock], str]:
     """
     Alinha uma transcrição VLM de página inteira (modo Preciso) preservando a geometria
     exata palavra a palavra dos blocos e linhas impressas sólidas do Tesseract (incluindo
@@ -1807,7 +1487,7 @@ def align_full_page_vlm_with_anchors(
         for cleaned_ln in (_clean_markdown_line_for_ocr(ln),)
         if cleaned_ln
     ]
-    vlm_tokens: List[Tuple[str, str, int]] = []
+    vlm_tokens: list[tuple[str, str, int]] = []
     for l_idx, ln in enumerate(vlm_lines):
         for raw_tok in ln.split():
             vlm_tokens.append((raw_tok, normalize_token_for_match(raw_tok), l_idx))
@@ -1819,8 +1499,8 @@ def align_full_page_vlm_with_anchors(
     next_block_id = max((b.block_id for b in ordered_tess), default=0) + 1
 
     # Classifica âncoras primárias (blocos/linhas >= 3 palavras) e secundárias (títulos/rótulos 1-2 palavras)
-    primary_anchors: List[OcrBlock] = []
-    secondary_anchors: List[OcrBlock] = []
+    primary_anchors: list[OcrBlock] = []
+    secondary_anchors: list[OcrBlock] = []
     for b in ordered_tess:
         if _is_solid_printed_anchor(b):
             primary_anchors.append(b)
@@ -1837,7 +1517,7 @@ def align_full_page_vlm_with_anchors(
     vlm_norms = [t[1] for t in vlm_tokens]
     n_vlm = len(vlm_norms)
     claimed = [False] * n_vlm
-    matched_pairs: List[Tuple[OcrBlock, int, int]] = []
+    matched_pairs: list[tuple[OcrBlock, int, int]] = []
     # Contabiliza âncoras sólidas antes da decomposição de primary_anchors para evitar dupla contagem em secondary_anchors
     total_solid_anchor_words = sum(
         len(getattr(a, "words", [])) for a in primary_anchors
@@ -1964,7 +1644,7 @@ def align_full_page_vlm_with_anchors(
             if ax1 > ax0 and ay1 > ay0:
                 anchor_mask[ay0:ay1, ax0:ax1] = 255
 
-    result_blocks: List[OcrBlock] = []
+    result_blocks: list[OcrBlock] = []
 
     def _emit_gap_block(gap_text: str, gap_bbox: BBox, gap_crop: Optional[np.ndarray]) -> None:
         nonlocal next_block_id
@@ -2036,7 +1716,7 @@ def align_full_page_vlm_with_anchors(
     def _infer_column_x_bounds(
         a1: Optional[OcrBlock],
         a2: Optional[OcrBlock],
-    ) -> Optional[Tuple[int, int]]:
+    ) -> Optional[tuple[int, int]]:
         """
         Infere os limites horizontais de coluna [cx0, cx1] quando as âncoras delimitadoras
         ocupam claramente a mesma metade/coluna da página (ex.: layout de 2 colunas),
@@ -2112,7 +1792,7 @@ def align_full_page_vlm_with_anchors(
 
         gy0 = 0 if prev_anchor is None else max(0, int(round(prev_anchor.bbox.y1)) + 1)
         gy1 = h_img if next_anchor is None else min(h_img, int(round(next_anchor.bbox.y0)) - 1)
-        col_x_bounds: Optional[Tuple[int, int]] = None
+        col_x_bounds: Optional[tuple[int, int]] = None
 
         # Caso de quebra de coluna (prev_anchor no fim da coluna 1 e next_anchor no topo da coluna 2)
         if prev_anchor is not None and next_anchor is not None and prev_anchor.bbox.y0 > next_anchor.bbox.y1 + 12:

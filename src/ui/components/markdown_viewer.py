@@ -20,7 +20,7 @@ AuditPDF - CGM-Rio.
 Opera 100% offline via QTextBrowser nativo do Qt6.
 """
 import re
-from typing import List, Optional
+from typing import Optional
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import (
@@ -113,7 +113,7 @@ class MarkdownDocumentViewer(QFrame):
 
         normalized = content.replace("\r\n", "\n").replace("\r", "\n")
         raw_lines = normalized.split("\n")
-        expanded_lines: List[str] = []
+        expanded_lines: list[str] = []
         in_fence = False
 
         for raw_line in raw_lines:
@@ -131,7 +131,7 @@ class MarkdownDocumentViewer(QFrame):
                 parts = re.sub(r"(?i)<br\s*/?>", "\n", raw_line).split("\n")
                 expanded_lines.extend(parts)
 
-        formatted: List[str] = []
+        formatted: list[str] = []
         in_fence = False
         total = len(expanded_lines)
 
@@ -161,9 +161,10 @@ class MarkdownDocumentViewer(QFrame):
                     and not cls._is_horizontal_rule(next_s)
                     and not cls._is_list_or_quote(next_s)
                     and not (next_s.startswith("|") or next_s.endswith("|"))
+                    and not line.endswith("  ")
+                    and not line.endswith("\\")
                 ):
-                    if not line.endswith("  ") and not line.endswith("\\"):
-                        line = line.rstrip(" \t") + "  "
+                    line = line.rstrip(" \t") + "  "
 
             formatted.append(line)
 

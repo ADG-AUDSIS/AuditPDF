@@ -20,37 +20,35 @@ Valida o novo catálogo enxuto de 4 ferramentas, integridade visual de BrandMark
 ausência de stylesheets truncadores nas gavetas e renderização estrutural com PyMuPDF.
 """
 from pathlib import Path
-import pymupdf as fitz
 
+import pymupdf as fitz
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPixmap
-from PySide6.QtWidgets import (
-    QScrollArea, QPushButton, QComboBox, QLabel, QLineEdit, QFileDialog, QMessageBox
-)
+from PySide6.QtWidgets import QComboBox, QFileDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea
 
 from main import load_stylesheet
-from src.ui.theme import load_application_fonts
 from src.config.constants import TOOLS_CATALOG
 from src.config.settings import settings
 from src.core.job_controller import JobController
 from src.db.schema import initialize_database
 from src.db.seed import seed_database
-from src.engines.pdf_structural import PDFStructuralEngine
+from src.engines.local_ai_engine import LocalAIEngine
 from src.engines.ocr.models import PageResult
 from src.engines.ocr.pipeline import HybridOcrPipeline
 from src.engines.ocr_engine import OCREngine
-from src.engines.local_ai_engine import LocalAIEngine
+from src.engines.pdf_structural import PDFStructuralEngine
+from src.ui.components.center_workspace import CenterWorkspace
 from src.ui.components.icon_provider import BrandMark
 from src.ui.components.left_sidebar import LeftSidebar
-from src.ui.components.center_workspace import CenterWorkspace
+from src.ui.components.progress_modal import ProgressModal
 from src.ui.drawers.drawer_library import DrawerLibrary, LibraryItemCard
 from src.ui.drawers.tool_options import (
-    OCROptionsWidget,
     AIOptionsWidget,
+    OCROptionsWidget,
     parse_page_selection,
 )
 from src.ui.main_window import MainWindow
-from src.ui.components.progress_modal import ProgressModal
+from src.ui.theme import load_application_fonts
 
 
 def _create_smoke_pdf(path: Path, pages_text: list[str]) -> Path:
@@ -341,7 +339,7 @@ def test_tool_output_path_selector_and_resolution(tmp_path, monkeypatch, qapp):
             monkeypatch.setattr(
                 QFileDialog,
                 "getSaveFileName",
-                lambda *args, **kwargs: (raw_path_no_ext, "Filtro (*.*)")
+                lambda *args, p=raw_path_no_ext, **kwargs: (p, "Filtro (*.*)"),
             )
             widget.btn_browse_output.click()
             qapp.processEvents()
@@ -749,6 +747,7 @@ def test_nuextract3_ui_controls_settings_migration_and_e2e_wiring(tmp_path, qapp
     - model_path e thinking_mode são propagados de ponta a ponta para OCR e Transcrição IA.
     """
     import json
+
     from src.config.settings import UserSettings
     from src.ui.components.help_modal import HelpModal
 
@@ -952,8 +951,8 @@ def test_topbar_and_institutional_footer(qapp):
     Valida a instanciação, hierarquia de widgets, sinais e atualização de RAM
     da AppTopBar e do InstitutionalFooter (Etapa 2 - Layout Bento).
     """
-    from src.ui.components.top_bar import AppTopBar
     from src.ui.components.footer import InstitutionalFooter
+    from src.ui.components.top_bar import AppTopBar
 
     # 1. Teste do InstitutionalFooter
     footer = InstitutionalFooter()
@@ -1015,6 +1014,7 @@ def test_left_sidebar_navigation_and_engine_health(qapp):
     4. Card de saúde dos motores (EngineHealthCard) e método refresh_engine_status.
     """
     from unittest.mock import patch
+
     from src.ui.components.left_sidebar import LeftSidebar
 
     sidebar = LeftSidebar()
@@ -1441,6 +1441,7 @@ def test_image_open_ocr_workflow_and_auditlog_time_unit(tmp_path, qapp, monkeypa
       sem sobrescrever a imagem original.
     """
     from PIL import Image, ImageDraw
+
     from src.db.repository import record_audit_log
     from src.utils.formatters import format_duration
     from src.utils.hasher import compute_file_sha256
@@ -1482,7 +1483,6 @@ def test_image_open_ocr_workflow_and_auditlog_time_unit(tmp_path, qapp, monkeypa
         orig_exec = ProgressModal.exec
 
         def auto_exec(modal_self):
-            w = JobController._current_worker
             t0 = QTimer(modal_self)
             t0.setSingleShot(True)
             t0.timeout.connect(modal_self.reject)

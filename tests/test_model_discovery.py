@@ -19,11 +19,11 @@ Testes unitários automatizados para o Auto-Discovery de Modelos VLM Locais.
 Verifica varredura de pasta, reconhecimento de GGUF e pareamento com projetores mmproj.
 """
 from src.engines.model_discovery import (
-    is_valid_gguf,
+    GGUF_MAGIC,
+    discover_vlm_models,
     find_matching_mmproj,
     get_model_pretty_label,
-    discover_vlm_models,
-    GGUF_MAGIC,
+    is_valid_gguf,
 )
 
 

@@ -22,6 +22,7 @@ import gc
 import os
 import shutil
 import tempfile
+
 import pytest
 
 # Isola diretórios de perfil (Windows/POSIX) e temporários antes de importar módulos do app
@@ -35,8 +36,8 @@ os.environ["TMPDIR"] = _TEST_PROFILE_DIR
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QCoreApplication, QEvent  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 
 @pytest.fixture(scope="session", autouse=True)

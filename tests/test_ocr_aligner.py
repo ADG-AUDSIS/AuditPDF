@@ -226,7 +226,7 @@ class TestOcrAlignerOrphanBlocks:
         assert lines[0].text == "Despacho favorável"
         assert lines[1].text == "Em 27/10/2026"
 
-        all_words = [w for l in lines for w in l.words]
+        all_words = [w for ln in lines for w in ln.words]
         assert len(all_words) == 4
         for w in all_words:
             assert w.source == "vlm_orphan"
@@ -249,10 +249,10 @@ class TestOcrAlignerOrphanBlocks:
         assert len(lines) == 2
         assert lines[0].text == "Linha Um"
         assert lines[1].text == "Linha Dois"
-        for l in lines:
-            assert l.bbox.x0 == 100.0
-            assert l.bbox.x1 == 500.0
-            assert all(w.source == "vlm_orphan" for w in l.words)
+        for ln in lines:
+            assert ln.bbox.x0 == 100.0
+            assert ln.bbox.x1 == 500.0
+            assert all(w.source == "vlm_orphan" for w in ln.words)
 
     def test_align_vlm_delegates_to_orphan_when_block_has_no_words(self):
         """align_vlm_to_tesseract_block delega para layout_orphan_block_lines se words=[]"""
@@ -261,7 +261,7 @@ class TestOcrAlignerOrphanBlocks:
 
         lines = align_vlm_to_tesseract_block(block, "Anotação manuscrita\nAssinatura do fiscal")
         assert len(lines) == 2
-        assert all(w.source == "vlm_orphan" for l in lines for w in l.words)
+        assert all(w.source == "vlm_orphan" for ln in lines for w in ln.words)
 
     def test_align_vlm_empty_text_returns_original_lines(self):
         """Se o VLM retornar texto vazio, preserva as linhas originais do Tesseract."""
@@ -318,7 +318,7 @@ class TestOcrAlignerOrphanBlocks:
         assert accepted is True
         assert decision == "accepted_orphan"
         assert len(lines) >= 1
-        assert any("despachado" in [w.text for w in l.words] for l in lines)
+        assert any("despachado" in [w.text for w in ln.words] for ln in lines)
 
     def test_align_orphan_block_partitions_dense_paragraphs_in_tall_box(self):
         """_align_orphan_block particiona parágrafos longos quando a caixa é alta para manter proporção."""
@@ -329,7 +329,7 @@ class TestOcrAlignerOrphanBlocks:
         lines = _align_orphan_block(block_box, text)
         assert len(lines) > 2  # Particionou o segundo parágrafo longo em múltiplas linhas
         assert lines[0].words[0].text == "Despacho"
-        assert any("comprovatoria" in [w.text for w in l.words] for l in lines)
+        assert any("comprovatoria" in [w.text for w in ln.words] for ln in lines)
 
     def test_validate_and_align_high_conf_handwritten_and_wide_page_lines(self):
         """Bloco manuscrito com conf=78% usa layout órfão completo e página larga preserva linhas extensas."""

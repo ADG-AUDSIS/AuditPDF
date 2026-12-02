@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Optional
 
 import psutil
-from PySide6.QtCore import Qt, Signal, QSize
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from src.config.constants import resolve_tesseract_cmd, get_available_vlm_models
+from src.config.constants import get_available_vlm_models, resolve_tesseract_cmd
 from src.ui.components.icon_provider import IconProvider
 from src.ui.theme import PALETA, get_token
 
@@ -240,9 +240,8 @@ class LeftSidebar(QFrame):
 
     def eventFilter(self, watched, event) -> bool:
         from PySide6.QtCore import QEvent
-        if event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
-            if watched is self.btn_library:
-                self._position_badge(self.btn_library, self.lbl_lib_badge)
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Show) and watched is self.btn_library:
+            self._position_badge(self.btn_library, self.lbl_lib_badge)
         return super().eventFilter(watched, event)
 
     def set_library_count(self, count: int) -> None:

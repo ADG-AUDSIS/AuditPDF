@@ -20,17 +20,18 @@ Cobre: Google Gemini, OpenAI (GPT), Anthropic (Claude), Ollama e integrações c
 """
 import json
 import os
-import pytest
-import numpy as np
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
-from src.engines.providers.api_provider import ExternalAPIProvider
-from src.config.settings import settings
-from src.ui.drawers.tool_options import AIOptionsWidget, OCROptionsWidget
-from src.engines.ocr.external_vlm_adapter import ExternalAPIOCRAdapter
+import numpy as np
+import pytest
+
 from src.config import secrets
-from src.config.secrets import set_api_key, get_api_key, delete_api_key
+from src.config.secrets import delete_api_key, get_api_key, set_api_key
+from src.config.settings import settings
 from src.db.schema import initialize_database
+from src.engines.ocr.external_vlm_adapter import ExternalAPIOCRAdapter
+from src.engines.providers.api_provider import ExternalAPIProvider
+from src.ui.drawers.tool_options import AIOptionsWidget, OCROptionsWidget
 
 
 @pytest.fixture
@@ -442,9 +443,9 @@ def test_prompt_rules_compilation_no_key_error(qapp):
     Valida a compilação de regras institucionais ativas sem KeyError 'instruction'.
     O banco SQLite armazena 'system_prompt' (e 'description'), nunca 'instruction'.
     """
+    from src.db.repository import get_all_prompt_rules
     from src.db.schema import initialize_database
     from src.db.seed import seed_database
-    from src.db.repository import get_all_prompt_rules
 
     initialize_database()
     seed_database()
@@ -475,17 +476,19 @@ def test_external_ai_transcription_task_success_and_audit_log(qapp, tmp_path, is
     garantindo gravação na trilha de auditoria (RNF06) com status='SUCCESS'
     e geração do arquivo Markdown final.
     """
-    import pymupdf as fitz
     import time
-    from unittest.mock import patch, MagicMock
+    from unittest.mock import MagicMock, patch
+
+    import pymupdf as fitz
     from PySide6.QtWidgets import QMessageBox
-    from src.ui.main_window import MainWindow
-    from src.ui.components.progress_modal import ProgressModal
-    from src.ui.components.external_ai_consent import ExternalAIConsentModal
+
+    from src.core.job_controller import JobController
+    from src.db.repository import get_recent_audit_logs
     from src.db.schema import initialize_database
     from src.db.seed import seed_database
-    from src.db.repository import get_recent_audit_logs
-    from src.core.job_controller import JobController
+    from src.ui.components.external_ai_consent import ExternalAIConsentModal
+    from src.ui.components.progress_modal import ProgressModal
+    from src.ui.main_window import MainWindow
 
     initialize_database()
     seed_database()
@@ -552,7 +555,7 @@ def test_external_ai_transcription_task_success_and_audit_log(qapp, tmp_path, is
 
         qapp.processEvents()
         logs = get_recent_audit_logs(limit=5)
-        api_logs = [l for l in logs if l["action"] == "EXTERNAL_AI_TRANSCRIPTION"]
+        api_logs = [log for log in logs if log["action"] == "EXTERNAL_AI_TRANSCRIPTION"]
         assert len(api_logs) > 0
         latest_log = api_logs[0]
         assert latest_log["status"] == "SUCCESS"
@@ -576,17 +579,19 @@ def test_external_ai_transcription_failure_and_audit_log_error(qapp, tmp_path, i
     Valida resiliência a falhas de rede/API externa, garantindo registro na trilha
     de auditoria com status='ERROR', emissão do sinal de erro e término sem crash.
     """
-    import pymupdf as fitz
     import time
     from unittest.mock import patch
+
+    import pymupdf as fitz
     from PySide6.QtWidgets import QMessageBox
-    from src.ui.main_window import MainWindow
-    from src.ui.components.progress_modal import ProgressModal
-    from src.ui.components.external_ai_consent import ExternalAIConsentModal
+
+    from src.core.job_controller import JobController
+    from src.db.repository import get_recent_audit_logs
     from src.db.schema import initialize_database
     from src.db.seed import seed_database
-    from src.db.repository import get_recent_audit_logs
-    from src.core.job_controller import JobController
+    from src.ui.components.external_ai_consent import ExternalAIConsentModal
+    from src.ui.components.progress_modal import ProgressModal
+    from src.ui.main_window import MainWindow
 
     initialize_database()
     seed_database()
@@ -630,7 +635,7 @@ def test_external_ai_transcription_failure_and_audit_log_error(qapp, tmp_path, i
 
         qapp.processEvents()
         logs = get_recent_audit_logs(limit=5)
-        api_logs = [l for l in logs if l["action"] == "EXTERNAL_AI_TRANSCRIPTION"]
+        api_logs = [log for log in logs if log["action"] == "EXTERNAL_AI_TRANSCRIPTION"]
         assert len(api_logs) > 0
         latest_log = api_logs[0]
         assert latest_log["status"] == "ERROR"
@@ -649,22 +654,24 @@ def test_runner_selection_fallback_when_ai_engine_omitted(qapp, tmp_path, isolat
     2. BatchProcessor.process_single_file
     3. AIOptionsWidget.reset_options
     """
-    import pymupdf as fitz
     import time
-    from unittest.mock import patch, MagicMock
     from pathlib import Path
+    from unittest.mock import MagicMock, patch
+
+    import pymupdf as fitz
     from PySide6.QtWidgets import QMessageBox
-    from src.ui.main_window import MainWindow
-    from src.ui.components.progress_modal import ProgressModal
-    from src.ui.components.external_ai_consent import ExternalAIConsentModal
-    from src.ui.drawers.tool_options import AIOptionsWidget
+
     from src.core.batch_processor import BatchProcessor
-    from src.engines.providers.api_provider import ExternalAPIProvider
-    from src.engines.local_ai_engine import LocalAIEngine
+    from src.core.job_controller import JobController
+    from src.db.repository import get_recent_audit_logs
     from src.db.schema import initialize_database
     from src.db.seed import seed_database
-    from src.db.repository import get_recent_audit_logs
-    from src.core.job_controller import JobController
+    from src.engines.local_ai_engine import LocalAIEngine
+    from src.engines.providers.api_provider import ExternalAPIProvider
+    from src.ui.components.external_ai_consent import ExternalAIConsentModal
+    from src.ui.components.progress_modal import ProgressModal
+    from src.ui.drawers.tool_options import AIOptionsWidget
+    from src.ui.main_window import MainWindow
 
     initialize_database()
     seed_database()
@@ -731,7 +738,7 @@ def test_runner_selection_fallback_when_ai_engine_omitted(qapp, tmp_path, isolat
                 })
 
             logs = get_recent_audit_logs(limit=3)
-            api_logs = [l for l in logs if l["action"] == "EXTERNAL_AI_TRANSCRIPTION"]
+            api_logs = [log for log in logs if log["action"] == "EXTERNAL_AI_TRANSCRIPTION"]
             assert len(api_logs) > 0
             assert api_logs[0]["status"] == "SUCCESS"
         finally:
@@ -991,8 +998,9 @@ def test_gemini_auto_detect_and_fallback_on_deprecated_model(unlocked_offline_mo
 def test_settings_workspace_detect_models_button(qapp, isolated_secrets, unlocked_offline_mode):
     """Valida que SettingsWorkspace._detect_api_models popula o combo e salva em settings."""
     from PySide6.QtWidgets import QMessageBox
-    from src.ui.components.settings_workspace import SettingsWorkspace
+
     from src.ui.components.external_ai_consent import ExternalAIConsentModal
+    from src.ui.components.settings_workspace import SettingsWorkspace
 
     initialize_database()
     orig_model = settings.api_model_name
@@ -1265,6 +1273,7 @@ def test_secrets_isolated_per_provider_and_consent_tracks_targets(
 ):
     """Valida isolamento de chaves por provedor e rastreamento de consentimento por destino."""
     from PySide6.QtWidgets import QDialog
+
     from src.ui.components import external_ai_consent
 
     set_api_key("only-gemini-secret", "api_key_gemini")

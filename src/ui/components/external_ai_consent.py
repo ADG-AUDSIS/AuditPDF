@@ -22,13 +22,11 @@ Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 import html
 import logging
 import threading
-from typing import Optional, Set
+from typing import Optional
 from urllib.parse import urlparse
 
-from PySide6.QtWidgets import (
-    QApplication, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QCheckBox
-)
 from PySide6.QtCore import Qt, QThread
+from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from src.ui.components.icon_provider import IconProvider
 from src.ui.theme import PALETA
@@ -37,7 +35,7 @@ logger = logging.getLogger("AuditPDF.AIConsent")
 
 # Lock e rastreamento em memória dos destinos (url|provedor|modelo) consentidos na sessão ativa
 _CONSENT_LOCK = threading.RLock()
-_SESSION_CONSENTED_TARGETS: Set[str] = set()
+_SESSION_CONSENTED_TARGETS: set[str] = set()
 
 
 def _normalize_target_key(

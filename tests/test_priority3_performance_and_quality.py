@@ -26,9 +26,6 @@ Testes de regressão dedicados para as otimizações e limpezas da Prioridade 3:
 """
 from unittest.mock import patch
 
-import cv2
-import numpy as np
-import pymupdf as fitz
 from PIL import Image
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPixmap
@@ -152,6 +149,7 @@ def test_text_layer_font_cache_and_memory_governor_handle(tmp_path):
     """_resolve_cached_ocr_font usa fonte real, invalida por mtime e MemoryGovernor reutiliza psutil.Process."""
     import os
     import shutil
+
     from src.config.constants import GLYPHLESS_FONT_PATH
 
     _FONT_RESOLUTION_CACHE.clear()

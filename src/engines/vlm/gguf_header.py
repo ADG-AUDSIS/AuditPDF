@@ -21,7 +21,7 @@ Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 import os
 import struct
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import Any, Optional, Union
 
 _GGUF_TYPE_UINT8 = 0
 _GGUF_TYPE_INT8 = 1
@@ -37,7 +37,7 @@ _GGUF_TYPE_UINT64 = 10
 _GGUF_TYPE_INT64 = 11
 _GGUF_TYPE_FLOAT64 = 12
 
-_GGUF_SCALAR_SIZES: Dict[int, int] = {
+_GGUF_SCALAR_SIZES: dict[int, int] = {
     _GGUF_TYPE_UINT8: 1,
     _GGUF_TYPE_INT8: 1,
     _GGUF_TYPE_BOOL: 1,
@@ -74,10 +74,7 @@ def _skip_gguf_value(fh: Any, val_type: int) -> bool:
         if elem_scalar_sz is not None:
             fh.seek(elem_scalar_sz * arr_len, os.SEEK_CUR)
             return True
-        for _ in range(arr_len):
-            if not _skip_gguf_value(fh, elem_type):
-                return False
-        return True
+        return all(_skip_gguf_value(fh, elem_type) for _ in range(arr_len))
     return False
 
 

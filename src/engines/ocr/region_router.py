@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import List, Optional, Tuple, Union
+from typing import Optional, Union
 
 import numpy as np
 
@@ -48,7 +48,7 @@ def should_route_block_to_vlm(
     block_conf_threshold: float = ROUTER_BLOCK_CONF,
     low_word_conf_threshold: float = ROUTER_LOW_WORD_CONF,
     low_word_ratio_threshold: float = ROUTER_LOW_WORD_RATIO,
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """
     Decide de forma determinística se um bloco textual deve ser submetido à
     revisão e transcrição pelo modelo VLM local.
@@ -151,15 +151,15 @@ def _is_absorbable_by_handwriting(block: OcrBlock) -> bool:
 
 
 def select_blocks_for_vlm(
-    blocks: List[OcrBlock],
+    blocks: list[OcrBlock],
     mode: Union[OcrMode, str] = OcrMode.HYBRID,
-) -> List[OcrBlock]:
+) -> list[OcrBlock]:
     """
     Filtra e seleciona a lista de blocos elegíveis para transcrição multimodal via VLM.
     Evita enviar blocos impressos de alta confiança (mean_confidence >= 80.0 e >= 10 palavras
     com confidence >= 85.0) cujo único ruído sejam tokens isolados na margem extrema.
     """
-    selected: List[OcrBlock] = []
+    selected: list[OcrBlock] = []
     for b in blocks:
         routed, reason = should_route_block_to_vlm(b, mode)
         b.routed_to_vlm = routed
@@ -170,13 +170,13 @@ def select_blocks_for_vlm(
 
 
 def merge_vlm_regions_with_tesseract_blocks(
-    tess_blocks: List[OcrBlock],
-    vlm_regions: List[VlmRegion],
+    tess_blocks: list[OcrBlock],
+    vlm_regions: list[VlmRegion],
     page_bgr: np.ndarray,
     iou_orphan_threshold: float = 0.30,
     min_ink_ratio: float = 0.01,
     mode: Union[OcrMode, str] = OcrMode.HYBRID,
-) -> List[OcrBlock]:
+) -> list[OcrBlock]:
     """
     Funde regiões visuais identificadas pelo modelo VLM com os blocos geométricos
     extraídos previamente pelo Tesseract 5:
@@ -189,7 +189,7 @@ def merge_vlm_regions_with_tesseract_blocks(
     4. Reordena todos os blocos na ordem natural de leitura e anota decisões de roteamento.
     """
     mode_val = OcrMode(mode.strip().lower()) if isinstance(mode, str) else mode
-    merged_blocks: List[OcrBlock] = list(tess_blocks)
+    merged_blocks: list[OcrBlock] = list(tess_blocks)
 
     if mode_val == OcrMode.FAST or not vlm_regions:
         ordered_blocks = sort_blocks_reading_order(merged_blocks)

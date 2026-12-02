@@ -26,7 +26,6 @@ import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 # Importação defensiva para evitar circular import
-import src.engines.ocr.models
 from src.engines.local_ai_engine import VLMSession
 
 

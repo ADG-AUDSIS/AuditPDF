@@ -20,20 +20,34 @@ Escopo oficial: OCR Híbrido, AuditNER & LGPD e Transcrição com IA.
 AuditPDF - CGM-Rio.
 """
 from pathlib import Path
-from typing import Dict, Any, List, Tuple, Optional
+from typing import Any, Optional
+
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox, QCheckBox,
-    QTextEdit, QRadioButton, QFrame, QLineEdit, QPushButton, QFileDialog,
-    QButtonGroup, QMessageBox, QSizePolicy
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QRadioButton,
+    QSizePolicy,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtCore import Qt, QSize, Signal
 
 from src.config.constants import (
     get_available_vlm_models,
     get_model_display_name,
 )
-from src.config.settings import settings
 from src.config.secrets import get_api_key
+from src.config.settings import settings
+from src.db.repository import get_all_prompt_rules, toggle_prompt_rule
 from src.engines.providers.api_provider import (
     DEFAULT_ENDPOINTS,
     DEFAULT_MODELS,
@@ -44,14 +58,13 @@ from src.engines.providers.api_provider import (
 from src.ui.components.external_ai_consent import ExternalAIConsentModal
 from src.ui.components.icon_provider import IconProvider
 from src.ui.theme import get_token
-from src.db.repository import get_all_prompt_rules, toggle_prompt_rule
 
 
 class SegmentedButtonGroup(QFrame):
     """Controle segmentado estilo Bento conforme Image 1 e protótipo."""
     selection_changed = Signal(str)
 
-    def __init__(self, options: List[Tuple[str, str]], active_key: str = "", parent: Optional[QWidget] = None):
+    def __init__(self, options: list[tuple[str, str]], active_key: str = "", parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setObjectName("SegmentedControl")
         self.setProperty("class", "segmented-control")
@@ -59,7 +72,7 @@ class SegmentedButtonGroup(QFrame):
         layout.setContentsMargins(3, 3, 3, 3)
         layout.setSpacing(3)
 
-        self._buttons: Dict[str, QPushButton] = {}
+        self._buttons: dict[str, QPushButton] = {}
         self._button_group = QButtonGroup(self)
         self._button_group.setExclusive(True)
 
@@ -165,7 +178,7 @@ def parse_page_selection(
 
 class BaseToolOptionsWidget(QWidget):
     """Classe base para os formulários de opções de cada ferramenta."""
-    def get_options(self) -> Dict[str, Any]:
+    def get_options(self) -> dict[str, Any]:
         return {}
 
     def reset_options(self) -> None:
@@ -180,12 +193,12 @@ class BaseToolOptionsWidget(QWidget):
         self,
         combo_model: QComboBox,
         selected_model: str,
-        detected_models: Optional[List[str]] = None,
+        detected_models: Optional[list[str]] = None,
     ) -> None:
         """Popula combo editável de modelos externos preservando seleção atual."""
         combo_model.blockSignals(True)
         combo_model.clear()
-        seen: List[str] = []
+        seen: list[str] = []
         for m in ([selected_model] + list(detected_models or [])):
             clean_m = (m or "").strip()
             if clean_m and clean_m not in seen:
@@ -204,7 +217,7 @@ class BaseToolOptionsWidget(QWidget):
         api_layout: QVBoxLayout,
         label_html: str,
         saved_prov: str,
-    ) -> Tuple[QComboBox, QLineEdit, QPushButton]:
+    ) -> tuple[QComboBox, QLineEdit, QPushButton]:
         """Cria linha com combo editável de modelos + botão de auto-detecção via API."""
         row = QHBoxLayout()
         row.setSpacing(4)
@@ -286,7 +299,7 @@ class BaseToolOptionsWidget(QWidget):
             prov, best, detected = res_tuple
             if best and detected:
                 self._populate_model_combo(combo_model, best, detected)
-                skipped_list = [k for k in prov.skipped_models.keys() if k.lower() != best.lower()]
+                skipped_list = [k for k in prov.skipped_models if k.lower() != best.lower()]
                 if skipped_list:
                     skipped_names = ", ".join(skipped_list[:4])
                     QMessageBox.information(
@@ -296,7 +309,7 @@ class BaseToolOptionsWidget(QWidget):
                         f"Ignorados por quota/alta demanda: {skipped_names}",
                     )
             elif detected:
-                skipped_lower = {k.lower() for k in prov.skipped_models.keys()}
+                skipped_lower = {k.lower() for k in prov.skipped_models}
                 non_skipped = [m for m in detected if m.lower() not in skipped_lower]
                 fallback_model = (
                     (non_skipped[0] if non_skipped else None)
@@ -324,11 +337,11 @@ class BaseToolOptionsWidget(QWidget):
         self,
         parent_layout: QVBoxLayout,
         object_name: str,
-        margins: Tuple[int, int, int, int],
+        margins: tuple[int, int, int, int],
         provider_label: str,
         model_label: str,
         privacy_html: str,
-    ) -> Tuple[QWidget, QComboBox, QComboBox, QLineEdit, QPushButton, QLineEdit, QLabel]:
+    ) -> tuple[QWidget, QComboBox, QComboBox, QLineEdit, QPushButton, QLineEdit, QLabel]:
         """Constrói o container compartilhado de provedor, modelo remoto, chave e aviso."""
         box = QWidget(self)
         box.setObjectName(object_name)
@@ -805,7 +818,7 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         if hasattr(self, "chk_thinking"):
             self.chk_thinking.setEnabled(not is_fast)
 
-    def get_options(self) -> Dict[str, Any]:
+    def get_options(self) -> dict[str, Any]:
         mode_val = self.seg_mode.get_active() or "hybrid"
         lang_val = self.combo_lang.currentData() or ("eng" if self.combo_lang.currentIndex() == 1 else "por")
         if hasattr(self, "combo_accel") and self.combo_accel.isVisible():
@@ -928,7 +941,7 @@ class NEROptionsWidget(BaseToolOptionsWidget):
         self.chk_redact_pdf.setChecked(False)
         layout.addWidget(self.chk_redact_pdf)
 
-    def get_options(self) -> Dict[str, Any]:
+    def get_options(self) -> dict[str, Any]:
         return {
             "scan_cpf": self.chk_cpf.isChecked(),
             "scan_cnpj": self.chk_cnpj.isChecked(),
@@ -1096,7 +1109,7 @@ class AIOptionsWidget(BaseToolOptionsWidget):
             getattr(self, "txt_tool_api_key", None),
         )
 
-    def get_options(self) -> Dict[str, Any]:
+    def get_options(self) -> dict[str, Any]:
         active_codes = [c for c, chk in self.rule_checkboxes.items() if chk.isChecked()]
         scope_val = self.combo_page_scope.currentData() or "all"
         model_val = self.combo_model.currentData() or settings.selected_model_path

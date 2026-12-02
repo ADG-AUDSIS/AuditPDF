@@ -30,9 +30,9 @@ import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import pymupdf as fitz
 import numpy as np
 import openpyxl
+import pymupdf as fitz
 import pytest
 from PIL import Image
 
@@ -273,14 +273,17 @@ def test_external_api_provider_offline_lock_url_validation_and_bounded_read(monk
     oversized_resp.status = 200
     oversized_resp.read.return_value = b"x" * (MAX_RESPONSE_BYTES + 1)
     oversized_resp.__enter__.return_value = oversized_resp
-    with patch("urllib.request.urlopen", return_value=oversized_resp):
-        with pytest.raises(ValueError, match="excedeu o limite"):
-            prov.list_available_models()
+    with (
+        patch("urllib.request.urlopen", return_value=oversized_resp),
+        pytest.raises(ValueError, match="excedeu o limite"),
+    ):
+        prov.list_available_models()
 
 
 def test_cross_provider_key_isolation_and_consent_enforcement(qapp, isolated_secrets, monkeypatch):
     """Garante isolamento de chaves entre provedores, sem escrita em get_options() e revogação de consentimento."""
     from PySide6.QtWidgets import QMessageBox
+
     from src.ui.components import external_ai_consent
     from src.ui.components.settings_workspace import SettingsWorkspace
 

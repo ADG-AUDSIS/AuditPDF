@@ -21,9 +21,9 @@ Design System Institucional e Arquitetura Bento (100% Offline).
 """
 import logging
 from pathlib import Path
-from typing import List, Optional, Tuple, Union
+from typing import Optional, Union
 
-from PySide6.QtCore import Qt, Signal, QSize, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QFontMetrics, QImage, QPixmap
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -565,9 +565,9 @@ class CenterWorkspace(QWidget):
     def set_a4_page(
         self,
         pixmap: Union[QPixmap, QImage],
-        entities: Optional[List[NEREntity]] = None,
-        words: Optional[List[dict]] = None,
-        page_size_pt: Optional[Tuple[float, float]] = None,
+        entities: Optional[list[NEREntity]] = None,
+        words: Optional[list[dict]] = None,
+        page_size_pt: Optional[tuple[float, float]] = None,
     ) -> None:
         """Renderiza a folha na prancha A4 e atualiza o badge de texto pesquisável."""
         try:

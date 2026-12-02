@@ -18,15 +18,15 @@
 Ponto de Entrada Principal (Entry Point) do AuditPDF.
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
-import sys
 import logging
+import sys
 import traceback
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-
 from typing import Optional
-from PySide6.QtWidgets import QApplication, QMessageBox
+
 from PySide6.QtCore import QThread
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from src.config.constants import (
     APP_NAME,
@@ -39,9 +39,9 @@ from src.config.constants import (
 from src.core.single_instance import SingleInstanceGuard
 from src.db.schema import initialize_database
 from src.db.seed import seed_database
-from src.ui.main_window import MainWindow
 from src.ui.components.icon_provider import IconProvider
-from src.ui.theme import load_application_fonts, get_theme_stylesheet
+from src.ui.main_window import MainWindow
+from src.ui.theme import get_theme_stylesheet, load_application_fonts
 
 # Configuração de Logs Locais com rotação (RNF01 / RNF06 - sem telemetria externa)
 LOG_FILE = LOGS_DIR / "auditpdf.log"
@@ -81,7 +81,8 @@ def excepthook(exc_type, exc_value, exc_traceback):
     try:
         from src.engines.providers.api_provider import sanitize_error_message
     except Exception:
-        sanitize_error_message = lambda msg, secret="": str(msg or "")
+        def sanitize_error_message(msg, secret=""):
+            return str(msg or "")
 
     raw_tb = "".join(traceback.format_exception(exc_type, exc_value, exc_traceback))
     safe_tb = sanitize_error_message(raw_tb)

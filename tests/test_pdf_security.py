@@ -18,11 +18,11 @@
 Testes automatizados de validação estrutural de PDFs e segurança de acesso.
 Cobre detecção de senhas, permissões, documentos corrompidos e renderização de miniaturas.
 """
-import pytest
 import pymupdf as fitz
+import pytest
 from PySide6.QtGui import QImage
 
-from src.engines.pdf_structural import PDFStructuralEngine, PdfAccessStatus
+from src.engines.pdf_structural import PdfAccessStatus, PDFStructuralEngine
 
 
 def test_pdf_access_normal_document(tmp_path):
@@ -105,8 +105,8 @@ def test_render_thumbnail_from_doc(tmp_path):
 
 def test_clamp_safe_dpi_protects_giant_page_against_decompression_bomb():
     """Página gigante (5000x5000 pt) deve ter DPI reduzido proporcionalmente por clamp_safe_dpi."""
-    from src.engines.ocr.preprocess import clamp_safe_dpi, prepare_page
     from src.config.constants import MAX_RENDER_PIXELS
+    from src.engines.ocr.preprocess import clamp_safe_dpi, prepare_page
 
     giant_rect = fitz.Rect(0, 0, 5000, 5000)
     safe_dpi = clamp_safe_dpi(giant_rect, requested_dpi=300, max_pixels=MAX_RENDER_PIXELS)
@@ -129,6 +129,7 @@ def test_clamp_safe_dpi_protects_giant_page_against_decompression_bomb():
 def test_history_dialog_escapes_html_injection(qapp, monkeypatch):
     """Garante que caracteres <script> em registros de auditoria são escapados no QMessageBox."""
     from PySide6.QtWidgets import QMessageBox
+
     from src.ui.main_window import MainWindow
 
     captured_html = []

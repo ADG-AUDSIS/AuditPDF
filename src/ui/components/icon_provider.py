@@ -19,14 +19,14 @@ Provedor Centralizado de Ícones SVG e Assets de Identidade Visual.
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 Elimina emojis e renderiza vetores SVG em alta fidelidade com cache de memória (RNF03).
 """
-from typing import Dict, Tuple, Optional
+from typing import Optional
 
-from PySide6.QtCore import Qt, QSize, QByteArray, QRectF
-from PySide6.QtGui import QIcon, QPixmap, QPainter, QGuiApplication
+from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
+from PySide6.QtGui import QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QSizePolicy
+from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from src.config.constants import ICONS_DIR, BRANDING_DIR
+from src.config.constants import BRANDING_DIR, ICONS_DIR
 from src.ui.theme import PALETA
 
 __all__ = ["IconProvider", "BrandMark"]
@@ -39,7 +39,7 @@ _FALLBACK_DIAMOND_SVG = (
     f'<path d="M50 10 L90 50 L50 50 Z" fill="{PALETA["laranja"]}"/>'
     f'<path d="M10 50 L30 30 L50 50 Z" fill="{PALETA["verde"]}"/>'
     "</svg>"
-).encode("utf-8")
+).encode()
 
 
 def _load_diamond_svg_bytes() -> bytes:
@@ -93,8 +93,8 @@ class BrandMark(QWidget):
 
 class IconProvider:
     """Gerenciador com cache para renderização vetorial de ícones e brasão CGM."""
-    _icon_cache: Dict[Tuple[str, str, int, float], QIcon] = {}
-    _pixmap_cache: Dict[Tuple[str, str, int, float], QPixmap] = {}
+    _icon_cache: dict[tuple[str, str, int, float], QIcon] = {}
+    _pixmap_cache: dict[tuple[str, str, int, float], QPixmap] = {}
 
     @classmethod
     def get_pixmap(cls, name: str, color: Optional[str] = None, size: int = 24) -> QPixmap:

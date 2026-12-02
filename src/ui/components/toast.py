@@ -19,13 +19,14 @@ Toast notification flutuante para alertas de sucesso, avisos e ações rápidas.
 AuditPDF - CGM-Rio.
 """
 import logging
-from typing import Optional, Callable
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton
+from typing import Callable, Optional
+
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton
 
 from src.config.settings import settings
 from src.ui.components.icon_provider import IconProvider
-from src.ui.theme import DESIGN_TOKENS, DARK_DESIGN_TOKENS
+from src.ui.theme import DARK_DESIGN_TOKENS, DESIGN_TOKENS
 
 logger = logging.getLogger("AuditPDF.Toast")
 

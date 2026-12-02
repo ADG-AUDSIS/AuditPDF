@@ -185,7 +185,7 @@ def test_atomic_io_concurrent_writes_no_collision(tmp_path):
 
     def writer(i: int):
         for j in range(15):
-            write_bytes_atomic(target, f'{{"thread": {i}, "iter": {j}}}'.encode("utf-8"))
+            write_bytes_atomic(target, f'{{"thread": {i}, "iter": {j}}}'.encode())
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
         futs = [ex.submit(writer, i) for i in range(6)]
@@ -303,6 +303,7 @@ def test_image_helpers_handle_grayscale_grayalpha_and_cmyk(qapp):
 def test_local_provider_transcribe_page_forwards_prompt_and_explicit_false_thinking(monkeypatch):
     """LocalAIProvider.transcribe_page repassa prompt/regras e respeita thinking_mode=False explícito."""
     import io
+
     from PIL import Image
 
     captured = {}

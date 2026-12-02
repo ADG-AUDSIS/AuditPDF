@@ -20,16 +20,24 @@ AuditPDF - CGM-Rio.
 Design alinhado ao protótipo Bento Modular com botão de voltar, opções, pasta de destino e rodapé com cancelar e executar.
 """
 from typing import Optional
+
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QScrollArea, QFrame, QLineEdit, QFileDialog
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtCore import Qt, Signal, QSize
 
 from src.config.constants import TOOLS_CATALOG
 from src.config.settings import settings
-from src.ui.drawers.tool_options import create_tool_options_widget, BaseToolOptionsWidget
 from src.ui.components.icon_provider import IconProvider
+from src.ui.drawers.tool_options import BaseToolOptionsWidget, create_tool_options_widget
 from src.ui.theme import get_token
 
 

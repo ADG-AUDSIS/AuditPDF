@@ -21,11 +21,9 @@ Exibe histórico de processos abertos em painel retrátil com opções de voltar
 """
 from pathlib import Path
 from typing import Optional
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QScrollArea, QFrame, QSizePolicy
-)
-from PySide6.QtCore import Qt, Signal, QSize
+
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from src.config.settings import settings
 from src.ui.components.icon_provider import IconProvider

@@ -29,17 +29,15 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Dict, Any, List, Optional, Tuple
-
-import psutil
+from typing import Any, Optional
 
 logger = logging.getLogger("AuditPDF.SystemInfo")
 
 _GPU_CACHE_LOCK = threading.Lock()
-_GPU_HARDWARE_CACHE: Optional[Dict[str, Any]] = None
+_GPU_HARDWARE_CACHE: Optional[dict[str, Any]] = None
 _GPU_CACHE_TS: float = 0.0
 _GPU_CACHE_TTL_SEC: float = 15.0
-_VIRTUAL_ADAPTER_TOKENS: Tuple[str, ...] = (
+_VIRTUAL_ADAPTER_TOKENS: tuple[str, ...] = (
     "microsoft basic",
     "remote display",
     "virtual display",
@@ -47,7 +45,7 @@ _VIRTUAL_ADAPTER_TOKENS: Tuple[str, ...] = (
     "llvmpipe",
     "software rasterizer",
 )
-_GPU_VENDOR_RULES: Tuple[Tuple[str, Tuple[str, ...], Tuple[str, ...]], ...] = (
+_GPU_VENDOR_RULES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("nvidia", ("nvidia", "geforce", "quadro", "tesla", "rtx", "gtx"), ()),
     ("amd", ("amd", "radeon", "ati"), ("rx ", "pro ", "firepro", "instinct", "vega", "navi")),
     ("intel", ("intel",), ("arc",)),
@@ -55,7 +53,7 @@ _GPU_VENDOR_RULES: Tuple[Tuple[str, Tuple[str, ...], Tuple[str, ...]], ...] = (
 )
 
 
-def _subprocess_no_window_kwargs() -> Dict[str, Any]:
+def _subprocess_no_window_kwargs() -> dict[str, Any]:
     """Retorna flags para ocultar janela de console em subprocessos no Windows."""
     if sys.platform == "win32":
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
@@ -69,7 +67,7 @@ def is_vulkan_runtime_present() -> bool:
     (vulkan-1.dll no Windows, libvulkan.so.1 no Linux ou libMoltenVK/libvulkan no macOS).
     """
     if sys.platform == "win32":
-        sys_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+        sys_root = Path(os.environ.get("SYSTEMROOT", r"C:\Windows"))
         for subdir in ("System32", "SysWOW64"):
             if (sys_root / subdir / "vulkan-1.dll").is_file():
                 return True
@@ -89,7 +87,7 @@ def is_vulkan_runtime_present() -> bool:
     return False
 
 
-def _classify_gpu_adapter(name: str) -> Optional[Tuple[str, bool]]:
+def _classify_gpu_adapter(name: str) -> Optional[tuple[str, bool]]:
     """
     Classifica o fabricante e se o adaptador é dedicado (discrete) a partir do nome.
     Retorna None para adaptadores virtuais/software sem aceleração real.
@@ -124,11 +122,11 @@ def _classify_gpu_adapter(name: str) -> Optional[Tuple[str, bool]]:
     return "other", False
 
 
-def _probe_nvidia_smi() -> List[Dict[str, Any]]:
+def _probe_nvidia_smi() -> list[dict[str, Any]]:
     """Consulta GPUs NVIDIA via nvidia-smi sem realizar conexões de rede."""
     nvidia_smi = shutil.which("nvidia-smi")
     if not nvidia_smi and sys.platform == "win32":
-        fallback = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvidia-smi.exe"
+        fallback = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "nvidia-smi.exe"
         if fallback.is_file():
             nvidia_smi = str(fallback)
     if not nvidia_smi:
@@ -150,7 +148,7 @@ def _probe_nvidia_smi() -> List[Dict[str, Any]]:
         if proc.returncode != 0 or not proc.stdout.strip():
             return []
 
-        gpus: List[Dict[str, Any]] = []
+        gpus: list[dict[str, Any]] = []
         for raw_line in proc.stdout.strip().splitlines():
             parts = [p.strip() for p in raw_line.split(",")]
             if len(parts) < 4:
@@ -181,7 +179,7 @@ def _probe_nvidia_smi() -> List[Dict[str, Any]]:
         return []
 
 
-def _probe_windows_video_controllers() -> List[Dict[str, Any]]:
+def _probe_windows_video_controllers() -> list[dict[str, Any]]:
     """Lista adaptadores gráficos locais no Windows via CIM (PowerShell) como fallback multi-vendor."""
     if sys.platform != "win32":
         return []
@@ -219,7 +217,7 @@ def _probe_windows_video_controllers() -> List[Dict[str, Any]]:
         if proc.returncode != 0 or not proc.stdout.strip():
             return []
 
-        gpus: List[Dict[str, Any]] = []
+        gpus: list[dict[str, Any]] = []
         for raw_line in proc.stdout.strip().splitlines():
             if "|" not in raw_line:
                 continue
@@ -250,11 +248,11 @@ def _probe_windows_video_controllers() -> List[Dict[str, Any]]:
         return []
 
 
-def _probe_unix_gpus() -> List[Dict[str, Any]]:
+def _probe_unix_gpus() -> list[dict[str, Any]]:
     """Fallback multi-vendor para Linux (lspci) e macOS (system_profiler)."""
     if sys.platform == "win32":
         return []
-    gpus: List[Dict[str, Any]] = []
+    gpus: list[dict[str, Any]] = []
     try:
         if sys.platform == "darwin":
             sp = shutil.which("system_profiler")
@@ -304,7 +302,7 @@ def _probe_unix_gpus() -> List[Dict[str, Any]]:
     return gpus
 
 
-def detect_gpu_hardware(force_refresh: bool = False) -> Dict[str, Any]:
+def detect_gpu_hardware(force_refresh: bool = False) -> dict[str, Any]:
     """
     Detecta GPUs físicas presentes na estação local (100% offline, multiplataforma).
     Prioriza GPU dedicada (NVIDIA, AMD ou Intel Arc) sobre gráficos integrados.
@@ -324,7 +322,7 @@ def detect_gpu_hardware(force_refresh: bool = False) -> Dict[str, Any]:
     if not gpus:
         gpus = _probe_windows_video_controllers() if sys.platform == "win32" else _probe_unix_gpus()
 
-    primary: Optional[Dict[str, Any]] = None
+    primary: Optional[dict[str, Any]] = None
     if gpus:
         ranked = sorted(
             gpus,
@@ -333,7 +331,7 @@ def detect_gpu_hardware(force_refresh: bool = False) -> Dict[str, Any]:
         )
         primary = ranked[0]
 
-    info: Dict[str, Any] = {
+    info: dict[str, Any] = {
         "has_gpu": bool(primary is not None),
         "has_discrete_gpu": bool(any(g.get("is_discrete") for g in gpus)),
         "vendor": str(primary.get("vendor", "none")) if primary else "none",

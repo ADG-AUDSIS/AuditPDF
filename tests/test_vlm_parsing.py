@@ -20,6 +20,7 @@ AuditPDF - CGM-Rio.
 """
 import base64
 import io
+
 import numpy as np
 import pytest
 from PIL import Image
@@ -30,11 +31,11 @@ from src.engines.local_ai_engine import (
     VLMUnavailableError,
     encode_image_to_data_uri,
     parse_vlm_regions_json,
-    strip_markdown_fences,
-    strip_thinking_content,
+    resolve_mmproj_path,
     strip_forbidden_crop_tags,
     strip_forbidden_doc_tags,
-    resolve_mmproj_path,
+    strip_markdown_fences,
+    strip_thinking_content,
 )
 from src.engines.ocr.models import VlmRegion
 
@@ -740,7 +741,8 @@ class TestVlmHardwareAccelerationDetection:
     def test_read_gguf_layer_count_parses_block_count(self, tmp_path):
         """read_gguf_layer_count extrai <arch>.block_count de GGUF estrutural (mesmo após arrays longos) e compacto."""
         import struct
-        from src.engines.local_ai_engine import read_gguf_layer_count, format_gpu_backend_label
+
+        from src.engines.local_ai_engine import format_gpu_backend_label, read_gguf_layer_count
 
         # 1. GGUF v3 estrutural completo com string e array antes de block_count
         struct_gguf = tmp_path / "structural.gguf"
@@ -1064,13 +1066,15 @@ class TestVlmHardwareAccelerationDetection:
     def test_strict_cpu_devices_context_sets_and_restores_devices(self, monkeypatch):
         """_strict_cpu_devices_context injeta devices CPU-only e restaura llama_model_default_params."""
         import types
+
         import src.engines.local_ai_engine as lae
 
         class FakeParams:
             def __init__(self):
                 self.devices = None
 
-        orig_fn = lambda: FakeParams()
+        def orig_fn():
+            return FakeParams()
         fake_inner = types.ModuleType("llama_cpp.llama_cpp")
         fake_inner.llama_model_default_params = orig_fn
         fake_mod = types.ModuleType("llama_cpp")
@@ -1133,9 +1137,9 @@ class TestVlmHardwareAccelerationDetection:
 
     def test_local_provider_and_load_model_respect_cpu_setting(self, tmp_path, monkeypatch):
         """LocalAIProvider(acceleration='auto') e LocalAIEngine.load_model respeitam settings.vlm_acceleration='cpu'."""
+        import src.engines.local_ai_engine as lae
         from src.config.settings import settings
         from src.engines.providers.local_provider import LocalAIProvider
-        import src.engines.local_ai_engine as lae
 
         orig_accel = settings.vlm_acceleration
         model_file = tmp_path / "fake_model.gguf"
@@ -1193,9 +1197,11 @@ class TestVlmHardwareAccelerationDetection:
 
     def test_run_vlm_page_markdown_retries_without_thinking_when_truncated(self):
         """Se thinking_mode truncar dentro de <think> sem resposta, refaz 1x com thinking_mode=False."""
-        from src.engines.local_ai_engine import run_vlm_page_markdown
         import io
+
         from PIL import Image
+
+        from src.engines.local_ai_engine import run_vlm_page_markdown
 
         calls = []
 

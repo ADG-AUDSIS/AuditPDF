@@ -19,8 +19,10 @@ Gerenciador centralizado e thread-safe de QThreadPool.
 AuditPDF - CGM-Rio.
 """
 import threading
-from PySide6.QtCore import QThreadPool
+
 import psutil
+from PySide6.QtCore import QThreadPool
+
 
 class CentralThreadPool:
     """Singleton do pool de threads assíncrono do Qt."""

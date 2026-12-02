@@ -27,10 +27,9 @@ import hashlib
 import inspect
 import logging
 import os
-import re
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Optional, Union
 
 import pymupdf as fitz
 
@@ -43,8 +42,6 @@ from src.core.checkpoint_manager import CheckpointManager
 from src.core.chunk_streamer import ChunkStreamer
 from src.core.memory_governor import MemoryGovernor
 from src.db.repository import get_active_prompt_rules
-from src.utils.atomic_io import write_text_atomic
-from src.utils.hasher import compute_file_sha256
 from src.engines.ocr.aligner import (
     align_full_page_vlm_with_anchors,
     validate_and_align,
@@ -68,6 +65,8 @@ from src.engines.ocr.text_layer import (
     strip_existing_invisible_ocr_text,
     write_invisible_text_layer,
 )
+from src.utils.atomic_io import write_text_atomic
+from src.utils.hasher import compute_file_sha256
 
 logger = logging.getLogger("AuditPDF.OCR.Pipeline")
 
@@ -77,7 +76,7 @@ OCR_EXCLUDED_RULE_CODES = frozenset({"STRIP_HEADERS", "CONSOLIDATE_MD", "FIX_PUN
 
 
 def _should_transcribe_full_page_with_vlm(
-    blocks: List[OcrBlock],
+    blocks: list[OcrBlock],
     active_mode: OcrMode,
 ) -> bool:
     """
@@ -89,7 +88,7 @@ def _should_transcribe_full_page_with_vlm(
     return active_mode == OcrMode.ACCURATE
 
 
-def _merge_contiguous_handwriting_regions(regions: List[VlmRegion], dpi: int = 300) -> List[VlmRegion]:
+def _merge_contiguous_handwriting_regions(regions: list[VlmRegion], dpi: int = 300) -> list[VlmRegion]:
     """
     Funde regiões de manuscrito/assinatura sobrepostas ou verticalmente contíguas na mesma
     coluna para que parágrafos manuscritos sejam enviados inteiros ao VLM sem cortes de linha.
@@ -163,7 +162,7 @@ class HybridOcrPipeline:
         acceleration: str = "auto",
         dpi: int = OCR_DPI,
         checkpoint_frequency: Optional[int] = None,
-        pages: Optional[List[int]] = None,
+        pages: Optional[list[int]] = None,
         export_only_selected_pages: bool = False,
         model_path: Optional[Union[str, Path]] = None,
         thinking_mode: bool = False,
@@ -252,7 +251,7 @@ class HybridOcrPipeline:
         # 1. Verificação de texto digital preexistente na folha
         raw_existing_text = page.get_text().strip()
         has_substantial_text = len(raw_existing_text) > 50
-        visible_native_rects: List[fitz.Rect] = []
+        visible_native_rects: list[fitz.Rect] = []
 
         if self.force_ocr:
             # Remoção cirúrgica e estritamente lossless de camadas OCR invisíveis prévias
@@ -295,8 +294,8 @@ class HybridOcrPipeline:
                                     r = fitz.Rect(bbox)
                                     if r.width > 0 and r.height > 0:
                                         visible_native_rects.append(r)
-                except Exception:
-                    pass
+                except Exception as exc_dict:
+                    logger.debug(f"Falha ao extrair spans nativos na folha {page_number}: {exc_dict}")
 
         # 2. Renderização em alta definição e retificação geométrica (OSD e Deskew)
         prep = prepare_page(
@@ -333,7 +332,7 @@ class HybridOcrPipeline:
                 or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in tess_params.values())
             )
             if supports_rescue_kw:
-                blocks: List[OcrBlock] = extract_tesseract_layout(
+                blocks: list[OcrBlock] = extract_tesseract_layout(
                     prep.rgb, lang=self.lang, enable_rescue=use_tess_rescue
                 )
             else:
@@ -380,7 +379,7 @@ class HybridOcrPipeline:
                             f"Folha {page_number}: transcrevendo página inteira via VLM (modo Preciso)...",
                         )
                 try:
-                    fp_kwargs: Dict[str, Any] = {
+                    fp_kwargs: dict[str, Any] = {
                         "crop_rgb": prep.rgb,
                         "tesseract_hint": "",
                         "label": "pagina_completa",
@@ -423,7 +422,7 @@ class HybridOcrPipeline:
 
             # 5.B Fluxo híbrido por macro-regiões e blocos (ou contingência caso 5.A não se aplique)
             if not full_page_succeeded:
-                vlm_regions: List[VlmRegion] = []
+                vlm_regions: list[VlmRegion] = []
                 if self.detect_handwriting:
                     if worker and worker.is_cancelled:
                         return PageResult(
@@ -459,7 +458,7 @@ class HybridOcrPipeline:
                         for ir in ink_regions:
                             ir_area = max(1e-6, ir.bbox.area)
                             already_covered = False
-                            remaining_vlm: List[VlmRegion] = []
+                            remaining_vlm: list[VlmRegion] = []
                             unified_ir_bbox = ir.bbox
 
                             for vr in vlm_regions:
@@ -636,9 +635,9 @@ class HybridOcrPipeline:
         output_path: str,
         worker=None,
         checkpoint_frequency: Optional[int] = None,
-        pages: Optional[List[int]] = None,
+        pages: Optional[list[int]] = None,
         export_only_selected_pages: Optional[bool] = None,
-        resume_state: Optional[Dict[str, Any]] = None,
+        resume_state: Optional[dict[str, Any]] = None,
     ) -> str:
         """
         Executa o pipeline completo de processamento de OCR em streaming sobre o documento.
@@ -725,7 +724,7 @@ class HybridOcrPipeline:
         src_doc: Optional[fitz.Document] = None
         output_doc: Optional[fitz.Document] = None
         cancelled = False
-        all_md_pages: List[str] = []
+        all_md_pages: list[str] = []
         doc_hash = ""
         self._active_run_mode = effective_mode
         try:
@@ -748,8 +747,8 @@ class HybridOcrPipeline:
             total_to_ocr = max(1, len(selected_set))
 
             # Recuperação de estado anterior se retomado
-            completed_pages_list: List[int] = []
-            inserted_pages_list: List[int] = []
+            completed_pages_list: list[int] = []
+            inserted_pages_list: list[int] = []
             output_doc = fitz.open()
 
             expected_sig = {
@@ -922,13 +921,12 @@ class HybridOcrPipeline:
                         break
 
                     # Descarte de páginas em branco se solicitado (preserva ao menos 1 página)
-                    if res.is_blank and self.remove_blank:
-                        if len(output_doc) > 1:
-                            output_doc.delete_page(len(output_doc) - 1)
-                            if inserted_pages_list and inserted_pages_list[-1] == page_num:
-                                inserted_pages_list.pop()
-                            inserted_set.discard(page_num)
-                            logger.info(f"Folha {page_num} removida por ter sido classificada em branco.")
+                    if res.is_blank and self.remove_blank and len(output_doc) > 1:
+                        output_doc.delete_page(len(output_doc) - 1)
+                        if inserted_pages_list and inserted_pages_list[-1] == page_num:
+                            inserted_pages_list.pop()
+                        inserted_set.discard(page_num)
+                        logger.info(f"Folha {page_num} removida por ter sido classificada em branco.")
 
                     if res.markdown_text:
                         all_md_pages.append(f"# Folha {page_num}\n\n{res.markdown_text}")
@@ -983,13 +981,13 @@ class HybridOcrPipeline:
             if src_doc is not None:
                 try:
                     src_doc.close()
-                except Exception:
-                    pass
+                except Exception as exc_close:
+                    logger.debug(f"Erro ao fechar src_doc no pipeline OCR: {exc_close}")
             if output_doc is not None:
                 try:
                     output_doc.close()
-                except Exception:
-                    pass
+                except Exception as exc_close:
+                    logger.debug(f"Erro ao fechar output_doc no pipeline OCR: {exc_close}")
             if vlm_session_managed is not None:
                 try:
                     vlm_session_managed.close()
@@ -1028,7 +1026,7 @@ class HybridOcrPipeline:
                 "effective_mode": self.effective_mode.value,
             }
             try:
-                setattr(worker, "ocr_status", status_info)
+                worker.ocr_status = status_info
             except Exception:
                 pass
             worker.emit_finished(not cancelled, str(out_file) if not cancelled else "")

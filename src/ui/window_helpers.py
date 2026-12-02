@@ -19,12 +19,12 @@ Funções utilitárias puras de suporte à janela principal (MainWindow).
 AuditPDF - CGM-Rio.
 """
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 
 def resolve_output_path(
     current_file_path: str,
-    options: Dict[str, Any],
+    options: dict[str, Any],
     default_filename: str,
     default_ext: str,
 ) -> str:

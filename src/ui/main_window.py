@@ -19,64 +19,67 @@ Janela Principal Unificada do AuditPDF (Shell da Aplicação).
 Orquestra as 4 colunas desacopladas, eventos de drag-and-drop e execução assíncrona.
 AuditPDF - CGM-Rio.
 """
-import os
 import html
-import time
 import inspect
 import logging
+import os
+import time
 import traceback
 from pathlib import Path
-from typing import Optional, List, Dict, Any, Set
+from typing import Any, Optional
 
 import pymupdf as fitz
-from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFileDialog, QMessageBox, QApplication,
-    QInputDialog, QLineEdit
-)
 from PySide6.QtCore import Qt, QTimer, Slot
-from PySide6.QtGui import (
-    QShortcut, QImage, QKeySequence, QCloseEvent, QResizeEvent
+from PySide6.QtGui import QCloseEvent, QImage, QKeySequence, QResizeEvent, QShortcut
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QHBoxLayout,
+    QInputDialog,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QVBoxLayout,
+    QWidget,
 )
 
-from src.config.constants import (
-    APP_NAME, APP_SUBTITLE, APP_VERSION, BATCH_SIZE, HIGH_RES_VIEW_DPI
-)
+from src.config.constants import APP_NAME, APP_SUBTITLE, APP_VERSION, BATCH_SIZE, HIGH_RES_VIEW_DPI
 from src.config.settings import settings
-from src.ui.components import (
-    AppTopBar,
-    LeftSidebar,
-    CenterWorkspace,
-    InstitutionalFooter,
+from src.core.checkpoint_manager import CheckpointManager
+from src.core.job_controller import JobController, JobWorker, run_in_background_responsive
+from src.core.memory_governor import MemoryGovernor
+from src.db.connection import close_all_connections, close_connection
+from src.db.repository import (
+    compile_prompt_rules_text,
+    create_session,
+    get_recent_audit_logs,
+    record_audit_log,
+    save_ner_entities,
+    save_pages_metadata,
 )
-from src.ui.drawers.drawer_manager import DrawerManager
-from src.ui.drawers.tool_options import parse_page_selection
-from src.ui.window_helpers import resolve_output_path
-from src.ui.components.progress_modal import ProgressModal
-from src.ui.components.help_modal import HelpModal
-from src.ui.components.toast import ToastNotification
-from src.ui.components.icon_provider import IconProvider
-from src.ui.components.external_ai_consent import ExternalAIConsentModal
-from src.ui.theme import get_theme_tokens
-from src.config.secrets import get_api_key
-from src.engines.providers.api_provider import ExternalAPIProvider, sanitize_error_message
-from src.db.repository import compile_prompt_rules_text
-
-from src.engines.pdf_structural import PDFStructuralEngine, PdfAccessStatus
-from src.engines.ocr_engine import OCREngine
 from src.engines.audit_ner import AuditNER
 from src.engines.local_ai_engine import LocalAIEngine
-
-from src.core.job_controller import JobController, JobWorker, run_in_background_responsive
-from src.core.checkpoint_manager import CheckpointManager
-from src.core.memory_governor import MemoryGovernor
+from src.engines.ocr_engine import OCREngine
+from src.engines.pdf_structural import PdfAccessStatus, PDFStructuralEngine
+from src.engines.providers.api_provider import ExternalAPIProvider, sanitize_error_message
+from src.ui.components import (
+    AppTopBar,
+    CenterWorkspace,
+    InstitutionalFooter,
+    LeftSidebar,
+)
+from src.ui.components.external_ai_consent import ExternalAIConsentModal
+from src.ui.components.help_modal import HelpModal
+from src.ui.components.icon_provider import IconProvider
+from src.ui.components.progress_modal import ProgressModal
+from src.ui.components.toast import ToastNotification
+from src.ui.drawers.drawer_manager import DrawerManager
+from src.ui.drawers.tool_options import parse_page_selection
+from src.ui.theme import get_theme_tokens
+from src.ui.window_helpers import resolve_output_path
 from src.utils.atomic_io import write_text_atomic
 from src.utils.formatters import format_duration
 from src.utils.hasher import compute_file_sha256
-from src.db.repository import (
-    create_session, save_pages_metadata, save_ner_entities,
-    record_audit_log, get_recent_audit_logs
-)
-from src.db.connection import close_all_connections, close_connection
 
 logger = logging.getLogger("AuditPDF.MainWindow")
 
@@ -108,12 +111,12 @@ class MainWindow(QMainWindow):
         self.current_session_id: Optional[int] = None
         self.current_page_count: int = 0
         self.current_page_num: int = 1
-        self.active_ner_types: Optional[Set[str]] = None
+        self.active_ner_types: Optional[set[str]] = None
         self.ner_strict_mod11: bool = False
-        self._ner_entities_cache: Dict[int, List[Any]] = {}
+        self._ner_entities_cache: dict[int, list[Any]] = {}
 
         self._pdf_search_query: str = ""
-        self._pdf_search_matches: List[Dict[str, Any]] = []
+        self._pdf_search_matches: list[dict[str, Any]] = []
         self._pdf_search_idx: int = -1
         self._search_debounce_timer = QTimer(self)
         self._search_debounce_timer.setSingleShot(True)
@@ -125,7 +128,7 @@ class MainWindow(QMainWindow):
         self._modal_on_success_custom: Optional[Any] = None
         self._active_worker_had_error: bool = False
         self._thumb_worker: Optional[JobWorker] = None
-        self._active_thumb_workers: Set[JobWorker] = set()
+        self._active_thumb_workers: set[JobWorker] = set()
         self._search_worker: Optional[JobWorker] = None
 
         self._init_ui()
@@ -249,9 +252,8 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+0"), self, lambda: self.center_workspace.stack.currentIndex() == 1 and self.center_workspace._zoom_reset())
 
         def _on_escape():
-            if self.drawer_manager.isVisible():
-                if self.drawer_manager.stack.currentIndex() in (1, 2):
-                    self.drawer_manager.show_catalogue()
+            if self.drawer_manager.isVisible() and self.drawer_manager.stack.currentIndex() in (1, 2):
+                self.drawer_manager.show_catalogue()
 
         QShortcut(QKeySequence("Escape"), self, _on_escape)
 
@@ -508,8 +510,8 @@ class MainWindow(QMainWindow):
 
         try:
             view_zoom = HIGH_RES_VIEW_DPI / 72.0
-            entities: List[Any] = []
-            words: List[Dict[str, Any]] = []
+            entities: list[Any] = []
+            words: list[dict[str, Any]] = []
             with PDFStructuralEngine.open_document_as_pdf(self.current_file_path) as doc:
                 qimg = PDFStructuralEngine.render_page_qimage_from_doc(
                     doc, self.current_page_num, zoom=view_zoom
@@ -558,7 +560,7 @@ class MainWindow(QMainWindow):
         max_resident = getattr(self.center_workspace.page_grid, "_MAX_RESIDENT_TEXTURES", 60)
 
         def thumb_task(worker: JobWorker):
-            batch: Dict[int, QImage] = {}
+            batch: dict[int, QImage] = {}
             try:
                 with PDFStructuralEngine.open_document_as_pdf(file_path) as doc:
                     total = min(len(doc), page_count, max_resident)
@@ -596,7 +598,7 @@ class MainWindow(QMainWindow):
                 return
             if payload.get("file_path") != self.current_file_path:
                 return
-            batch: Dict[int, QImage] = payload.get("batch", {})
+            batch: dict[int, QImage] = payload.get("batch", {})
             for page_num, qimg in batch.items():
                 if not qimg.isNull():
                     self.center_workspace.page_grid.update_thumbnail(page_num, qimg)
@@ -997,12 +999,12 @@ class MainWindow(QMainWindow):
         else:
             self.toast.show_message("Processo removido da biblioteca.")
 
-    def _resolve_output_path(self, options: Dict[str, Any], default_filename: str, default_ext: str) -> str:
+    def _resolve_output_path(self, options: dict[str, Any], default_filename: str, default_ext: str) -> str:
         return resolve_output_path(self.current_file_path, options, default_filename, default_ext)
 
     # --- Execução das 3 Ferramentas Oficiais no Worker Assíncrono ---
 
-    def _execute_tool_task(self, tool_id: str, options: Dict[str, Any]) -> None:
+    def _execute_tool_task(self, tool_id: str, options: dict[str, Any]) -> None:
         if JobController.is_running():
             self.toast.show_message("Aguarde a conclusão da tarefa em andamento.", severity="warning")
             return
@@ -1089,7 +1091,7 @@ class MainWindow(QMainWindow):
             modal.deleteLater()
             self.drawer_manager.set_executing_state(False)
 
-    def _run_ocr_task(self, options: Dict[str, Any]) -> None:
+    def _run_ocr_task(self, options: dict[str, Any]) -> None:
         page_scope = options.get("page_scope", "all")
         page_range = options.get("page_range", "")
         selected_pages = parse_page_selection(
@@ -1143,9 +1145,9 @@ class MainWindow(QMainWindow):
         is_api = (not is_locked) and (options.get("ai_engine") == "api" and options.get("mode") != "fast")
         external_vlm = None
         if is_api:
-            from src.ui.components.external_ai_consent import ExternalAIConsentModal
             from src.config.secrets import get_api_key, set_api_key
             from src.engines.providers.api_provider import DEFAULT_ENDPOINTS, normalize_model_name
+            from src.ui.components.external_ai_consent import ExternalAIConsentModal
 
             p_type = (options.get("api_provider") or getattr(settings, "api_provider_type", "gemini") or "gemini").lower()
             raw_m_name = (options.get("api_model") or getattr(settings, "api_model_name", "gemini-2.5-flash") or "gemini-2.5-flash").strip()
@@ -1252,8 +1254,8 @@ class MainWindow(QMainWindow):
         worker = JobController.submit_task(task, start_immediately=False)
         self._bind_modal_worker(modal, worker, out_file, on_success_custom=on_ocr_done)
 
-    def _run_ner_task(self, options: Dict[str, Any]) -> None:
-        allowed: Set[str] = set()
+    def _run_ner_task(self, options: dict[str, Any]) -> None:
+        allowed: set[str] = set()
         if options.get("scan_cpf", True):
             allowed.add("CPF")
         if options.get("scan_cnpj", True):
@@ -1309,7 +1311,7 @@ class MainWindow(QMainWindow):
             start_t = time.time()
             all_entities = []
             page_records = []
-            page_cache: Dict[int, List[Any]] = {}
+            page_cache: dict[int, list[Any]] = {}
             try:
                 with PDFStructuralEngine.open_document_as_pdf(input_path) as doc:
                     for p_num in range(1, page_count + 1):
@@ -1340,7 +1342,7 @@ class MainWindow(QMainWindow):
             finally:
                 MemoryGovernor.enforce_clean_cycle()
 
-            generated_files: List[str] = []
+            generated_files: list[str] = []
             if export_xlsx and all_entities:
                 AuditNER.export_entities_to_excel(all_entities, xlsx_out)
                 generated_files.append(xlsx_out)
@@ -1373,7 +1375,7 @@ class MainWindow(QMainWindow):
             worker.emit_finished(True, str(len(all_entities)))
 
         worker = JobController.submit_task(task, start_immediately=False)
-        generated_holder: Dict[str, Any] = {"files": []}
+        generated_holder: dict[str, Any] = {"files": []}
 
         def on_ner_result(payload: Any):
             if isinstance(payload, dict):
@@ -1401,7 +1403,7 @@ class MainWindow(QMainWindow):
 
         self._bind_modal_worker(modal, worker, input_path, on_success_custom=on_ner_done)
 
-    def _run_ai_task(self, options: Dict[str, Any]) -> None:
+    def _run_ai_task(self, options: dict[str, Any]) -> None:
         custom_prompt = options.get("custom_prompt", "")
         active_rule_codes = options.get("active_rules")
         doc_lang = options.get("lang") or getattr(settings, "ocr_language", "por") or "por"
@@ -1482,7 +1484,7 @@ class MainWindow(QMainWindow):
             # Compila regras institucionais ativas (respeitando seleção explícita ou banco local)
             rules_prompt_str = compile_prompt_rules_text(active_rule_codes, bullet_with_title=True)
 
-            detected_info: Dict[str, Any] = {"model": None, "models": []}
+            detected_info: dict[str, Any] = {"model": None, "models": []}
 
             def task(worker: JobWorker):
                 start_t = time.time()

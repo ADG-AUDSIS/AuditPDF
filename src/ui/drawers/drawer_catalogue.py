@@ -20,12 +20,10 @@ AuditPDF - CGM-Rio.
 Design alinhado ao protótipo Bento Modular com SectionHeadline, busca instantânea e Resumo da Sessão.
 """
 import logging
-from typing import Dict, Any, List, Optional
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QScrollArea, QFrame, QSizePolicy
-)
+from typing import Any, Optional
+
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from src.config.constants import TOOLS_CATALOG
 from src.config.settings import settings
@@ -40,7 +38,7 @@ class ToolItemWidget(QFrame):
     """Card individual clicável de ação especializada no catálogo Bento."""
     clicked = Signal(str)  # tool_id
 
-    def __init__(self, tool_data: Dict[str, Any], is_recommended: bool = False, parent: Optional[QWidget] = None):
+    def __init__(self, tool_data: dict[str, Any], is_recommended: bool = False, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.tool_id = tool_data["id"]
         self._tool_data = tool_data
@@ -116,7 +114,7 @@ class DrawerCatalogue(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self.tool_widgets: List[ToolItemWidget] = []
+        self.tool_widgets: list[ToolItemWidget] = []
         self._init_ui()
         self.refresh_session_metrics()
 

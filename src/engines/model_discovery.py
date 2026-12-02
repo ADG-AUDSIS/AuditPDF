@@ -19,13 +19,13 @@ Módulo de Descoberta Automática de Modelos VLM Locais (Auto-Discovery).
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 Detecta modelos GGUF e projetores multimodais (mmproj) adicionados à pasta models/.
 """
+import logging
 import os
 import re
 import struct
 import threading
-import logging
 from pathlib import Path
-from typing import List, Tuple, Dict, Optional, Union
+from typing import Optional, Union
 
 import src.config.constants as _constants
 
@@ -35,8 +35,8 @@ GGUF_MAGIC = b"GGUF"
 
 # Lock e cache de descoberta indexado pelo caminho normalizado do diretório -> (snapshot, lista_descoberta)
 _DISCOVERY_LOCK = threading.RLock()
-_DISCOVERY_CACHE: Dict[str, Tuple[Tuple[Tuple[str, int, int], ...], List[Tuple[str, str]]]] = {}
-_LAST_LOGGED_MODELS: Dict[str, Tuple[str, ...]] = {}
+_DISCOVERY_CACHE: dict[str, tuple[tuple[tuple[str, int, int], ...], list[tuple[str, str]]]] = {}
+_LAST_LOGGED_MODELS: dict[str, tuple[str, ...]] = {}
 
 
 def is_valid_gguf(file_path: Union[Path, str]) -> bool:
@@ -133,9 +133,9 @@ def get_model_pretty_label(model_name: str, has_mmproj: bool) -> str:
     return f"{stem}{suffix}"
 
 
-def _dir_snapshot(gguf_files: List[Path]) -> Tuple[Tuple[str, int, int], ...]:
+def _dir_snapshot(gguf_files: list[Path]) -> tuple[tuple[str, int, int], ...]:
     """Captura assinatura leve (nome, tamanho, mtime_ns) dos arquivos .gguf sem abrir conteúdo."""
-    items: List[Tuple[str, int, int]] = []
+    items: list[tuple[str, int, int]] = []
     for p in gguf_files:
         try:
             st = p.stat()
@@ -148,7 +148,7 @@ def _dir_snapshot(gguf_files: List[Path]) -> Tuple[Tuple[str, int, int], ...]:
 def discover_vlm_models(
     models_dir: Optional[Path] = None,
     force_refresh: bool = False,
-) -> List[Tuple[str, str]]:
+) -> list[tuple[str, str]]:
     """
     Varre a pasta models/ e retorna lista de tuplas (Label de Exibição, Caminho Relativo).
     Qualquer arquivo .gguf válido colocado pelo usuário que não seja um mmproj é catalogado.
@@ -180,7 +180,7 @@ def discover_vlm_models(
             if cached_snapshot == snapshot:
                 return list(cached_list)
 
-        discovered: List[Tuple[str, str]] = []
+        discovered: list[tuple[str, str]] = []
         base_resolved = _constants.BASE_DIR.resolve()
         for f_path in gguf_files:
             name_lower = f_path.name.lower()

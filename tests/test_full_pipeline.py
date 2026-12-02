@@ -19,24 +19,25 @@ Teste de integração de ponta a ponta (E2E) de todo o pipeline do AuditPDF.
 Escopo oficial: OCR Híbrido, Transcrição com IA e Rastreamento AuditNER & LGPD.
 AuditPDF - CGM-Rio.
 """
-import pymupdf as fitz
-import openpyxl
-import pytest
 from pathlib import Path
 
-from src.engines.pdf_structural import PDFStructuralEngine
-from src.engines.ocr_engine import OCREngine
-from src.engines.audit_ner import AuditNER
-from src.core.checkpoint_manager import CheckpointManager
-from src.db.repository import create_session, record_audit_log, get_recent_audit_logs
-from src.utils.hasher import compute_file_sha256
+import openpyxl
+import pymupdf as fitz
+import pytest
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QDialog, QMessageBox
+
+from src.core.checkpoint_manager import CheckpointManager
 from src.core.job_controller import JobController, JobWorker
 from src.core.thread_pool import CentralThreadPool
-from src.ui.main_window import MainWindow
+from src.db.repository import create_session, get_recent_audit_logs, record_audit_log
+from src.engines.audit_ner import AuditNER
+from src.engines.ocr_engine import OCREngine
+from src.engines.pdf_structural import PDFStructuralEngine
 from src.ui.components.progress_modal import ProgressModal
 from src.ui.drawers.tool_options import NEROptionsWidget
+from src.ui.main_window import MainWindow
+from src.utils.hasher import compute_file_sha256
 
 
 class TestFullPipeline:
@@ -146,7 +147,7 @@ class TestFullPipeline:
             details="Pipeline completo testado com sucesso."
         )
         logs = get_recent_audit_logs(limit=5)
-        assert any(l["action"] == "E2E_AUDIT_TEST" for l in logs)
+        assert any(log["action"] == "E2E_AUDIT_TEST" for log in logs)
 
     def test_bug1_job_controller_get_pool_and_thumbnails(self, qapp, test_document, monkeypatch):
         """Reproduz Bug 1: JobController não possui get_pool(), causando AttributeError ao carregar miniaturas."""

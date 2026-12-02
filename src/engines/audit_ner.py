@@ -22,21 +22,22 @@ Suporta fallback OCR em folhas digitalizadas, exportação Excel e tarjamento di
 AuditPDF - CGM-Rio.
 """
 import datetime
+import logging
 import os
 import re
 import uuid
-import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, List, Tuple, Optional, Set, Dict
+from typing import Any, Optional
+
 import pymupdf as fitz
 
 from src.config.constants import BATCH_SIZE
 from src.core.memory_governor import MemoryGovernor
 from src.utils.formatters import (
     PII_ENTITY_TYPES,
-    format_cpf,
     format_cnpj,
+    format_cpf,
     mask_pii_value,
     sanitize_excel_text,
 )
@@ -51,8 +52,8 @@ class NEREntity:
     normalized_value: str
     is_valid_mod11: bool
     page_number: int         # 1-based
-    bbox: Tuple[float, float, float, float]  # (x0, y0, x1, y1) em pontos do PDF
-    bboxes: Tuple[Tuple[float, float, float, float], ...] = ()
+    bbox: tuple[float, float, float, float]  # (x0, y0, x1, y1) em pontos do PDF
+    bboxes: tuple[tuple[float, float, float, float], ...] = ()
 
 
 class AuditNER:
@@ -118,10 +119,7 @@ class AuditNER:
         sum2 = sum(digits[i] * (11 - i) for i in range(10))
         rem2 = sum2 % 11
         d2 = 0 if rem2 < 2 else 11 - rem2
-        if digits[10] != d2:
-            return False
-
-        return True
+        return digits[10] == d2
 
     @staticmethod
     def validate_cnpj_modulo11(cnpj_raw: Optional[str]) -> bool:
@@ -148,18 +146,16 @@ class AuditNER:
         sum2 = sum(digits[i] * weights2[i] for i in range(13))
         rem2 = sum2 % 11
         d2 = 0 if rem2 < 2 else 11 - rem2
-        if digits[13] != d2:
-            return False
-
-        return True
+        return digits[13] == d2
 
     @staticmethod
     def _extract_ocr_text_and_words(
         page: fitz.Page, dpi: int = 200, lang: Optional[str] = None
-    ) -> Tuple[str, List[Tuple[float, float, float, float, str]]]:
+    ) -> tuple[str, list[tuple[float, float, float, float, str]]]:
         """Executa OCR leve em memória para folhas digitalizadas ou híbridas com imagem dominante."""
         try:
             import cv2
+
             from src.config.settings import settings
             from src.engines.ocr.tesseract_layout import extract_tesseract_layout
             from src.engines.pdf_structural import PDFStructuralEngine
@@ -172,8 +168,8 @@ class AuditNER:
             rgb = cv2.cvtColor(pixmap_to_opencv(pix), cv2.COLOR_BGR2RGB)
             blocks = extract_tesseract_layout(rgb, lang=eff_lang)
             scale = float(rect.width) / float(max(1, pix.width))
-            ocr_words: List[Tuple[float, float, float, float, str]] = []
-            lines_txt: List[str] = []
+            ocr_words: list[tuple[float, float, float, float, str]] = []
+            lines_txt: list[str] = []
             for blk in blocks:
                 for line in blk.lines:
                     line_tokens = []
@@ -208,7 +204,7 @@ class AuditNER:
             if page_area <= 0.0:
                 return False
             covered_area = 0.0
-            seen_xrefs: Set[int] = set()
+            seen_xrefs: set[int] = set()
             for img_info in page.get_images(full=False):
                 xref = int(img_info[0])
                 if xref in seen_xrefs:
@@ -253,12 +249,12 @@ class AuditNER:
     def _resolve_entity_bboxes(
         page: fitz.Page,
         raw_value: str,
-        occurrence_cache: Dict[str, int],
-        page_words: Optional[List[Tuple[float, float, float, float, str]]] = None,
-        used_word_starts: Optional[Set[object]] = None,
+        occurrence_cache: dict[str, int],
+        page_words: Optional[list[tuple[float, float, float, float, str]]] = None,
+        used_word_starts: Optional[set[object]] = None,
         ocr_mode: bool = False,
         context_anchor: Optional[str] = None,
-    ) -> Tuple[Tuple[float, float, float, float], ...]:
+    ) -> tuple[tuple[float, float, float, float], ...]:
         """
         Resolve uma ou mais caixas delimitadoras (por linha, sem união entre linhas)
         da k-ésima ocorrência do termo na página.
@@ -285,7 +281,7 @@ class AuditNER:
 
             if candidates and context_anchor:
                 anchor_collapsed = " ".join(context_anchor.split())
-                anchor_rects: List[fitz.Rect] = []
+                anchor_rects: list[fitz.Rect] = []
                 for aq in (context_anchor.strip(), anchor_collapsed):
                     if not aq:
                         continue
@@ -307,8 +303,8 @@ class AuditNER:
                         candidates = filtered
 
             if candidates:
-                groups: List[List[fitz.Rect]] = []
-                cur_group: List[fitz.Rect] = []
+                groups: list[list[fitz.Rect]] = []
+                cur_group: list[fitz.Rect] = []
                 cur_acc = ""
                 for rect in candidates:
                     try:
@@ -361,7 +357,7 @@ class AuditNER:
                         acc += w_txt
                     if target_clean in acc:
                         # Agrupa palavras por linha para não cruzar toda a largura da página em quebra de linha
-                        line_boxes: List[Tuple[float, float, float, float]] = []
+                        line_boxes: list[tuple[float, float, float, float]] = []
                         cur_words = [page_words[start_i]]
                         for k in range(start_i + 1, end_i + 1):
                             pw = page_words[k]
@@ -392,13 +388,13 @@ class AuditNER:
         return ((0.0, 0.0, 0.0, 0.0),)
 
     @staticmethod
-    def _overlaps_span(span: Tuple[int, int], occupied: List[Tuple[int, int]]) -> bool:
+    def _overlaps_span(span: tuple[int, int], occupied: list[tuple[int, int]]) -> bool:
         s0, s1 = span
         return any(s0 < o1 and s1 > o0 for o0, o1 in occupied)
 
     @staticmethod
     def _bboxes_overlap(
-        a: Tuple[float, float, float, float], b: Tuple[float, float, float, float], pad: float = 4.0
+        a: tuple[float, float, float, float], b: tuple[float, float, float, float], pad: float = 4.0
     ) -> bool:
         ax0, ay0, ax1, ay1 = a
         bx0, by0, bx1, by1 = b
@@ -411,10 +407,10 @@ class AuditNER:
         cls,
         page: fitz.Page,
         page_number: int = 1,
-        allowed_types: Optional[Set[str]] = None,
+        allowed_types: Optional[set[str]] = None,
         strict_mod11: bool = True,
         use_ocr_fallback: bool = True,
-    ) -> List[NEREntity]:
+    ) -> list[NEREntity]:
         """
         Busca e mapeia coordenadas geométricas de todas as entidades reconhecidas na folha.
         Em páginas híbridas (texto nativo curto + imagem escaneada dominante), executa OCR
@@ -426,7 +422,7 @@ class AuditNER:
         has_images = len(page.get_images()) > 0 if use_ocr_fallback else False
 
         # Caso 1: Página essencialmente escaneada (< 15 chars nativos) -> OCR integral (preserva nativo curto se existir)
-        ocr_pre_entities: List[NEREntity] = []
+        ocr_pre_entities: list[NEREntity] = []
         if len(native_stripped) < 15:
             if has_images:
                 ocr_text, ocr_words = cls._extract_ocr_text_and_words(page)
@@ -501,19 +497,19 @@ class AuditNER:
         page: fitz.Page,
         text: str,
         page_number: int,
-        active_types: Set[str],
+        active_types: set[str],
         strict_mod11: bool,
-        page_words: List[Tuple[float, float, float, float, str]],
+        page_words: list[tuple[float, float, float, float, str]],
         ocr_mode: bool,
-    ) -> List[NEREntity]:
+    ) -> list[NEREntity]:
         """Executa o casamento regex + validação Módulo 11 + resolução de bbox em uma camada textual."""
         if not text or not text.strip():
             return []
 
-        entities: List[NEREntity] = []
-        occurrence_cache: Dict[str, int] = {}
-        used_word_starts: Set[int] = set()
-        claimed_spans: List[Tuple[int, int]] = []
+        entities: list[NEREntity] = []
+        occurrence_cache: dict[str, int] = {}
+        used_word_starts: set[int] = set()
+        claimed_spans: list[tuple[int, int]] = []
 
         re_processo = cls._RE_PROCESSO
         re_cnpj = cls._RE_CNPJ
@@ -629,7 +625,7 @@ class AuditNER:
 
         # 5. Datas (numéricas, ISO e por extenso em português)
         if "DATA" in active_types:
-            seen_data_spans: List[Tuple[int, int]] = []
+            seen_data_spans: list[tuple[int, int]] = []
             _pt_months = {
                 "janeiro": 1, "fevereiro": 2, "março": 3, "marco": 3, "abril": 4,
                 "maio": 5, "junho": 6, "julho": 7, "agosto": 8, "setembro": 9,
@@ -778,12 +774,12 @@ class AuditNER:
     def scan_document(
         cls,
         file_path: str,
-        pages: Optional[List[int]] = None,
-        allowed_types: Optional[Set[str]] = None,
+        pages: Optional[list[int]] = None,
+        allowed_types: Optional[set[str]] = None,
         strict_mod11: bool = True,
         use_ocr_fallback: bool = True,
         worker: Optional[Any] = None,
-    ) -> List[NEREntity]:
+    ) -> list[NEREntity]:
         """Varre o documento em streaming retornando todas as entidades mapeadas."""
         from src.engines.pdf_structural import PDFStructuralEngine
 
@@ -821,8 +817,8 @@ class AuditNER:
         cls,
         input_path: str,
         output_path: str,
-        entities: List[NEREntity],
-        redact_types: Optional[Set[str]] = None,
+        entities: list[NEREntity],
+        redact_types: Optional[set[str]] = None,
     ) -> str:
         """
         Aplica tarjamento digital permanente (LGPD) sobre as entidades mapeadas,
@@ -836,7 +832,7 @@ class AuditNER:
             if redact_types is not None
             else set(PII_ENTITY_TYPES)
         )
-        by_page: Dict[int, List[Tuple[float, float, float, float]]] = {}
+        by_page: dict[int, list[tuple[float, float, float, float]]] = {}
         invalid_bbox_count = 0
         for ent in entities:
             ent_type_norm = str(getattr(ent, "entity_type", "")).strip().upper()
@@ -914,7 +910,7 @@ class AuditNER:
     @classmethod
     def export_entities_to_excel(
         cls,
-        entities: List[NEREntity],
+        entities: list[NEREntity],
         output_path: str,
         include_raw_pii: bool = False,
     ) -> str:
@@ -923,7 +919,7 @@ class AuditNER:
         (PII mascarado por padrão) e sanitização contra Formula Injection (CWE-1236).
         """
         import openpyxl
-        from openpyxl.styles import Font, PatternFill, Alignment
+        from openpyxl.styles import Alignment, Font, PatternFill
         from openpyxl.utils import get_column_letter
 
         out_file = Path(output_path)

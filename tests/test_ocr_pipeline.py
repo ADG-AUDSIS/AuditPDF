@@ -23,16 +23,16 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, Optional
 
 import cv2
-import pymupdf as fitz
 import numpy as np
+import pymupdf as fitz
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 # Importação defensiva para evitar circular import
-import src.engines.ocr.models
+from src.engines.local_ai_engine import VLMSession, VLMUnavailableError
 from src.engines.ocr.models import (
     BBox,
     OcrBlock,
@@ -42,14 +42,13 @@ from src.engines.ocr.models import (
     VlmProtocol,
     VlmRegion,
 )
+from src.engines.ocr.pipeline import HybridOcrPipeline
 from src.engines.ocr.preprocess import detect_unmapped_ink_regions
 from src.engines.ocr.region_router import (
     merge_vlm_regions_with_tesseract_blocks,
     select_blocks_for_vlm,
     should_route_block_to_vlm,
 )
-from src.engines.ocr.pipeline import HybridOcrPipeline
-from src.engines.local_ai_engine import VLMSession, VLMUnavailableError
 
 
 class DeterministicFakeVLM(VlmProtocol):
@@ -61,17 +60,17 @@ class DeterministicFakeVLM(VlmProtocol):
 
     def __init__(
         self,
-        mock_regions: Optional[List[VlmRegion]] = None,
+        mock_regions: Optional[list[VlmRegion]] = None,
         mock_transcription: str = "Assinado pelo Auditor Chefe",
     ):
         self.mock_regions = mock_regions or []
         self.mock_transcription = mock_transcription
         self.locate_calls: int = 0
         self.transcribe_calls: int = 0
-        self.transcribed_crops_shapes: List[Tuple[int, ...]] = []
-        self.received_hints: List[str] = []
+        self.transcribed_crops_shapes: list[tuple[int, ...]] = []
+        self.received_hints: list[str] = []
 
-    def locate_regions(self, image_rgb: Any) -> List[VlmRegion]:
+    def locate_regions(self, image_rgb: Any) -> list[VlmRegion]:
         self.locate_calls += 1
         return list(self.mock_regions)
 
@@ -107,7 +106,7 @@ def create_two_page_synthetic_pdf(target_path: Path) -> Path:
         draw = ImageDraw.Draw(img)
 
         # Cabeçalho institucional comum
-        draw.text((80, 80), f"CONTROLADORIA GERAL DO MUNICIPIO - CGM-RIO", fill="black", font=font)
+        draw.text((80, 80), "CONTROLADORIA GERAL DO MUNICIPIO - CGM-RIO", fill="black", font=font)
         draw.text((80, 140), f"DOCUMENTO FISCAL ELETRONICO - FOLHA 0{p + 1}", fill="black", font=font)
         draw.text((80, 200), "PROCESSO ADMINISTRATIVO: 01/000.456/2026", fill="black", font=font)
         draw.text((80, 260), "RELATORIO DE AUDITORIA CONFORME DIRETRIZES", fill="black", font=font)
@@ -510,7 +509,7 @@ class TestOcrHandwritingInkAndRouting:
         )
         pipeline.run(str(in_pdf), str(out_pdf))
         assert captured_langs
-        assert all(l == "eng" for l in captured_langs)
+        assert all(lang == "eng" for lang in captured_langs)
 
     def test_transparent_ocr_on_images_preserves_original_and_outputs_searchable_pdf(self, tmp_path, monkeypatch):
         """
@@ -650,6 +649,7 @@ def test_local_ai_provider_locate_regions_and_transcribe_page_rgb_bytes(monkeypa
         thinking_mode=False,
     )
     import io
+
     from PIL import Image
     buf = io.BytesIO()
     Image.new("RGB", (10, 10), color="white").save(buf, format="PNG")
@@ -681,6 +681,7 @@ def test_local_ai_provider_locate_regions_and_transcribe_page_rgb_bytes(monkeypa
 def test_detect_skew_angle_handles_n_by_4_hough_shape(monkeypatch, caplog):
     """Garante que detect_deskew_angle trata corretamente arrays (N, 4) do cv2.HoughLinesP."""
     import logging
+
     from src.engines.ocr.preprocess import detect_deskew_angle
 
     monkeypatch.setattr(cv2, "HoughLinesP", lambda *a, **kw: np.array([[10, 10, 110, 15], [10, 30, 110, 35]], dtype=np.int32))
@@ -885,7 +886,7 @@ class TestOcrHandwritingMaintenanceFixes:
             "Maior risco envolve o SIAM por dificuldades de manutenção e atualização;\n"
             "Compendário de divórcios e IPTU, com riscos em 50%(aproximadamente) do total - 2/3 (1ºe irregular)."
         )
-        received_rules: List[str] = []
+        received_rules: list[str] = []
 
         class FullPageSpyVLM(DeterministicFakeVLM):
             def transcribe_crop(self, crop_rgb, tesseract_hint="", rules_prompt="", label="impresso", lang="por"):
@@ -1104,7 +1105,7 @@ class TestOcrHandwritingMaintenanceFixes:
             ["SISTEMA", "GESTAO", "PUBLICA", "REGISTRO", "OFICIAL", "CONFERIDO"],
             ["DESPACHO", "FINAL", "ENCAMINHADO", "GABINETE", "DIRETORIA", "EXECUTIVA"],
         ]
-        solid_blocks: List[OcrBlock] = []
+        solid_blocks: list[OcrBlock] = []
         for row_idx, tokens in enumerate(printed_lines_text):
             y0 = 140.0 + row_idx * 55.0
             y1 = y0 + 26.0
@@ -1131,7 +1132,7 @@ class TestOcrHandwritingMaintenanceFixes:
         vlm_full_text = "\n".join(" ".join(row) for row in printed_lines_text) + (
             "\nAnotação manuscrita: conferir manutenção e atualização do SIAM."
         )
-        received_rules: List[str] = []
+        received_rules: list[str] = []
 
         class MixedFullPageSpyVLM(DeterministicFakeVLM):
             def transcribe_crop(

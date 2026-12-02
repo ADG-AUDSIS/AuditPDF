@@ -18,10 +18,11 @@
 Auxiliares de conversão de imagens entre PyMuPDF, OpenCV e PySide6 (Qt6).
 AuditPDF - CGM-Rio.
 """
-import pymupdf as fitz
-import numpy as np
 import cv2
+import numpy as np
+import pymupdf as fitz
 from PySide6.QtGui import QImage, QPixmap
+
 
 def _ensure_rgb_pixmap(pix: fitz.Pixmap, keep_alpha: bool = True) -> fitz.Pixmap:
     """

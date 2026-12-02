@@ -20,10 +20,9 @@ Coordena a transição suave entre o Catálogo de Ferramentas e o Painel de Deta
 AuditPDF - CGM-Rio.
 """
 from typing import Optional
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QStackedWidget, QSizePolicy, QGraphicsOpacityEffect
-)
-from PySide6.QtCore import Qt, Signal, QPropertyAnimation, QEasingCurve
+
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, Signal
+from PySide6.QtWidgets import QGraphicsOpacityEffect, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
 from src.ui.drawers.drawer_catalogue import DrawerCatalogue
 from src.ui.drawers.drawer_details import DrawerDetails

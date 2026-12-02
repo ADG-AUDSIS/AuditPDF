@@ -18,10 +18,11 @@
 Testes unitários automatizados para Tema Escuro (Dark Mode) e SettingsWorkspace.
 Verifica chaveamento dinâmico de tokens QSS e navegação para a Central de Configurações.
 """
-from src.ui.theme import get_theme_stylesheet, apply_theme, DARK_DESIGN_TOKENS
+from src.config.settings import settings
+from src.core.job_controller import JobController
 from src.ui.components.settings_workspace import SettingsWorkspace
 from src.ui.main_window import MainWindow
-from src.config.settings import settings
+from src.ui.theme import DARK_DESIGN_TOKENS, apply_theme, get_theme_stylesheet
 
 
 def test_theme_stylesheets_tokens(qapp):
@@ -35,9 +36,6 @@ def test_theme_stylesheets_tokens(qapp):
 
     # Dark mode deve conter tons de fundo escuro
     assert "#13161c" in dark_ss or "#1c202a" in dark_ss
-
-
-from src.core.job_controller import JobController
 
 
 def test_apply_theme_runtime(qapp):
@@ -109,6 +107,7 @@ def test_settings_workspace_persists_all_local_controls_and_top_bar_offline_mode
     """
     import pytesseract
     from PySide6.QtWidgets import QMessageBox
+
     from src.config.constants import resolve_tesseract_cmd
     from src.engines.local_ai_engine import VLMSession
 
@@ -196,6 +195,7 @@ def test_settings_workspace_persists_all_local_controls_and_top_bar_offline_mode
 def test_vlm_sampling_defaults_and_qss_tokens(qapp):
     """Valida valores padrão dos 7 campos de sampling em UserSettings e tokens QSS."""
     import pytest
+
     from src.config.constants import (
         VLM_DEFAULT_MIN_P,
         VLM_DEFAULT_PRESENCE_PENALTY,
@@ -230,6 +230,7 @@ def test_settings_workspace_vlm_sampling_controls_and_persistence(qapp, monkeypa
     """
     import pytest
     from PySide6.QtWidgets import QMessageBox
+
     from src.config.constants import (
         VLM_DEFAULT_MIN_P,
         VLM_DEFAULT_PRESENCE_PENALTY,
@@ -387,7 +388,8 @@ def test_qss_has_zero_hardcoded_hex_all_tokens_resolved_and_wcag_contrast():
     """Garante 0 hex hardcoded em theme.qss, 100% dos tokens presentes e contraste WCAG >= 4.5:1."""
     import re
     from pathlib import Path
-    from src.ui.theme import DESIGN_TOKENS, DARK_DESIGN_TOKENS
+
+    from src.ui.theme import DARK_DESIGN_TOKENS, DESIGN_TOKENS
 
     qss_path = Path(__file__).resolve().parent.parent / "resources" / "styles" / "theme.qss"
     qss_text = qss_path.read_text(encoding="utf-8")

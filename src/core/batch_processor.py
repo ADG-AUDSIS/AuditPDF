@@ -19,26 +19,26 @@ Processador em Lote Resiliente para as 3 Ferramentas do AuditPDF (BatchProcessor
 Permite executar OCR, Transcrição e AuditNER sobre pastas inteiras.
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
+import logging
 import re
 import time
-import logging
 import traceback
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Callable
+from typing import Any, Callable, Optional
 
 from src.config.constants import BATCH_SIZE, SUPPORTED_IMAGE_EXTENSIONS
 from src.core.memory_governor import MemoryGovernor
-from src.engines.pdf_structural import PDFStructuralEngine, PdfAccessStatus
-from src.engines.ocr_engine import OCREngine
 from src.engines.audit_ner import AuditNER
 from src.engines.local_ai_engine import LocalAIEngine
+from src.engines.ocr_engine import OCREngine
+from src.engines.pdf_structural import PdfAccessStatus, PDFStructuralEngine
 from src.utils.atomic_io import write_text_atomic
 from src.utils.formatters import format_duration
 
 logger = logging.getLogger("AuditPDF.BatchProcessor")
 
 
-def natural_sort_key(s: str) -> List[Any]:
+def natural_sort_key(s: str) -> list[Any]:
     """Chave para ordenação natural alfanumérica (ex: doc2 antes de doc10)."""
     return [int(text) if text.isdigit() else text.lower() for text in re.split(r"(\d+)", str(s))]
 
@@ -47,7 +47,7 @@ def scan_pdf_folder(
     folder_path: str,
     include_subfolders: bool = True,
     include_images: bool = True,
-) -> List[Path]:
+) -> list[Path]:
     """Varre a pasta em busca de arquivos PDF e imagens suportadas com ordenação natural."""
     p = Path(folder_path)
     if not p.is_dir():
@@ -58,7 +58,7 @@ def scan_pdf_folder(
         allowed_exts.update(SUPPORTED_IMAGE_EXTENSIONS)
 
     iterator = p.rglob("*") if include_subfolders else p.glob("*")
-    found: List[Path] = []
+    found: list[Path] = []
     try:
         for f in iterator:
             if not f.is_file():
@@ -172,9 +172,9 @@ class BatchProcessor:
         file_path: Path,
         tool_id: str,
         output_file: Path,
-        options: Optional[Dict[str, Any]] = None,
+        options: Optional[dict[str, Any]] = None,
         is_cancelled_fn: Optional[Callable[[], bool]] = None,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Executa a ferramenta selecionada sobre um arquivo individual.
         Retorna dicionário de status: status (OK, SKIPPED, ERROR, PASSWORD), duration_ms, details.
@@ -231,8 +231,8 @@ class BatchProcessor:
                 is_locked = bool(getattr(settings, "strict_offline_lock", True))
                 vlm_adapter = None
                 if (not is_locked) and opts.get("ai_engine") == "api" and opts.get("mode") != "fast":
-                    from src.engines.ocr.external_vlm_adapter import ExternalAPIOCRAdapter
                     from src.config.secrets import get_api_key
+                    from src.engines.ocr.external_vlm_adapter import ExternalAPIOCRAdapter
                     p_type = opts.get("api_provider") or getattr(settings, "api_provider_type", "gemini")
                     m_name = opts.get("api_model")
                     b_url = (
@@ -265,10 +265,11 @@ class BatchProcessor:
                 is_locked = bool(getattr(settings, "strict_offline_lock", True))
                 is_api = (not is_locked) and (opts.get("ai_engine") == "api")
                 if is_api:
+                    import pymupdf as fitz
+
                     from src.config.secrets import get_api_key
                     from src.db.repository import compile_prompt_rules_text
                     from src.engines.providers.api_provider import ExternalAPIProvider
-                    import pymupdf as fitz
 
                     p_type = opts.get("api_provider") or settings.api_provider_type or "gemini"
                     m_name = opts.get("api_model") or settings.api_model_name or "gemini-2.5-flash"
@@ -365,7 +366,8 @@ class BatchProcessor:
             try:
                 from src.engines.providers.api_provider import sanitize_error_message
             except Exception:
-                sanitize_error_message = lambda msg, secret="": str(msg or "")
+                def sanitize_error_message(msg, secret=""):
+                    return str(msg or "")
             raw_secret = str(opts.get("api_key") or "")
             safe_tb = sanitize_error_message(traceback.format_exc(), raw_secret)
             safe_err = sanitize_error_message(str(e), raw_secret)

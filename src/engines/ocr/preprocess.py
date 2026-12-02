@@ -21,20 +21,20 @@ armazenamento explícito de matrizes afins homogêneas 3x3 reversíveis.
 
 AuditPDF - CGM-Rio.
 """
-import os
-import re
-import math
 import logging
+import math
+import re
 from dataclasses import dataclass
-from typing import Any, Tuple, List
+from typing import Any
+
 import cv2
 import numpy as np
 import pymupdf as fitz
 import pytesseract
 from PIL import Image
 
-from src.config.constants import configure_tesseract_runtime, MAX_RENDER_PIXELS
-from src.engines.ocr.models import BBox, VlmRegion, OcrBlock
+from src.config.constants import MAX_RENDER_PIXELS, configure_tesseract_runtime
+from src.engines.ocr.models import BBox, OcrBlock, VlmRegion
 from src.utils.image_helpers import pixmap_to_opencv
 
 logger = logging.getLogger("AuditPDF.OCRPreprocess")
@@ -70,7 +70,7 @@ class PreparedPage:
         """Alias para cv_bgr."""
         return self.cv_bgr
 
-    def map_bbox_to_raw_pixels(self, bbox: BBox) -> Tuple[float, float, float, float]:
+    def map_bbox_to_raw_pixels(self, bbox: BBox) -> tuple[float, float, float, float]:
         """
         Aplica a matriz inversa (inverse_matrix) aos 4 vértices da caixa delimitadora
         pré-processada e retorna a tupla (min_x, min_y, max_x, max_y) correspondente
@@ -82,8 +82,8 @@ class PreparedPage:
             np.array([bbox.x1, bbox.y1, 1.0], dtype=np.float64),
             np.array([bbox.x0, bbox.y1, 1.0], dtype=np.float64),
         ]
-        raw_xs: List[float] = []
-        raw_ys: List[float] = []
+        raw_xs: list[float] = []
+        raw_ys: list[float] = []
         for c in corners:
             transformed = self.inverse_matrix @ c
             # Normalização por coordenadas homogêneas caso a terceira componente seja diferente de 1
@@ -148,7 +148,7 @@ def detect_deskew_angle(cv_img: np.ndarray) -> float:
         return 0.0
 
 
-def deskew_image_with_matrix(cv_img: np.ndarray, angle: float) -> Tuple[np.ndarray, np.ndarray]:
+def deskew_image_with_matrix(cv_img: np.ndarray, angle: float) -> tuple[np.ndarray, np.ndarray]:
     """
     Rotaciona a imagem para retificar a inclinação detectada (deskew).
     Retorna uma tupla contendo a imagem corrigida e a matriz afim homogênea 3x3 correspondente.
@@ -217,7 +217,7 @@ def detect_osd_rotation(cv_img: np.ndarray) -> int:
         return 0
 
 
-def rotate_orthogonal_with_matrix(cv_img: np.ndarray, cw_degrees: int) -> Tuple[np.ndarray, np.ndarray]:
+def rotate_orthogonal_with_matrix(cv_img: np.ndarray, cw_degrees: int) -> tuple[np.ndarray, np.ndarray]:
     """
     Rotaciona a imagem ortogonalmente em 0, 90, 180 ou 270 graus no sentido horário.
     Retorna uma tupla contendo:
@@ -309,7 +309,7 @@ def is_blank_page(cv_img: np.ndarray, std_threshold: float = 6.0) -> bool:
     return bool(white_ratio > 0.992)
 
 
-def has_meaningful_ink(crop_bgr: np.ndarray, min_ink_ratio: float = 0.01) -> Tuple[bool, float]:
+def has_meaningful_ink(crop_bgr: np.ndarray, min_ink_ratio: float = 0.01) -> tuple[bool, float]:
     """
     Avalia se um recorte de imagem contém conteúdo gráfico/textual significativo (tinta).
     Converte para escala de cinza, aplica binarização inversa de Otsu e mede a proporção
@@ -447,9 +447,9 @@ def prepare_page(
 
 def detect_unmapped_ink_regions(
     page_bgr: np.ndarray,
-    blocks: List[OcrBlock],
+    blocks: list[OcrBlock],
     dpi: int = 300,
-) -> List[VlmRegion]:
+) -> list[VlmRegion]:
     """
     Detecta regiões de tinta física (manuscritos, anotações e rubricas) ignoradas
     ou fragmentadas pelo Tesseract, escalonando parâmetros pelo DPI efetivo e filtrando
@@ -528,7 +528,7 @@ def detect_unmapped_ink_regions(
         # 5. Componentes conexos
         num_labels, labels_im, stats, _ = cv2.connectedComponentsWithStats(dilated_ink, connectivity=8)
 
-        candidate_regions: List[VlmRegion] = []
+        candidate_regions: list[VlmRegion] = []
         for lbl_idx in range(1, num_labels):
             cx = int(stats[lbl_idx, cv2.CC_STAT_LEFT])
             cy = int(stats[lbl_idx, cv2.CC_STAT_TOP])
@@ -637,7 +637,7 @@ def compute_page_ink_bbox(page_bgr: np.ndarray, dpi: int = 300) -> BBox:
             max_border_thick = max(6, int(round(8.0 * dpi_scale)))
 
             num_labels, _lbls, stats, _ = cv2.connectedComponentsWithStats(ink_mask, connectivity=8)
-            valid_boxes: List[Tuple[int, int, int, int]] = []
+            valid_boxes: list[tuple[int, int, int, int]] = []
             for idx in range(1, num_labels):
                 cx = int(stats[idx, cv2.CC_STAT_LEFT])
                 cy = int(stats[idx, cv2.CC_STAT_TOP])

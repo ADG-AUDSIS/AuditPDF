@@ -18,14 +18,10 @@
 Modal de Documentação, Atalhos de Teclado e Suporte Técnico CGM (help_modal).
 AuditPDF - CGM-Rio.
 """
-from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QLabel, QPushButton,
-    QTabWidget, QTextBrowser
-)
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QTabWidget, QTextBrowser, QVBoxLayout
 
 from src.config.constants import APP_NAME, APP_VERSION
-from src.config.settings import settings
 from src.ui.theme import get_theme_tokens
 
 

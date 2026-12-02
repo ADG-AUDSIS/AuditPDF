@@ -19,17 +19,14 @@ Renderizador da Prancha A4 Central com Zoom e Destaques de Entidades / Tabelas.
 AuditPDF - CGM-Rio.
 """
 import math
-from typing import List, Optional, Union, Dict, Set, Tuple
-from PySide6.QtWidgets import (
-    QWidget, QScrollArea, QLabel, QVBoxLayout, QApplication, QMenu
-)
-from PySide6.QtCore import Qt, QRect, QPoint, QEvent, Signal
-from PySide6.QtGui import (
-    QPixmap, QImage, QPainter, QColor, QPen, QBrush, QShortcut, QKeySequence
-)
+from typing import Optional, Union
+
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtWidgets import QApplication, QLabel, QMenu, QScrollArea, QVBoxLayout, QWidget
 
 from src.engines.audit_ner import NEREntity
-from src.ui.theme import DEFAULT_OVERLAY_STYLE, OVERLAY_PALETTE, PALETA, USER_HIGHLIGHT_STYLE
+from src.ui.theme import DEFAULT_OVERLAY_STYLE, OVERLAY_PALETTE, PALETA
 
 
 class _A4OverlayCanvas(QLabel):
@@ -189,20 +186,20 @@ class A4DocumentViewer(QScrollArea):
         self._base_pixmap: Optional[QPixmap] = None
         self._scaled_pixmap_cache: Optional[QPixmap] = None
         self._cached_zoom: float = -1.0
-        self._pdf_page_size_pt: Optional[Tuple[float, float]] = None
+        self._pdf_page_size_pt: Optional[tuple[float, float]] = None
         self._current_zoom: float = 1.0
-        self._entities: List[NEREntity] = []
+        self._entities: list[NEREntity] = []
 
         # Estado de seleção e busca de texto (com índice espacial por faixas verticais de 16 pt)
-        self._words: List[dict] = []
-        self._word_y_buckets: Dict[int, List[int]] = {}
+        self._words: list[dict] = []
+        self._word_y_buckets: dict[int, list[int]] = {}
         self._WORD_BUCKET_PT: float = 16.0
-        self._selected_word_indices: Set[int] = set()
+        self._selected_word_indices: set[int] = set()
         self._selected_text: str = ""
-        self._search_rects: List[Tuple[float, float, float, float]] = []
+        self._search_rects: list[tuple[float, float, float, float]] = []
         self._active_search_index: int = -1
-        self._drag_start_pdf_pt: Optional[Tuple[float, float]] = None
-        self._drag_current_pdf_pt: Optional[Tuple[float, float]] = None
+        self._drag_start_pdf_pt: Optional[tuple[float, float]] = None
+        self._drag_current_pdf_pt: Optional[tuple[float, float]] = None
         self._is_selecting: bool = False
 
         # Atalhos de teclado restritos à subárvore do visualizador
@@ -211,7 +208,7 @@ class A4DocumentViewer(QScrollArea):
         self._select_all_shortcut = QShortcut(QKeySequence.SelectAll, self, self.select_all_text)
         self._select_all_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
 
-    def _get_logical_page_size(self) -> Tuple[float, float]:
+    def _get_logical_page_size(self) -> tuple[float, float]:
         """Retorna as dimensões lógicas da página em pontos PDF (72 DPI) para escala e coordenadas."""
         if self._pdf_page_size_pt is not None:
             w, h = self._pdf_page_size_pt
@@ -221,7 +218,7 @@ class A4DocumentViewer(QScrollArea):
             return (float(self._base_pixmap.width()), float(self._base_pixmap.height()))
         return (1.0, 1.0)
 
-    def _widget_pos_to_pdf_pt(self, x: float, y: float) -> Tuple[float, float]:
+    def _widget_pos_to_pdf_pt(self, x: float, y: float) -> tuple[float, float]:
         """Converte coordenadas do widget a4_sheet para coordenadas em pontos do PDF."""
         if (
             self._base_pixmap is None
@@ -237,7 +234,7 @@ class A4DocumentViewer(QScrollArea):
 
     def _rebuild_word_index(self) -> None:
         """Indexa palavras por faixa vertical (bucket de 16 pt) para hit-test O(1) médio no MouseMove."""
-        buckets: Dict[int, List[int]] = {}
+        buckets: dict[int, list[int]] = {}
         b_size = self._WORD_BUCKET_PT
         for idx, w in enumerate(self._words):
             bbox = w.get("bbox")
@@ -272,9 +269,9 @@ class A4DocumentViewer(QScrollArea):
             return (1, round(float(bbox[1]), 1), float(bbox[0]), 0)
 
         sorted_indices = sorted(self._selected_word_indices, key=_word_sort_key)
-        lines: List[str] = []
+        lines: list[str] = []
         current_line_key = None
-        current_line_words: List[str] = []
+        current_line_words: list[str] = []
         for idx in sorted_indices:
             w = self._words[idx]
             if "block_no" in w and "line_no" in w:
@@ -306,7 +303,7 @@ class A4DocumentViewer(QScrollArea):
         )
         b0 = int(sel_rect[1] // self._WORD_BUCKET_PT)
         b1 = int(sel_rect[3] // self._WORD_BUCKET_PT)
-        candidate_indices: Set[int] = set()
+        candidate_indices: set[int] = set()
         for b in range(b0, b1 + 1):
             bucket = self._word_y_buckets.get(b)
             if bucket:
@@ -412,9 +409,9 @@ class A4DocumentViewer(QScrollArea):
     def set_page_pixmap(
         self,
         pixmap: Union[QPixmap, QImage],
-        entities: Optional[List[NEREntity]] = None,
-        words: Optional[List[dict]] = None,
-        page_size_pt: Optional[Tuple[float, float]] = None,
+        entities: Optional[list[NEREntity]] = None,
+        words: Optional[list[dict]] = None,
+        page_size_pt: Optional[tuple[float, float]] = None,
     ) -> None:
         """Define a imagem da folha (QPixmap ou QImage) e redesenha com os eventuais overlays."""
         if isinstance(pixmap, QImage):
@@ -451,7 +448,7 @@ class A4DocumentViewer(QScrollArea):
         self._active_search_index = -1
         self.a4_sheet.clear()
 
-    def set_page_words(self, words: List[dict]) -> None:
+    def set_page_words(self, words: list[dict]) -> None:
         """Atualiza a lista de palavras estruturais da página e limpa seleção anterior."""
         self._words = list(words or [])
         self._rebuild_word_index()
@@ -490,7 +487,7 @@ class A4DocumentViewer(QScrollArea):
 
     def set_search_highlights(
         self,
-        rects: List[Tuple[float, float, float, float]],
+        rects: list[tuple[float, float, float, float]],
         active_index: int = 0,
     ) -> None:
         """Define e desenha retângulos de destaque de pesquisa na prancha A4."""

@@ -20,11 +20,11 @@ Garante execução estritamente local sem sockets de rede e sem telemetria.
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
 import logging
-from typing import List, Dict, Any, Optional, Tuple
+from typing import Any, Optional
 
-from src.engines.providers.base import BaseAIProvider
-from src.engines.local_ai_engine import format_gpu_backend_label
 from src.config.constants import get_model_display_name, resolve_model_path
+from src.engines.local_ai_engine import format_gpu_backend_label
+from src.engines.providers.base import BaseAIProvider
 
 logger = logging.getLogger("AuditPDF.LocalProvider")
 
@@ -85,7 +85,7 @@ class LocalAIProvider(BaseAIProvider):
         name = get_model_display_name(self.model_path)
         return f"IA Local Offline ({name})"
 
-    def test_connection(self) -> Tuple[bool, str]:
+    def test_connection(self) -> tuple[bool, str]:
         import src.engines.local_ai_engine as _lae
         avail = _lae.VLMSession.check_availability(
             model_path=resolve_model_path(self.model_path),
@@ -142,8 +142,8 @@ class LocalAIProvider(BaseAIProvider):
 
         return self._run_with_session(_invoke)
 
-    def locate_regions(self, image_bytes: bytes) -> List[Dict[str, Any]]:
-        def _invoke(vlm: Any) -> List[Dict[str, Any]]:
+    def locate_regions(self, image_bytes: bytes) -> list[dict[str, Any]]:
+        def _invoke(vlm: Any) -> list[dict[str, Any]]:
             regs = vlm.locate_regions(image_bytes)
             return [
                 {

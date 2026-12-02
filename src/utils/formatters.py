@@ -20,7 +20,8 @@ AuditPDF - CGM-Rio.
 """
 import math
 import re
-from typing import Any, Optional, Tuple, Union
+from typing import Any, Optional, Union
+
 
 def parse_brazilian_currency_to_float(raw_text: str) -> Optional[float]:
     """
@@ -287,10 +288,9 @@ def unwrap_markdown_fences(text: str, strip_inline_code_blocks: bool = False) ->
         if had_outer_open:
             cleaned = _RE_OUTER_OPEN_FENCE.sub("", cleaned, count=1)
 
-        if _RE_OUTER_CLOSE_FENCE.search(cleaned):
+        if _RE_OUTER_CLOSE_FENCE.search(cleaned) and (had_outer_open or (cleaned.count("```") % 2 == 1)):
             # Remove fechamento final se havia abertura externa ou se restou cerca desbalanceada
-            if had_outer_open or (cleaned.count("```") % 2 == 1):
-                cleaned = _RE_OUTER_CLOSE_FENCE.sub("", cleaned, count=1)
+            cleaned = _RE_OUTER_CLOSE_FENCE.sub("", cleaned, count=1)
 
         # 3. Opcionalmente descarta blocos inline embutidos no meio de prosa
         if strip_inline_code_blocks and "```" in cleaned:

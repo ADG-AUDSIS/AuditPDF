@@ -23,12 +23,12 @@ e resultados estruturados de páginas processadas.
 AuditPDF - CGM-Rio.
 """
 import math
-from enum import Enum
 from dataclasses import dataclass, field
-from typing import List, Tuple, Optional, Any, Protocol, runtime_checkable
+from enum import StrEnum
+from typing import Any, Optional, Protocol, runtime_checkable
 
 
-class OcrMode(str, Enum):
+class OcrMode(StrEnum):
     """
     Modos de execução do motor de OCR Híbrido.
     - FAST: Execução ultra rápida apenas com Tesseract 5.
@@ -68,7 +68,7 @@ class BBox:
         """Área superficial total da caixa delimitadora em pixels quadrados."""
         return self.width * self.height
 
-    def as_tuple(self) -> Tuple[float, float, float, float]:
+    def as_tuple(self) -> tuple[float, float, float, float]:
         """Retorna as coordenadas como tupla (x0, y0, x1, y1)."""
         return (float(self.x0), float(self.y0), float(self.x1), float(self.y1))
 
@@ -144,7 +144,7 @@ class OcrLine:
     """
     Linha de leitura horizontal composta por uma sequência de palavras alinhadas.
     """
-    words: List[OcrWord]
+    words: list[OcrWord]
     bbox: BBox
     line_index: int = 0
 
@@ -168,7 +168,7 @@ class OcrBlock:
     Representa a unidade primária de decisão para roteamento inteligente ao VLM.
     """
     block_id: int
-    lines: List[OcrLine]
+    lines: list[OcrLine]
     bbox: BBox
     label: str = "impresso"  # "impresso", "manuscrito", "carimbo", "assinatura"
     is_orphan: bool = False  # Verdadeiro se detectado pelo VLM sem âncora no Tesseract
@@ -178,7 +178,7 @@ class OcrBlock:
     guard_decision: str = "accepted"  # Decisão do guardrail de alucinação: "accepted", "fallback_tesseract"
 
     @property
-    def words(self) -> List[OcrWord]:
+    def words(self) -> list[OcrWord]:
         """Lista plana contendo todas as palavras de todas as linhas do bloco em ordem."""
         return [w for line in self.lines for w in line.words]
 
@@ -215,7 +215,7 @@ class VlmRegion:
     """
     bbox: BBox  # Coordenadas em pixels na imagem pré-processada
     label: str  # "manuscrito", "carimbo", "assinatura", "impresso"
-    raw_bbox_norm: Tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)  # Coordenadas [0-1000] normalizadas
+    raw_bbox_norm: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)  # Coordenadas [0-1000] normalizadas
 
 
 @dataclass
@@ -225,7 +225,7 @@ class PlacedWord:
     na camada de texto invisível (PDF pesquisável ISO 19005).
     """
     text: str
-    rect_pdf: Tuple[float, float, float, float]  # (x0, y0, x1, y1) em pontos PDF (72 dpi)
+    rect_pdf: tuple[float, float, float, float]  # (x0, y0, x1, y1) em pontos PDF (72 dpi)
     skew_angle_deg: float = 0.0  # Rotação residual da palavra em graus para renderização correta
     osd_rotation_deg: int = 0  # Rotação ortogonal OSD da página em graus (0, 90, 180, 270)
     confidence: float = 100.0  # Nível de confiança da palavra posicionada
@@ -242,8 +242,8 @@ class PageResult:
     is_blank: bool = False  # Verdadeiro se classificada como página em branco
     osd_rotation_deg: int = 0  # Ângulo de rotação ortogonal aplicado (0, 90, 180, 270)
     deskew_angle_deg: float = 0.0  # Ângulo de deskew compensado em graus decimais
-    blocks: List[OcrBlock] = field(default_factory=list)  # Blocos reconhecidos e transcritos
-    placed_words: List[PlacedWord] = field(default_factory=list)  # Palavras prontas para injeção no PDF
+    blocks: list[OcrBlock] = field(default_factory=list)  # Blocos reconhecidos e transcritos
+    placed_words: list[PlacedWord] = field(default_factory=list)  # Palavras prontas para injeção no PDF
     markdown_text: str = ""  # Transcrição completa em formato legível Markdown
 
 
@@ -254,7 +254,7 @@ class VlmProtocol(Protocol):
     Garante baixo acoplamento e suporte plugável a diferentes backends locais.
     """
 
-    def locate_regions(self, image_rgb: Any) -> List[VlmRegion]:
+    def locate_regions(self, image_rgb: Any) -> list[VlmRegion]:
         """
         Localiza caixas delimitadoras e classifica regiões de interesse na imagem da página.
         """
