@@ -65,8 +65,8 @@ def test_vlm_discovery_combines_app_and_user_models_dirs(tmp_path, monkeypatch):
 
     m1 = app_models / "NuExtract3-Q5_K_M.gguf"
     m1_mm = app_models / "NuExtract3-Q5_K_M-mmproj-BF16.gguf"
-    m2 = user_models / "Qwen3-VL-4B-Q5_K_M.gguf"
-    m2_mm = user_models / "Qwen3-VL-4B-Q5_K_M-mmproj-BF16.gguf"
+    m2 = user_models / "Qwen3.5-4B-UD-Q4_K_XL.gguf"
+    m2_mm = user_models / "Qwen3.5-4B-UD-Q4_K_XL-mmproj-BF16.gguf"
     for f in (m1, m1_mm, m2, m2_mm):
         f.write_bytes(b"GGUF\x03\x00\x00\x00" + b"\x00" * 32)
 
@@ -77,9 +77,9 @@ def test_vlm_discovery_combines_app_and_user_models_dirs(tmp_path, monkeypatch):
     found = constants.get_available_vlm_models()
     labels = [lbl for lbl, _ in found]
     assert "NuExtract3-Q5_K_M" in labels
-    assert "Qwen3-VL-4B-Q5_K_M" in labels
+    assert "Qwen3.5-4B-UD-Q4_K_XL" in labels
 
-    assert constants.resolve_model_path("Qwen3-VL-4B-Q5_K_M.gguf") == m2
+    assert constants.resolve_model_path("Qwen3.5-4B-UD-Q4_K_XL.gguf") == m2
     assert constants.resolve_mmproj_path(m2) == m2_mm
 
 
@@ -154,3 +154,43 @@ def test_secrets_dpapi_returns_none_gracefully_on_non_windows(monkeypatch):
     monkeypatch.setattr(secrets.os, "name", "posix")
     assert secrets._dpapi_protect("sk-test-secret") is None
     assert secrets._dpapi_unprotect("ZmFrZQ==") is None
+
+
+def test_packaging_installers_and_docs_share_consistent_qwen35_metadata():
+    """Instaladores, scripts Linux/Windows e docs devem apontar para Qwen3.5-4B UD-Q4_K_XL sem Qwen3-VL."""
+    root = Path(__file__).resolve().parent.parent
+    iss = (root / "packaging" / "auditpdf.iss").read_text(encoding="utf-8")
+    sh = (root / "packaging" / "linux" / "baixar-modelos-ia.sh").read_text(encoding="utf-8")
+    ps1 = (root / "packaging" / "build_release.ps1").read_text(encoding="utf-8")
+    linux_build = (root / "packaging" / "linux" / "build_linux.sh").read_text(encoding="utf-8")
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    models_readme = (root / "models" / "README.md").read_text(encoding="utf-8")
+    notices = (root / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    help_modal = (root / "src" / "ui" / "components" / "help_modal.py").read_text(encoding="utf-8")
+
+    expected_base = "Qwen3.5-4B-UD-Q4_K_XL.gguf"
+    expected_mmproj = "Qwen3.5-4B-UD-Q4_K_XL-mmproj-BF16.gguf"
+    expected_sha_base = "b252c5610a42ca82d20fe2a12813e9d069eed89292907e26c783eeb0bc961bc7"
+    expected_sha_mmproj = "302b92d565080b9cc0281186979ae75a7429ec23d14f6f7607a035539b21f3a6"
+    expected_repo = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF"
+
+    for content in (iss, sh, ps1, readme, models_readme, notices):
+        assert expected_base in content
+        assert expected_mmproj in content
+
+    for content in (iss, sh):
+        assert expected_sha_base in content
+        assert expected_sha_mmproj in content
+        assert expected_repo in content
+
+    assert '[ValidateSet("NuExtract3", "Qwen3.5-4B")]' in ps1
+    assert "Qwen3.5-4B" in changelog
+    assert "Qwen3.5-4B" in linux_build
+    assert "Qwen3.5-4B" in help_modal
+
+    for content in (iss, sh, ps1, linux_build, readme, models_readme, notices, changelog, help_modal):
+        lowered = content.lower()
+        assert "qwen3-vl" not in lowered
+        assert "noctrex" not in lowered
+        assert "huihui" not in lowered

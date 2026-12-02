@@ -16,7 +16,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 # =============================================================================
-# Download opcional de modelos VLM offline (NuExtract3 / Qwen3-VL-4B) — Linux
+# Download opcional de modelos VLM offline (NuExtract3 / Qwen3.5-4B) — Linux
 # Renomeia automaticamente o projetor mmproj conforme esperado pelo AuditPDF.
 # =============================================================================
 set -euo pipefail
@@ -35,12 +35,12 @@ FILE_NUEXTRACT_MMPROJ="NuExtract3-Q5_K_M-mmproj-BF16.gguf"
 SHA256_NUEXTRACT_BASE="1e6792f3402347785eb54e965255329e96204233b4bbf717c67a99f267736383"
 SHA256_NUEXTRACT_MMPROJ="9a506ce43544691f4f56f1533768f43e1887ef69b8cd74b2e7a46c4d9a155a01"
 
-URL_QWEN_BASE="https://huggingface.co/noctrex/Huihui-Qwen3-VL-4B-Instruct-abliterated-GGUF/resolve/main/Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf"
-URL_QWEN_MMPROJ="https://huggingface.co/noctrex/Huihui-Qwen3-VL-4B-Instruct-abliterated-GGUF/resolve/main/mmproj-BF16.gguf"
-FILE_QWEN_BASE="Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf"
-FILE_QWEN_MMPROJ="Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M-mmproj-BF16.gguf"
-SHA256_QWEN_BASE="2512dbc59dfdabfee5e2652d735a7ac54ef65827f6e3211baa4bdfd922e0193b"
-SHA256_QWEN_MMPROJ="2a8b818a3b1bfcaa35b736ffd588da1d0c614088651548038a0423f6533fd149"
+URL_QWEN_BASE="https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-UD-Q4_K_XL.gguf"
+URL_QWEN_MMPROJ="https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/mmproj-BF16.gguf"
+FILE_QWEN_BASE="Qwen3.5-4B-UD-Q4_K_XL.gguf"
+FILE_QWEN_MMPROJ="Qwen3.5-4B-UD-Q4_K_XL-mmproj-BF16.gguf"
+SHA256_QWEN_BASE="b252c5610a42ca82d20fe2a12813e9d069eed89292907e26c783eeb0bc961bc7"
+SHA256_QWEN_MMPROJ="302b92d565080b9cc0281186979ae75a7429ec23d14f6f7607a035539b21f3a6"
 
 FORCE_DOWNLOAD="${AUDITPDF_FORCE_DOWNLOAD:-0}"
 
@@ -95,7 +95,7 @@ download_nuextract3() {
     download_file "${URL_NUEXTRACT_MMPROJ}" "${MODELS_DIR}/${FILE_NUEXTRACT_MMPROJ}" "${SHA256_NUEXTRACT_MMPROJ}"
 }
 
-download_qwen3_vl() {
+download_qwen35() {
     download_file "${URL_QWEN_BASE}" "${MODELS_DIR}/${FILE_QWEN_BASE}" "${SHA256_QWEN_BASE}"
     download_file "${URL_QWEN_MMPROJ}" "${MODELS_DIR}/${FILE_QWEN_MMPROJ}" "${SHA256_QWEN_MMPROJ}"
 }
@@ -114,7 +114,7 @@ done
 for arg in "$@"; do
     case "${arg}" in
         --nuextract3) download_nuextract3; exit 0 ;;
-        --qwen3-vl) download_qwen3_vl; exit 0 ;;
+        --qwen3.5-4b|--qwen3.5) download_qwen35; exit 0 ;;
     esac
 done
 
@@ -123,8 +123,8 @@ echo " AuditPDF — Download Opcional de Modelos VLM Offline (GGUF)"
 echo " Pasta de destino: ${MODELS_DIR}"
 echo "================================================================="
 echo "  1) NuExtract3 Q5_K_M + Visão (Recomendado — ~3,6 GB)"
-echo "  2) Qwen3-VL-4B Q5_K_M + Visão (Alternativo — ~3,5 GB)"
-echo "  3) Ambos os modelos (~7,1 GB)"
+echo "  2) Qwen3.5-4B UD-Q4_K_XL + Visão (Alternativo — ~3,4 GB)"
+echo "  3) Ambos os modelos (~7,0 GB)"
 echo "  0) Cancelar"
 echo ""
 read -r -p "Escolha uma opção [1]: " choice
@@ -132,8 +132,8 @@ choice="${choice:-1}"
 
 case "${choice}" in
     1) download_nuextract3 ;;
-    2) download_qwen3_vl ;;
-    3) download_nuextract3; download_qwen3_vl ;;
+    2) download_qwen35 ;;
+    3) download_nuextract3; download_qwen35 ;;
     0) echo "Cancelado."; exit 0 ;;
     *) echo "Opção inválida." >&2; exit 1 ;;
 esac

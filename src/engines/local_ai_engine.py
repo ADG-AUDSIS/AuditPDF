@@ -15,7 +15,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 """
-Motor de IA Local Especialista Sob Demanda (Tier 2 — llama-cpp / Qwen2.5-VL / Qwen3-VL GGUF).
+Motor de IA Local Especialista Sob Demanda (Tier 2 — llama-cpp / NuExtract3 / Qwen3.5-4B GGUF).
 Opera 100% offline com alocação e desalocação dinâmica de RAM (SAD v1.0 / RF09 / RNF01 / RNF03).
 AuditPDF - CGM-Rio.
 """

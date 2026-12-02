@@ -69,7 +69,7 @@ class HelpModal(QDialog):
                 <li><b>Escolher Ferramenta:</b> Selecione uma das ferramentas oficiais especializadas:
                     <ul>
                         <li><b>OCR Inteligente:</b> Reconhecimento óptico híbrido (Tesseract + modelo VLM local em <code>models/</code>) e geração de PDF/A pesquisável.</li>
-                        <li><b>Transcrição com IA:</b> Transcrição de alta fidelidade para manuscritos e carimbos ilegíveis com o modelo VLM configurado (recomendações testadas: NuExtract3 ou Qwen3-VL).</li>
+                        <li><b>Transcrição com IA:</b> Transcrição de alta fidelidade para manuscritos e carimbos ilegíveis com o modelo VLM configurado (recomendações testadas: NuExtract3 ou Qwen3.5-4B).</li>
                         <li><b>AuditNER &amp; LGPD:</b> Identificação e tarjamento de dados pessoais e sensíveis (CPF, CNPJ, Processo SEI, valores BRL, datas, e-mails, telefones e nomes LGPD) com validação Módulo 11.</li>
                     </ul>
                 </li>
@@ -111,7 +111,7 @@ class HelpModal(QDialog):
             <p>O <b>AuditPDF</b> foi concebido sob o princípio de soberania de dados e privacidade por design:</p>
             <ul>
                 <li><b>Operação Offline por Padrão:</b> Nenhuma telemetria ou envio em nuvem ocorre sem solicitação explícita, desbloqueio de trava offline e consentimento por sessão.</li>
-                <li><b>Execução Local sem Nuvem:</b> O motor Tesseract OCR e os modelos VLM locais (.gguf em <code>models/</code>, ex.: recomendações testadas NuExtract3 ou Qwen3-VL) operam estritamente no hardware local.</li>
+                <li><b>Execução Local sem Nuvem:</b> O motor Tesseract OCR e os modelos VLM locais (.gguf em <code>models/</code>, ex.: recomendações testadas NuExtract3 ou Qwen3.5-4B) operam estritamente no hardware local.</li>
                 <li><b>Conformidade Regulatória LGPD:</b> Detecção nativa de dados pessoais e sensíveis (CPF/CNPJ Módulo 11, e-mails, telefones e nomes) com suporte a tarjamento digital.</li>
                 <li><b>Trilha de Auditoria Local:</b> Operações são registradas em SQLite WAL local com proteção de imutabilidade por triggers e referência de hash SHA-256 dos arquivos.</li>
             </ul>

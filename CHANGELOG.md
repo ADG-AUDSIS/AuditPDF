@@ -15,7 +15,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e es
   - `release.yml` automatizando o build e publicação de Windows (`.exe`) + Linux (`.tar.xz`) no GitHub Releases a cada tag `v*.*.*`.
 - **Empacotamento e Instaladores Windows (`packaging/`):**
   - Receita PyInstaller (`--onedir`, sem console) em `packaging/auditpdf.spec` com **Tesseract OCR 5** (`por`, `eng`, `osd`) e `llama-cpp-python` (CPU + GPU Vulkan) embutidos.
-  - Instalador **Inno Setup 6** em Português do Brasil (`packaging/auditpdf.iss`, sem exigência de privilégios de administrador) nos modos **Online Leve** (download opcional integrado de NuExtract3 e/ou Qwen3-VL-4B) e **Offline Completo** (modelo VLM embutido via `DiskSpanning`).
+  - Instalador **Inno Setup 6** em Português do Brasil (`packaging/auditpdf.iss`, sem exigência de privilégios de administrador) nos modos **Online Leve** (download opcional integrado de NuExtract3 e/ou Qwen3.5-4B) e **Offline Completo** (modelo VLM embutido via `DiskSpanning`).
   - Pipeline automatizado de release em `packaging/build_release.ps1` e gerador de ícone multi-resolução `packaging/generate_icon.py` (`resources/branding/auditpdf.ico`).
 - **Execução empacotada zero-configuração:** resolução automática de Tesseract embutido (`TESSDATA_PREFIX`), DLLs do `llama_cpp` (`os.add_dll_directory`) e descoberta multi-diretório de modelos GGUF (`<instalação>/models` e `%APPDATA%/CGM-Rio/AuditPDF/models`), além do botão **Abrir Pasta de Modelos** nas Configurações.
 - **Modularização do motor VLM (`src/engines/vlm/`):** separação dedicada de leitura de cabeçalhos GGUF (`gguf_header.py`) e parsers estruturados (`parsers.py`).

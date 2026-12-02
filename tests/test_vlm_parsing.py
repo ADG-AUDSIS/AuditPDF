@@ -676,6 +676,7 @@ class TestVlmHardwareAccelerationDetection:
         fake_llama_mod.llama_backend_init = lambda: calls.append("init")
         fake_llama_mod.llama_supports_gpu_offload = lambda: True
         monkeypatch.setitem(sys.modules, "llama_cpp", fake_llama_mod)
+        monkeypatch.setattr(VLMSession, "_query_ggml_devices", staticmethod(lambda: None))
 
         assert VLMSession.detect_gpu_support() is True
         assert calls == ["init"]

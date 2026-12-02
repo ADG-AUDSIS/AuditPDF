@@ -23,8 +23,8 @@
     3. Compila o executável --onedir via PyInstaller (dist/AuditPDF/AuditPDF.exe).
     4. Executa smoke-test do executável empacotado.
     5. Compila o(s) instalador(es) Inno Setup 6 em dist/installer/:
-       - Online: arquivo único (~200 MB) com download opcional integrado de NuExtract3 / Qwen3-VL-4B.
-       - Offline: pacote completo (Setup.exe + .bin) com modelo VLM embutido (NuExtract3 ou Qwen3-VL).
+       - Online: arquivo único (~200 MB) com download opcional integrado de NuExtract3 / Qwen3.5-4B.
+       - Offline: pacote completo (Setup.exe + .bin) com modelo VLM embutido (NuExtract3 ou Qwen3.5-4B).
 .EXAMPLE
     .\packaging\build_release.ps1 -Target Both -OfflineModel NuExtract3
 #>
@@ -33,7 +33,7 @@ param(
     [ValidateSet("Online", "Offline", "Both", "ExeOnly")]
     [string]$Target = "Both",
 
-    [ValidateSet("NuExtract3", "Qwen3-VL")]
+    [ValidateSet("NuExtract3", "Qwen3.5-4B")]
     [string]$OfflineModel = "NuExtract3",
 
     [string]$TesseractDir = "C:\Program Files\Tesseract-OCR",
@@ -171,7 +171,7 @@ New-Item -ItemType Directory -Path $InstallerOutDir -Force | Out-Null
 $IssFile = Join-Path $RepoRoot "packaging\auditpdf.iss"
 
 if ($Target -eq "Online" -or $Target -eq "Both") {
-    Write-Host " -> Compilando Instalador ONLINE (arquivo único com download opcional de NuExtract3/Qwen3-VL)..." -ForegroundColor Cyan
+    Write-Host " -> Compilando Instalador ONLINE (arquivo único com download opcional de NuExtract3/Qwen3.5-4B)..." -ForegroundColor Cyan
     & $Iscc "/DAppVersion=$AppVersion" "/DBuildMode=online" $IssFile
     if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar instalador Online." }
 }
@@ -190,8 +190,8 @@ if ($Target -eq "Offline" -or $Target -eq "Both") {
         )
     } else {
         $modelFiles = @(
-            "Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf",
-            "Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M-mmproj-BF16.gguf"
+            "Qwen3.5-4B-UD-Q4_K_XL.gguf",
+            "Qwen3.5-4B-UD-Q4_K_XL-mmproj-BF16.gguf"
         )
     }
 

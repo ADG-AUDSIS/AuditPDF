@@ -125,31 +125,29 @@ def test_discover_vlm_models_caches_unchanged_dir_and_avoids_log_spam(tmp_path, 
     assert len(info_msgs_after) == 1
 
 
-def test_discover_qwen3_vl_original_filenames(tmp_path):
-    """Garante que Qwen3-VL-4B-Instruct seja reconhecido pelo nome original sem alias hardcoded."""
+def test_discover_qwen35_ud_q4_k_xl_and_base_stem_mmproj(tmp_path):
+    """Garante reconhecimento de Qwen3.5-4B (UD-Q4_K_XL) pelo nome original e por base_stem."""
     models_dir = tmp_path / "models_qwen"
     models_dir.mkdir()
 
-    m1 = models_dir / "Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf"
-    p1 = models_dir / "Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M-mmproj-F16.gguf"
-    m2 = models_dir / "Qwen3-VL-4B-Instruct-Q5_K_M.gguf"
-    p2 = models_dir / "Qwen3-VL-4B-Instruct-Q5_K_M-mmproj-BF16.gguf"
+    m1 = models_dir / "Qwen3.5-4B-UD-Q4_K_XL.gguf"
+    p1 = models_dir / "Qwen3.5-4B-UD-Q4_K_XL-mmproj-BF16.gguf"
+    m2_dir = tmp_path / "models_qwen_basestem"
+    m2_dir.mkdir()
+    m2 = m2_dir / "Qwen3.5-4B-UD-Q4_K_XL.gguf"
+    p2 = m2_dir / "Qwen3.5-4B-mmproj-BF16.gguf"
 
     for f in (m1, p1, m2, p2):
         f.write_bytes(GGUF_MAGIC + b"\x00" * 16)
 
     assert find_matching_mmproj(m1, models_dir) == p1
-    assert find_matching_mmproj(m2, models_dir) == p2
+    assert find_matching_mmproj(m2, m2_dir) == p2
 
     discovered = discover_vlm_models(models_dir)
     assert discovered == [
         (
-            "Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M",
+            "Qwen3.5-4B-UD-Q4_K_XL",
             str(m1.resolve()),
-        ),
-        (
-            "Qwen3-VL-4B-Instruct-Q5_K_M",
-            str(m2.resolve()),
         ),
     ]
 

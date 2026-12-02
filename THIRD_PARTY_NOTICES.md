@@ -115,9 +115,9 @@ Os pesos binários em formato `.gguf` **não são distribuídos neste repositór
   - Repositório: <https://huggingface.co/numind/NuExtract3-GGUF>
   - Arquivos esperados em `models/`: `NuExtract3-Q5_K_M.gguf` e `NuExtract3-Q5_K_M-mmproj-BF16.gguf` (renomeado a partir de `mmproj-NuExtract3-BF16.gguf`).
 
-- **Qwen3-VL-4B-Instruct (Alternativo)** — Alibaba Cloud / Equipe Qwen (versão *abliterated* por `huihui-ai` e quantização GGUF por `noctrex`) · Licença: `Apache-2.0`
-  - Repositório: <https://huggingface.co/noctrex/Huihui-Qwen3-VL-4B-Instruct-abliterated-GGUF>
-  - Arquivos esperados em `models/`: `Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf` e `Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M-mmproj-F16.gguf` (ou `-mmproj-BF16.gguf`, renomeado a partir do arquivo `mmproj` correspondente).
+- **Qwen3.5-4B (Alternativo)** — Alibaba Cloud / Equipe Qwen (quantização GGUF dinâmica por `unsloth`) · Licença: `Apache-2.0`
+  - Repositório: <https://huggingface.co/unsloth/Qwen3.5-4B-GGUF>
+  - Arquivos esperados em `models/`: `Qwen3.5-4B-UD-Q4_K_XL.gguf` e `Qwen3.5-4B-UD-Q4_K_XL-mmproj-BF16.gguf` (ou `-mmproj-F16.gguf`, renomeado a partir do arquivo `mmproj` correspondente).
 
 **Nota:** Modelos de terceiros adicionados manualmente pelo usuário na pasta `models/` permanecem regidos pelas licenças definidas por seus respectivos autores. Caso o usuário habilite provedores externos opcionais (Google Gemini, OpenAI, Anthropic Claude ou Ollama/vLLM), o uso dessas APIs sujeita-se aos termos de serviço do respectivo provedor.
 
@@ -157,4 +157,4 @@ Os pesos binários em formato `.gguf` **não são distribuídos neste repositór
 | **psutil / NumPy / Jinja2 / MarkupSafe / pywin32-ctypes / SecretStorage** | Telemetria / Numérica / Templates / Cofre | `BSD-3-Clause` | Permissiva |
 | **Ícones SVG** | Ativos Visuais | `ISC` / `MIT` | Permissiva |
 | **Barlow Semi Condensed / Hepta Slab** | Fontes Embutidas | `OFL-1.1` | Livre para uso e incorporação em software |
-| **NuExtract3 / Qwen3-VL-4B-Instruct** *(ext.)* | Pesos VLM GGUF | `Apache-2.0` | Obtidos separadamente pelo usuário |
+| **NuExtract3 / Qwen3.5-4B** *(ext.)* | Pesos VLM GGUF | `Apache-2.0` | Obtidos separadamente pelo usuário |

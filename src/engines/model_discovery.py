@@ -103,9 +103,9 @@ def find_matching_mmproj(model_path: Path, search_dir: Optional[Path] = None) ->
         if stem_lower in m.stem.lower() and is_valid_gguf(m):
             return m
 
-    # 3. Busca por base stem removendo apenas sufixo de quantização/precisão
+    # 3. Busca por base stem removendo apenas sufixo de quantização/precisão (inclui prefixo UD-)
     base_stem = re.sub(
-        r"(?:[-_](?:U?Q\d+[A-Z0-9_]*|IQ\d+[A-Z0-9_]*|BF16|F16|F32|FP16|GGUF))+$",
+        r"(?:[-_](?:UD[-_])?(?:U?Q\d+[A-Z0-9_]*|IQ\d+[A-Z0-9_]*|BF16|F16|F32|FP16|GGUF))+$",
         "",
         stem,
         flags=re.IGNORECASE,
