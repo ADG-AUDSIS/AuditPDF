@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 
 from src.config.settings import settings
 from src.ui.components.icon_provider import BrandMark, IconProvider
+from src.ui.theme import PALETA, get_theme_tokens, get_token
 
 
 class AppTopBar(QFrame):
@@ -98,7 +99,9 @@ class AppTopBar(QFrame):
         # Ícone de busca integrado à esquerda
         self.search_icon_label = QLabel(self.search_box)
         self.search_icon_label.setObjectName("TopBarSearchIcon")
-        self.search_icon_label.setPixmap(IconProvider.get_pixmap("search", color="#5b6678", size=14))
+        self.search_icon_label.setPixmap(
+            IconProvider.get_pixmap("search", color=get_token("@text-muted@"), size=14)
+        )
         search_box_layout.addWidget(self.search_icon_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.search_input = QLineEdit(self.search_box)
@@ -182,7 +185,7 @@ class AppTopBar(QFrame):
         self.btn_open.setProperty("variant", "primary")
         self.btn_open.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        plus_icon = IconProvider.get_icon("plus", color="#293241", size=15)
+        plus_icon = IconProvider.get_icon("plus", color=PALETA["grafite"], size=15)
         if not plus_icon.isNull():
             self.btn_open.setIcon(plus_icon)
 
@@ -193,18 +196,18 @@ class AppTopBar(QFrame):
 
     def update_theme_colors(self, theme_name: str = "light") -> None:
         """Atualiza cores do título e ícones da barra superior conforme o tema ativo."""
-        is_dark = str(theme_name or "").strip().lower() == "dark"
-        audit_color = "#f1f5f9" if is_dark else "#293241"
-        search_icon_color = "#94a3b8" if is_dark else "#5b6678"
+        tokens = get_theme_tokens(theme_name)
+        audit_color = tokens["@text-primary@"]
+        search_icon_color = tokens["@text-muted@"]
+        orange_color = PALETA["laranja"]
         self.title_label.setText(
             f'<span style="color: {audit_color}; font-family: \'Barlow Semi Condensed\', \'Segoe UI\', sans-serif; font-weight: 800; font-size: 19px; letter-spacing: -0.3px;">Audit</span>'
-            f'<span style="color: #fc814a; font-family: \'Barlow Semi Condensed\', \'Segoe UI\', sans-serif; font-weight: 800; font-size: 19px; letter-spacing: -0.3px;">PDF</span>'
+            f'<span style="color: {orange_color}; font-family: \'Barlow Semi Condensed\', \'Segoe UI\', sans-serif; font-weight: 800; font-size: 19px; letter-spacing: -0.3px;">PDF</span>'
         )
         if hasattr(self, "search_icon_label"):
             self.search_icon_label.setPixmap(IconProvider.get_pixmap("search", color=search_icon_color, size=14))
         if hasattr(self, "btn_open"):
-            btn_icon_color = "#293241" if is_dark else "#293241"
-            plus_icon = IconProvider.get_icon("plus", color=btn_icon_color, size=15)
+            plus_icon = IconProvider.get_icon("plus", color=PALETA["grafite"], size=15)
             if not plus_icon.isNull():
                 self.btn_open.setIcon(plus_icon)
 

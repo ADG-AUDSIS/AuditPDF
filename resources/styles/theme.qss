@@ -307,8 +307,8 @@ QLabel.ToolCardDesc, QLabel.ToolActionDesc {
     font-size: 11px;
 }
 QLabel.BadgeTagRec {
-    background-color: #f97316;
-    color: #ffffff;
+    background-color: @badge-rec-bg@;
+    color: @badge-rec-text@;
     font-family: @font_body@;
     font-size: 9px;
     font-weight: 700;
@@ -434,8 +434,8 @@ QPushButton#BtnDrawerCancel:pressed, QPushButton.btn-cancel-config:pressed {
 }
 QPushButton#BtnDrawerExecute, QPushButton.btn-apply-config {
     font-family: @font_body@;
-    color: #ffffff;
-    background-color: #fc814a;
+    color: @on-accent-dark@;
+    background-color: @laranja@;
     border: none;
     border-radius: 6px;
     padding: 7px 18px;
@@ -444,11 +444,11 @@ QPushButton#BtnDrawerExecute, QPushButton.btn-apply-config {
 }
 QPushButton#BtnDrawerExecute:hover, QPushButton.btn-apply-config:hover {
     background-color: @laranja-hover@;
-    color: #ffffff;
+    color: @on-accent-dark@;
 }
 QPushButton#BtnDrawerExecute:pressed, QPushButton.btn-apply-config:pressed {
     background-color: @laranja-pressed@;
-    color: #ffffff;
+    color: @on-accent-dark@;
 }
 QPushButton#BtnDrawerExecute:focus {
     border: 2px solid @orange@;
@@ -655,14 +655,14 @@ QFrame#ToastNotification[severity="error"] {
 }
 QLabel#ToastMessageLabel {
     font-family: @font_body@;
-    color: #ffffff;
+    color: @toast-text@;
     font-weight: 600;
     font-size: 13px;
 }
 QPushButton#ToastActionBtn {
     font-family: @font_body@;
     background-color: rgba(255, 255, 255, 0.16);
-    color: #ffffff;
+    color: @toast-text@;
     border: 1px solid rgba(255, 255, 255, 0.32);
     border-radius: 5px;
     padding: 4px 10px;
@@ -674,7 +674,7 @@ QPushButton#ToastActionBtn:hover {
     background-color: rgba(255, 255, 255, 0.28);
 }
 QPushButton#ToastActionBtn:focus {
-    border: 2px solid #ffffff;
+    border: 2px solid @toast-text@;
 }
 
 /* Dialogs, tabs, progress, menus e visualizadores de texto */
@@ -1370,10 +1370,29 @@ QLabel#ApiPrivacyWarning {
 
 QPushButton#BtnSaveSettings, QPushButton#BtnStartBatch {
     background-color: @primary@;
-    color: #ffffff;
+    color: @on-primary@;
     font-weight: bold;
     border-radius: 6px;
     padding: 8px 16px;
+}
+
+QFrame#BatchHeaderBox, QFrame#BatchConfigBox {
+    background-color: @bg-elevated@;
+    border: 1px solid @border@;
+    border-radius: 8px;
+    padding: 8px;
+}
+
+QLabel#BatchFolderLabel {
+    font-size: 13px;
+    color: @text-primary@;
+    background: transparent;
+}
+
+QLabel#BatchCountLabel {
+    font-size: 12px;
+    color: @text-muted@;
+    background: transparent;
 }
 
 QPushButton#BtnSaveSettings:hover, QPushButton#BtnStartBatch:hover {
@@ -1436,7 +1455,7 @@ QPushButton.LibraryOpenBtn {
 QPushButton.LibraryOpenBtn:hover {
     background-color: @primary@;
     border-color: @primary@;
-    color: #ffffff;
+    color: @on-primary@;
 }
 
 /* Visualizador Markdown Integrado */
@@ -1452,7 +1471,7 @@ QTextBrowser#MarkdownTextBrowser {
     border-radius: 8px;
     padding: 20px 28px;
     selection-background-color: @primary@;
-    selection-color: #ffffff;
+    selection-color: @on-primary@;
 }
 
 /* Diálogo de Consentimento de IA Externa */

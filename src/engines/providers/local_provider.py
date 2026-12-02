@@ -111,15 +111,8 @@ class LocalAIProvider(BaseAIProvider):
         thinking_mode: Optional[bool] = None,
         lang: str = "por",
     ) -> str:
-        from src.engines.local_ai_engine import encode_image_to_data_uri
-        from src.engines.vlm.parsers import (
-            _extract_choice_text,
-            _should_enforce_thinking_closure,
-            get_document_language_spec,
-            strip_forbidden_doc_tags,
-            strip_markdown_fences,
-            strip_thinking_content,
-        )
+        from src.engines.local_ai_engine import run_vlm_page_markdown
+        from src.engines.vlm.parsers import get_document_language_spec
 
         lang_name, _ = get_document_language_spec(lang)
         effective_rules = rules_prompt.strip() if rules_prompt else ""
@@ -137,42 +130,15 @@ class LocalAIProvider(BaseAIProvider):
         effective_thinking = self.thinking_mode if thinking_mode is None else bool(thinking_mode)
 
         def _invoke(vlm: Any) -> str:
-            data_uri, _, _ = encode_image_to_data_uri(image_bytes, max_megapixels=1.8)
-            messages = [
-                {"role": "system", "content": system_prompt},
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": user_task},
-                        {"type": "image_url", "image_url": {"url": data_uri}},
-                    ],
-                },
-            ]
-            from src.config.constants import (
-                VLM_DEFAULT_TEMPERATURE,
-                VLM_DEFAULT_THINKING_TEMPERATURE,
-            )
-            from src.config.settings import settings
-
-            raw_temp = getattr(settings, "vlm_temperature", VLM_DEFAULT_TEMPERATURE)
-            base_temp = float(VLM_DEFAULT_TEMPERATURE if raw_temp is None else raw_temp)
-            temp = (
-                float(VLM_DEFAULT_THINKING_TEMPERATURE)
-                if (effective_thinking and base_temp <= 0.1)
-                else base_temp
-            )
-            resp = vlm.create_chat_completion(
-                messages=messages,
-                max_tokens=2048,
-                temperature=temp,
+            return run_vlm_page_markdown(
+                vlm_session=vlm,
+                image_bytes=image_bytes,
+                system_prompt=system_prompt,
+                user_task=user_task,
                 thinking_mode=effective_thinking,
+                max_megapixels=1.8,
+                max_tokens_cap=2048,
             )
-            raw, finish_reason = _extract_choice_text(resp)
-            enforce_think = _should_enforce_thinking_closure(
-                raw, effective_thinking, finish_reason
-            )
-            cleaned = strip_thinking_content(raw, thinking_mode=enforce_think)
-            return strip_forbidden_doc_tags(strip_markdown_fences(cleaned)).strip()
 
         return self._run_with_session(_invoke)
 

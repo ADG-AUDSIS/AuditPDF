@@ -1192,5 +1192,77 @@ class TestOcrHandwritingMaintenanceFixes:
         assert "SIAM." in extracted or "SIAM" in extracted
 
 
+def test_pipeline_sets_worker_ocr_status_before_emit_finished(tmp_path, monkeypatch):
+    """worker.ocr_status já deve estar preenchido no momento em que emit_finished() é chamado."""
+    in_pdf = tmp_path / "fallback_test.pdf"
+    out_pdf = tmp_path / "fallback_out.pdf"
+    doc = fitz.open()
+    pg = doc.new_page(width=400, height=600)
+    pg.insert_text((40, 60), "Texto de teste")
+    doc.save(str(in_pdf))
+    doc.close()
+
+    seen_status_inside_finished = []
+
+    class FakeWorker:
+        is_cancelled = False
+
+        def check_pause(self):
+            pass
+
+        def emit_progress(self, *_a):
+            pass
+
+        def emit_finished(self, ok, msg):
+            seen_status_inside_finished.append((ok, getattr(self, "ocr_status", None)))
+
+    pipeline = HybridOcrPipeline(mode=OcrMode.ACCURATE, vlm=None, dpi=150, auto_deskew=False, enable_osd=False)
+    monkeypatch.setattr("src.engines.local_ai_engine.LocalAIEngine.is_model_available", lambda **_kw: False)
+
+    w = FakeWorker()
+    pipeline.run(str(in_pdf), str(out_pdf), worker=w)
+
+    assert len(seen_status_inside_finished) == 1
+    ok, status_payload = seen_status_inside_finished[0]
+    assert ok is True
+    assert isinstance(status_payload, dict)
+    assert status_payload["fallback_triggered"] is True
+    assert status_payload["effective_mode"] == "fast"
+
+
+def test_external_vlm_adapter_full_page_prompt_resolution_and_sanitization(monkeypatch):
+    """ExternalAPIOCRAdapter suporta pagina_completa com 1.8 MPx, prompt dedicado e limpeza de tags/fences."""
+    from src.config.settings import settings
+    from src.engines.ocr.external_vlm_adapter import ExternalAPIOCRAdapter
+
+    monkeypatch.setattr(settings, "strict_offline_lock", False)
+    seen = {}
+
+    class DummyProvider:
+        provider_name = "gemini"
+        api_key = "k"
+
+        def transcribe_page(self, image_bytes, prompt="", rules_prompt="", thinking_mode=None, lang="por"):
+            arr = np.frombuffer(image_bytes, dtype=np.uint8)
+            img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+            seen["shape"] = img.shape if img is not None else None
+            seen["prompt"] = prompt
+            return "```markdown\n<figure>x</figure>Texto integral da folha\n```"
+
+    adapter = ExternalAPIOCRAdapter(provider_type="gemini", model_name="gemini-2.5-flash", api_key="k")
+    adapter.provider = DummyProvider()
+
+    # Imagem de 2000x2000 (4 MPx) -> deve cair para <= 1.8 MPx (não 1.2 MPx)
+    big_rgb = np.full((2000, 2000, 3), 255, dtype=np.uint8)
+    out = adapter.transcribe_crop(big_rgb, tesseract_hint="", label="pagina_completa", lang="por")
+
+    assert out == "Texto integral da folha"
+    assert seen["shape"] is not None
+    px_count = seen["shape"][0] * seen["shape"][1]
+    assert 1_500_000 <= px_count <= 1_820_000
+    assert "all visible text on this document page" in seen["prompt"]
+    assert "pagina_completa" not in seen["prompt"]
+
+
 
 

@@ -155,20 +155,22 @@ class AuditNER:
 
     @staticmethod
     def _extract_ocr_text_and_words(
-        page: fitz.Page, dpi: int = 200
+        page: fitz.Page, dpi: int = 200, lang: Optional[str] = None
     ) -> Tuple[str, List[Tuple[float, float, float, float, str]]]:
         """Executa OCR leve em memória para folhas digitalizadas ou híbridas com imagem dominante."""
         try:
             import cv2
+            from src.config.settings import settings
             from src.engines.ocr.tesseract_layout import extract_tesseract_layout
             from src.engines.pdf_structural import PDFStructuralEngine
             from src.utils.image_helpers import pixmap_to_opencv
 
+            eff_lang = (lang or getattr(settings, "ocr_language", "por") or "por").strip()
             rect = page.rect
             mat = PDFStructuralEngine._safe_zoom_matrix(page, float(dpi) / 72.0)
             pix = page.get_pixmap(matrix=mat, colorspace=fitz.csRGB, alpha=False)
             rgb = cv2.cvtColor(pixmap_to_opencv(pix), cv2.COLOR_BGR2RGB)
-            blocks = extract_tesseract_layout(rgb, lang="por")
+            blocks = extract_tesseract_layout(rgb, lang=eff_lang)
             scale = float(rect.width) / float(max(1, pix.width))
             ocr_words: List[Tuple[float, float, float, float, str]] = []
             lines_txt: List[str] = []
@@ -897,7 +899,8 @@ class AuditNER:
                     pass
                 doc.save(str(tmp_file), deflate=True, garbage=3)
 
-            os.replace(str(tmp_file), str(out_file))
+            from src.utils.atomic_io import replace_file_atomic
+            replace_file_atomic(tmp_file, out_file)
         except Exception:
             if tmp_file.exists():
                 try:
@@ -932,9 +935,12 @@ class AuditNER:
             ws = wb.active
             ws.title = "Entidades_AuditNER"
 
+            from src.config.constants import BRAND_COLOR_GRAFITE, EXCEL_HEADER_FONT_FAMILY
+
             headers = ["Folha", "Classe", "Valor Encontrado", "Normalizado / LGPD", "Módulo 11", "Coordenadas (pts)"]
-            header_fill = PatternFill(start_color="293241", end_color="293241", fill_type="solid")
-            header_font = Font(name="Segoe UI", size=11, bold=True, color="FFFFFF")
+            grafite_hex = BRAND_COLOR_GRAFITE.lstrip("#")
+            header_fill = PatternFill(start_color=grafite_hex, end_color=grafite_hex, fill_type="solid")
+            header_font = Font(name=EXCEL_HEADER_FONT_FAMILY, size=11, bold=True, color="FFFFFF")
 
             for col_idx, h in enumerate(headers, start=1):
                 c = ws.cell(row=1, column=col_idx, value=h)

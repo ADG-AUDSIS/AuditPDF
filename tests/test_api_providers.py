@@ -1309,3 +1309,63 @@ def test_secrets_isolated_per_provider_and_consent_tracks_targets(
     assert prompted_urls[0][0].startswith("https://generativelanguage.googleapis.com")
     assert prompted_urls[1][0].startswith("https://generativelanguage.googleapis.com")
     assert prompted_urls[2][0].startswith("https://api.openai.com")
+
+
+def test_gemini_filters_thought_parts_and_uses_app_version_user_agent(unlocked_offline_mode):
+    """Gemini 2.5 ignora parts com thought=True e envia User-Agent com APP_VERSION."""
+    from src.config.constants import APP_VERSION
+
+    provider = ExternalAPIProvider(
+        base_url="https://generativelanguage.googleapis.com",
+        model="gemini-2.5-flash",
+        api_key="test-key",
+        provider_type="gemini",
+    )
+    fake_resp = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {"text": "Raciocínio interno sigiloso", "thought": True},
+                        {"text": "Transcrição oficial."},
+                    ]
+                }
+            }
+        ]
+    }
+    mock_resp = MagicMock()
+    mock_resp.read.return_value = json.dumps(fake_resp).encode("utf-8")
+    mock_resp.__enter__.return_value = mock_resp
+    mock_urlopen = MagicMock(return_value=mock_resp)
+
+    with patch("urllib.request.urlopen", mock_urlopen):
+        out = provider.transcribe_page(b"fake_png")
+
+    assert out == "Transcrição oficial."
+    req = mock_urlopen.call_args[0][0]
+    assert req.headers.get("User-agent") == f"AuditPDF-Desktop/{APP_VERSION}"
+
+
+def test_api_provider_failover_passes_effective_bool_thinking_mode(unlocked_offline_mode):
+    """Failover em transcribe_page repassa eff_thinking (bool) e não Optional[bool]=None."""
+    provider = ExternalAPIProvider(
+        base_url="https://generativelanguage.googleapis.com",
+        model="gemini-old",
+        api_key="test-key",
+        provider_type="gemini",
+    )
+    provider.detected_models = ["gemini-2.5-flash"]
+    seen_thinking = []
+
+    def fake_dispatch(b64_img, prompt_text, system_instruction, mime_type="image/png", thinking_mode=False):
+        seen_thinking.append(thinking_mode)
+        if len(seen_thinking) == 1:
+            raise RuntimeError("HTTP 404 model not found")
+        return "ok-failover"
+
+    with patch.object(provider, "_dispatch_transcribe", side_effect=fake_dispatch):
+        out = provider.transcribe_page(b"fake_png", thinking_mode=None)
+
+    assert out == "ok-failover"
+    assert seen_thinking == [False, False]
+    assert all(isinstance(v, bool) for v in seen_thinking)

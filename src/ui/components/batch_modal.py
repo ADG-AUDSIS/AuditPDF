@@ -39,6 +39,8 @@ from src.config.constants import TOOLS_CATALOG
 from src.config.settings import settings
 from src.config.secrets import get_api_key
 from src.ui.components.external_ai_consent import ExternalAIConsentModal
+from src.ui.components.icon_provider import IconProvider
+from src.ui.theme import get_theme_tokens, get_token
 
 logger = logging.getLogger("AuditPDF.BatchModal")
 
@@ -77,11 +79,19 @@ class BatchModal(QDialog):
         top_box.setObjectName("BatchHeaderBox")
         top_layout = QVBoxLayout(top_box)
 
-        lbl_folder = QLabel(f"📁 <b>Pasta Selecionada:</b> {html.escape(str(self.folder_path))}", top_box)
-        lbl_folder.setStyleSheet("font-size: 13px;")
+        folder_row = QHBoxLayout()
+        folder_row.setContentsMargins(0, 0, 0, 0)
+        folder_row.setSpacing(6)
+        folder_icon = QLabel(top_box)
+        folder_icon.setPixmap(IconProvider.get_pixmap("folder-open", color=get_token("@accent-info@"), size=15))
+        lbl_folder = QLabel(f"<b>Pasta Selecionada:</b> {html.escape(str(self.folder_path))}", top_box)
+        lbl_folder.setObjectName("BatchFolderLabel")
+        folder_row.addWidget(folder_icon)
+        folder_row.addWidget(lbl_folder, 1)
+
         lbl_count = QLabel(f"Foram localizados <b>{len(self.pdf_files)} arquivos (PDF e imagens)</b> prontos para processamento.", top_box)
-        lbl_count.setStyleSheet("font-size: 12px;")
-        top_layout.addWidget(lbl_folder)
+        lbl_count.setObjectName("BatchCountLabel")
+        top_layout.addLayout(folder_row)
         top_layout.addWidget(lbl_count)
         layout.addWidget(top_box)
 
@@ -143,6 +153,7 @@ class BatchModal(QDialog):
         self.rb_dest_custom.toggled.connect(self.txt_dest_custom.setEnabled)
 
         btn_browse = QPushButton(" Escolher Pasta...", cfg_box)
+        btn_browse.setIcon(IconProvider.get_icon("folder-open", color=get_token("@text-primary@"), size=14))
         btn_browse.setCursor(Qt.PointingHandCursor)
         btn_browse.setEnabled(False)
         self.btn_browse_dest = btn_browse
@@ -181,11 +192,13 @@ class BatchModal(QDialog):
         # Botões Inferiores
         btn_box = QHBoxLayout()
         self.btn_cancel = QPushButton(" Fechar", self)
+        self.btn_cancel.setIcon(IconProvider.get_icon("x", color=get_token("@text-primary@"), size=13))
         self.btn_cancel.setCursor(Qt.PointingHandCursor)
         self.btn_cancel.clicked.connect(self._on_cancel_or_close)
 
-        self.btn_start = QPushButton(" ▶ Iniciar Processamento em Lote", self)
+        self.btn_start = QPushButton(" Iniciar Processamento em Lote", self)
         self.btn_start.setObjectName("BtnStartBatch")
+        self.btn_start.setIcon(IconProvider.get_icon("play", color=get_token("@on-primary@"), size=13))
         self.btn_start.setCursor(Qt.PointingHandCursor)
         self.btn_start.clicked.connect(self._start_batch_processing)
 
@@ -222,6 +235,14 @@ class BatchModal(QDialog):
         batch_options: Dict[str, Any] = {}
         is_locked = bool(getattr(settings, "strict_offline_lock", True))
         if tool_id in ("ocr", "local-ai"):
+            common_opts = {
+                "mode": getattr(settings, "ocr_mode", "hybrid"),
+                "lang": getattr(settings, "ocr_language", "por"),
+                "thinking_mode": getattr(settings, "thinking_mode_default", True),
+                "auto_deskew": getattr(settings, "auto_deskew_default", True),
+                "remove_blank": getattr(settings, "remove_blank_pages_default", False),
+                "api_timeout_seconds": getattr(settings, "api_timeout_seconds", 60),
+            }
             if (not is_locked) and self.rb_batch_api.isChecked():
                 from src.engines.providers.api_provider import DEFAULT_ENDPOINTS
                 p_type = (getattr(settings, "api_provider_type", "gemini") or "gemini").lower()
@@ -245,8 +266,9 @@ class BatchModal(QDialog):
                 parent_win = self.parent()
                 top_bar = getattr(parent_win, "top_bar", None) if parent_win is not None else None
                 if top_bar is not None and hasattr(top_bar, "set_offline_mode"):
-                    top_bar.set_offline_mode(False)
+                    top_bar.set_offline_mode(False, provider_name=p_type.upper())
                 batch_options = {
+                    **common_opts,
                     "ai_engine": "api",
                     "api_provider": p_type,
                     "api_model": m_name,
@@ -254,7 +276,7 @@ class BatchModal(QDialog):
                     "api_key": api_key,
                 }
             else:
-                batch_options = {"ai_engine": "local"}
+                batch_options = {**common_opts, "ai_engine": "local"}
 
         self.is_running = True
         self._was_cancelled = False
@@ -309,8 +331,10 @@ class BatchModal(QDialog):
         if current < self.table.rowCount():
             item = self.table.item(current, 1)
             if item:
-                item.setText("⏳ Processando...")
-                item.setForeground(QColor("#3d5a80"))
+                tokens = get_theme_tokens()
+                item.setText("Processando...")
+                item.setIcon(IconProvider.get_icon("clock", color=tokens["@status-running-text@"], size=13))
+                item.setForeground(QColor(tokens["@status-running-text@"]))
 
     def _on_file_result(self, payload: Any) -> None:
         if not isinstance(payload, dict):
@@ -324,29 +348,42 @@ class BatchModal(QDialog):
         details_item = self.table.item(idx, 2)
 
         if status_item and details_item:
+            tokens = get_theme_tokens()
             if status == "OK":
-                status_item.setText("✅ Concluído")
-                status_item.setForeground(QColor("#16a34a"))
+                color = tokens["@status-ok-text@"]
+                status_item.setText("Concluído")
+                status_item.setIcon(IconProvider.get_icon("check", color=color, size=13))
+                status_item.setForeground(QColor(color))
                 details_item.setText(res.get("output_file", details))
             elif status == "PASSWORD":
-                status_item.setText("🔒 Senha")
-                status_item.setForeground(QColor("#ea580c"))
+                color = tokens["@orange-text@"]
+                status_item.setText("Senha")
+                status_item.setIcon(IconProvider.get_icon("shield-alert", color=color, size=13))
+                status_item.setForeground(QColor(color))
                 details_item.setText(details)
             elif status == "CORRUPTED":
-                status_item.setText("❌ Corrompido")
-                status_item.setForeground(QColor("#dc2626"))
+                color = tokens["@danger-text@"]
+                status_item.setText("Corrompido")
+                status_item.setIcon(IconProvider.get_icon("x", color=color, size=13))
+                status_item.setForeground(QColor(color))
                 details_item.setText(details)
             elif status == "CANCELLED":
-                status_item.setText("⏹️ Cancelado")
-                status_item.setForeground(QColor("#64748b"))
+                color = tokens["@text-muted@"]
+                status_item.setText("Cancelado")
+                status_item.setIcon(IconProvider.get_icon("square", color=color, size=13))
+                status_item.setForeground(QColor(color))
                 details_item.setText(details)
             elif status == "SKIPPED":
-                status_item.setText("⏭️ Ignorado")
-                status_item.setForeground(QColor("#64748b"))
+                color = tokens["@text-muted@"]
+                status_item.setText("Ignorado")
+                status_item.setIcon(IconProvider.get_icon("file-text", color=color, size=13))
+                status_item.setForeground(QColor(color))
                 details_item.setText(details)
             else:
-                status_item.setText("⚠️ Erro")
-                status_item.setForeground(QColor("#dc2626"))
+                color = tokens["@danger-text@"]
+                status_item.setText("Erro")
+                status_item.setIcon(IconProvider.get_icon("alert-triangle", color=color, size=13))
+                status_item.setForeground(QColor(color))
                 details_item.setText(details)
 
     def _on_batch_finished(self, success: bool, msg: str) -> None:

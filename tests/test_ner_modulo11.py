@@ -165,3 +165,51 @@ class TestNERModulo11:
             ("VALOR_BRL", "R$ 500,00"),
         ]
         assert rows[0]["raw_value"] == "123.***.***-09"
+
+
+def test_auditner_ocr_fallback_uses_settings_ocr_language_and_atomic_replace(tmp_path, monkeypatch):
+    """AuditNER usa settings.ocr_language no OCR de fallback e replace_file_atomic no tarjamento."""
+    import numpy as np
+    import pymupdf as fitz
+    from src.config.settings import settings
+    from src.engines.audit_ner import AuditNER, NEREntity
+
+    orig_lang = settings.ocr_language
+    seen_langs = []
+
+    def fake_extract(rgb, lang="por"):
+        seen_langs.append(lang)
+        return []
+
+    monkeypatch.setattr("src.engines.ocr.tesseract_layout.extract_tesseract_layout", fake_extract)
+    doc = fitz.open()
+    page = doc.new_page(width=400, height=600)
+    try:
+        settings.ocr_language = "eng"
+        AuditNER._extract_ocr_text_and_words(page, dpi=150)
+        assert seen_langs == ["eng"]
+    finally:
+        settings.ocr_language = orig_lang
+        doc.close()
+
+    # Valida tarjamento usando replace_file_atomic sem arquivos temporários sobrando
+    in_pdf = tmp_path / "ner_in.pdf"
+    out_pdf = tmp_path / "ner_redacted.pdf"
+    d2 = fitz.open()
+    p2 = d2.new_page(width=400, height=600)
+    p2.insert_text((40, 80), "CPF: 123.456.789-09")
+    d2.save(str(in_pdf))
+    d2.close()
+
+    ent = NEREntity(
+        entity_type="CPF",
+        raw_value="123.456.789-09",
+        normalized_value="12345678909",
+        page_number=1,
+        bbox=(40.0, 68.0, 180.0, 90.0),
+        is_valid_mod11=True,
+    )
+    res_path = AuditNER.apply_redactions_to_pdf(str(in_pdf), str(out_pdf), [ent])
+    assert res_path == str(out_pdf)
+    assert out_pdf.is_file()
+    assert not list(tmp_path.glob(".tmp_redact_*"))

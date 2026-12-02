@@ -8,7 +8,7 @@ Guia técnico unificado para agentes de codificação e contribuidores do **Audi
 
 - **Linguagem e UI:** Python 3.12+ · PySide6 (Qt6 Widgets) com estilização centralizada via tokens em [`src/ui/theme.py`](src/ui/theme.py) e [`resources/styles/theme.qss`](resources/styles/theme.qss) (especificação em [`DESIGN.md`](DESIGN.md)).
 - **Processamento PDF e Visão:** PyMuPDF (`fitz`), Tesseract OCR 5 (`pytesseract`), OpenCV (`opencv-python-headless`), Pillow.
-- **Exportação e Persistência:** `openpyxl` (relatório Excel do AuditNER), `pydantic` / `pydantic-settings`, SQLite local em modo WAL, escrita atômica (`src/utils/atomic_io.py`) e `keyring` + DPAPI (`src/config/secrets.py`).
+- **Exportação e Persistência:** `openpyxl` (relatório Excel do AuditNER), `pydantic`, SQLite local em modo WAL, escrita atômica (`src/utils/atomic_io.py`) e `keyring` + DPAPI (`src/config/secrets.py`).
 - **IA Multimodal:** `llama-cpp-python` (modelos `.gguf` + `-mmproj*.gguf` sob demanda em `models/`) e adaptador REST opcional (`src/engines/providers/api_provider.py`) para provedores externos quando explicitamente habilitado pelo usuário.
 
 ---

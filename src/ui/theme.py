@@ -135,13 +135,22 @@ DESIGN_TOKENS: Dict[str, str] = {
     "@summary-value@": "#ffffff",
     "@summary-label@": PALETA["azul_claro"],
     "@toast-bg@": PALETA["grafite"],
+    "@toast-text@": "#ffffff",
     "@btn-dark-bg@": PALETA["grafite"],
     "@btn-dark-text@": "#ffffff",
+    "@on-primary@": "#ffffff",
     "@on-accent-dark@": PALETA["grafite"],
+    "@badge-rec-bg@": PALETA["laranja"],
+    "@badge-rec-text@": PALETA["grafite"],
+    "@accent-info@": PALETA["azul"],
     "@orange-text@": "#c2410c",
+    "@status-running-text@": PALETA["azul"],
     "@status-ok-text@": "#15803d",
     "@status-warn-text@": "#b45309",
     "@danger-text@": "#b91c1c",
+    "@danger-icon@": "#e53e3e",
+    "@auditner-icon@": "#d97706",
+    "@table-border@": "#e2e8f0",
     "@chevron-down-icon@": "@icons-dir@/chevron-down.svg",
 
     # Tokens da Paleta Institucional CGM-Rio
@@ -199,9 +208,14 @@ DARK_DESIGN_TOKENS.update({
     "@danger-hover@": "#451a19",
     "@orange-soft@": "#2e1e16",
     "@orange-text@": "#fdba74",
+    "@accent-info@": "#7da2d4",
+    "@status-running-text@": "#7da2d4",
     "@status-ok-text@": "#4ade80",
     "@status-warn-text@": "#fbbf24",
     "@danger-text@": "#f87171",
+    "@danger-icon@": "#f87171",
+    "@auditner-icon@": "#fbbf24",
+    "@table-border@": "#2c3340",
     "@chevron-down-icon@": "@icons-dir@/chevron-down-light.svg",
     "@summary-bg@": "#131720",
     "@summary-box-bg@": "#1c2230",
@@ -209,9 +223,13 @@ DARK_DESIGN_TOKENS.update({
     "@summary-value@": "#f1f5f9",
     "@summary-label@": "#aab9cf",
     "@toast-bg@": "#1e2533",
+    "@toast-text@": "#ffffff",
     "@btn-dark-bg@": "#3d5a80",
     "@btn-dark-text@": "#ffffff",
+    "@on-primary@": "#ffffff",
     "@on-accent-dark@": "#293241",
+    "@badge-rec-bg@": PALETA["laranja"],
+    "@badge-rec-text@": "#293241",
     "@scroll-thumb@": "#334155",
     "@scroll-thumb-hover@": "#475569",
     "@control-border@": "#475569",
@@ -257,6 +275,24 @@ def load_application_fonts() -> Dict[str, Any]:
     if count > 0:
         _FONTS_CACHE.update(result)
     return result
+
+
+def get_theme_tokens(theme_name: str | None = None) -> Dict[str, str]:
+    """Retorna o dicionário de tokens para o tema informado ('light' ou 'dark')."""
+    if theme_name is None:
+        try:
+            from src.config.settings import settings
+            theme_name = getattr(settings, "theme", "light")
+        except Exception:
+            theme_name = "light"
+    norm_theme = "dark" if str(theme_name or "").strip().lower() == "dark" else "light"
+    return DARK_DESIGN_TOKENS if norm_theme == "dark" else DESIGN_TOKENS
+
+
+def get_token(token_name: str, theme_name: str | None = None, default: str = "") -> str:
+    """Resolve um token '@nome@' ou 'nome' para sua string de cor/valor no tema ativo."""
+    key = token_name if token_name.startswith("@") else f"@{token_name}@"
+    return get_theme_tokens(theme_name).get(key, default)
 
 
 _THEME_STYLESHEET_CACHE: Dict[Tuple[str, int], str] = {}

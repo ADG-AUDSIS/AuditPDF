@@ -1838,6 +1838,12 @@ def align_full_page_vlm_with_anchors(
     n_vlm = len(vlm_norms)
     claimed = [False] * n_vlm
     matched_pairs: List[Tuple[OcrBlock, int, int]] = []
+    # Contabiliza âncoras sólidas antes da decomposição de primary_anchors para evitar dupla contagem em secondary_anchors
+    total_solid_anchor_words = sum(
+        len(getattr(a, "words", [])) for a in primary_anchors
+    ) + sum(
+        len(getattr(a, "words", [])) for a in secondary_anchors
+    )
 
     # Passada 1: casa âncoras primárias (blocos sólidos); se um bloco multilinha falhar
     # como um todo (ex.: ruído parcial ou leitura em coluna), decompõe em suas linhas sólidas
@@ -1904,11 +1910,6 @@ def align_full_page_vlm_with_anchors(
 
     # Guarda de cobertura e anti-loop: se a página possui texto impresso sólido (>= 15 palavras),
     # rejeita saídas em loop/truncamento severo para acionar fallback por blocos em vez de apagar a página.
-    total_solid_anchor_words = sum(
-        len(getattr(a, "words", [])) for a in primary_anchors
-    ) + sum(
-        len(getattr(a, "words", [])) for a in secondary_anchors
-    )
     matched_anchor_words = sum(len(getattr(a, "words", [])) for a, _, _ in matched_pairs)
 
     if total_solid_anchor_words >= 15:
@@ -1928,7 +1929,11 @@ def align_full_page_vlm_with_anchors(
         iy1 = max(0, min(h_img, int(round(page_ink_bbox.y1))))
         ix0 = max(0, min(w_img, int(round(page_ink_bbox.x0))))
         ix1 = max(0, min(w_img, int(round(page_ink_bbox.x1))))
-        ink_crop = page_bgr[iy0:iy1, ix0:ix1] if (iy1 > iy0 and ix1 > ix0) else page_bgr
+        ink_crop = (
+            page_bgr[iy0:iy1, ix0:ix1]
+            if (page_bgr is not None and iy1 > iy0 and ix1 > ix0)
+            else page_bgr
+        )
         fp_lines = _align_orphan_block(bbox=page_ink_bbox, vlm_text="\n".join(vlm_lines), crop_bgr=ink_crop)
         if not fp_lines:
             return (False, list(tess_blocks), "empty_aligned_lines")
@@ -2006,16 +2011,17 @@ def align_full_page_vlm_with_anchors(
         iy1 = min(h_img, int(round(ref_y1)) + 6)
         if iy1 <= iy0 + 4:
             return
-        strip_bgr = page_bgr[iy0:iy1, sx0:sx1].copy()
-        strip_mask = anchor_mask[iy0:iy1, sx0:sx1]
-        if strip_bgr.size > 0 and np.any(strip_mask):
-            strip_bgr[strip_mask > 0] = 255
-        if strip_bgr.size > 0:
-            strip_bbox = _create_bbox(float(sx0), float(iy0), float(sx1), float(iy1))
-            ve, ch, cw, _ = _extract_visual_bands_with_mask(strip_bgr, strip_bbox)
-            if ve and ch > 0 and cw > 0:
-                _emit_gap_block(strip_text, strip_bbox, strip_bgr)
-                return
+        if page_bgr is not None:
+            strip_bgr = page_bgr[iy0:iy1, sx0:sx1].copy()
+            strip_mask = anchor_mask[iy0:iy1, sx0:sx1]
+            if strip_bgr.size > 0 and np.any(strip_mask):
+                strip_bgr[strip_mask > 0] = 255
+            if strip_bgr.size > 0:
+                strip_bbox = _create_bbox(float(sx0), float(iy0), float(sx1), float(iy1))
+                ve, ch, cw, _ = _extract_visual_bands_with_mask(strip_bgr, strip_bbox)
+                if ve and ch > 0 and cw > 0:
+                    _emit_gap_block(strip_text, strip_bbox, strip_bgr)
+                    return
         # Fallback limpo na mesma faixa vertical quando não há tinta detectável no recorte inline
         line_h = max(10.0, ref_y1 - ref_y0)
         est_w = min(float(sx1 - sx0), max(line_h * 1.5, float(len(strip_text)) * line_h * 0.55))
@@ -2119,11 +2125,14 @@ def align_full_page_vlm_with_anchors(
                 if cy1 > cy0 + 10:
                     cx_b = _infer_column_x_bounds(ref_anc, None)
                     cx0_s, cx1_s = cx_b if cx_b is not None else (0, w_img)
-                    sl = page_bgr[cy0:cy1, cx0_s:cx1_s].copy()
-                    ms = anchor_mask[cy0:cy1, cx0_s:cx1_s]
-                    if np.any(ms):
-                        sl[ms > 0] = 255
-                    ink_cnt = int(np.count_nonzero(_binarize_crop_for_bands(sl)))
+                    if page_bgr is not None:
+                        sl = page_bgr[cy0:cy1, cx0_s:cx1_s].copy()
+                        ms = anchor_mask[cy0:cy1, cx0_s:cx1_s]
+                        if np.any(ms):
+                            sl[ms > 0] = 255
+                        ink_cnt = int(np.count_nonzero(_binarize_crop_for_bands(sl)))
+                    else:
+                        ink_cnt = 0
                     cand_slices.append((ink_cnt, cy0, cy1, cx_b))
             if cand_slices:
                 cand_slices.sort(key=lambda item: item[0], reverse=True)
@@ -2140,19 +2149,25 @@ def align_full_page_vlm_with_anchors(
 
         slice_x0, slice_x1 = 0, w_img
         if col_x_bounds is not None and col_x_bounds[1] > col_x_bounds[0] + 10:
-            c_sl = page_bgr[gy0:gy1, col_x_bounds[0] : col_x_bounds[1]].copy()
-            c_ms = anchor_mask[gy0:gy1, col_x_bounds[0] : col_x_bounds[1]]
-            if c_sl.size > 0 and np.any(c_ms):
-                c_sl[c_ms > 0] = 255
-            if c_sl.size > 0 and int(np.count_nonzero(_binarize_crop_for_bands(c_sl))) >= 15:
+            if page_bgr is not None:
+                c_sl = page_bgr[gy0:gy1, col_x_bounds[0] : col_x_bounds[1]].copy()
+                c_ms = anchor_mask[gy0:gy1, col_x_bounds[0] : col_x_bounds[1]]
+                if c_sl.size > 0 and np.any(c_ms):
+                    c_sl[c_ms > 0] = 255
+                if c_sl.size > 0 and int(np.count_nonzero(_binarize_crop_for_bands(c_sl))) >= 15:
+                    slice_x0, slice_x1 = col_x_bounds
+            else:
                 slice_x0, slice_x1 = col_x_bounds
 
-        gap_slice_bgr = page_bgr[gy0:gy1, slice_x0:slice_x1].copy()
-        gap_mask = anchor_mask[gy0:gy1, slice_x0:slice_x1]
-        if gap_slice_bgr.size > 0 and np.any(gap_mask):
-            gap_slice_bgr[gap_mask > 0] = 255
+        if page_bgr is not None:
+            gap_slice_bgr = page_bgr[gy0:gy1, slice_x0:slice_x1].copy()
+            gap_mask = anchor_mask[gy0:gy1, slice_x0:slice_x1]
+            if gap_slice_bgr.size > 0 and np.any(gap_mask):
+                gap_slice_bgr[gap_mask > 0] = 255
+        else:
+            gap_slice_bgr = None
 
-        if gap_slice_bgr.size > 0:
+        if gap_slice_bgr is not None and gap_slice_bgr.size > 0:
             rel_ink = compute_page_ink_bbox(gap_slice_bgr, dpi=dpi)
             gx0 = max(0.0, min(float(w_img), float(slice_x0) + rel_ink.x0))
             gx1 = max(gx0 + 5.0, min(float(w_img), float(slice_x0) + rel_ink.x1))

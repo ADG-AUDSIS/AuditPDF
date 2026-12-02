@@ -153,7 +153,7 @@ A janela principal (`MainWindow` em [`src/ui/main_window.py`](src/ui/main_window
 +---------------+-------------------------------------------+-------------------+
 | LeftSidebar   | CenterWorkspace (QStackedWidget)          | DrawerManager     |
 | (230 px)      |                                           | (380 px)          |
-| - Início      | 0. EmptyStage (DropzoneCard/DropzoneBox)  | - Catálogo (4)    |
+| - Início      | 0. EmptyStage (DropzoneCard/DropzoneBox)  | - Catálogo (3)    |
 | - Biblioteca  | 1. ViewerStage (Toolbar + A4 / Grid / MD) | - Detalhes        |
 | - Config.     | 2. SettingsWorkspace (5 cartões)          | - Biblioteca      |
 | - Ajuda       |                                           |                   |
@@ -170,7 +170,7 @@ A janela principal (`MainWindow` em [`src/ui/main_window.py`](src/ui/main_window
 | **Barra Superior** | `AppTopBar` ([`top_bar.py`](src/ui/components/top_bar.py)) | Marca `BrandMark`, campo de busca global (`Ctrl+K` / `Ctrl+F`) que filtra ferramentas e pesquisa texto no documento, pílula dinâmica (`100% Offline` vs. `IA Externa`), barra de RAM do pipeline (`/ 2 GB`) e botão primário *Abrir Processo* (`Ctrl+O`). |
 | **Navegação Esquerda** | `LeftSidebar` ([`left_sidebar.py`](src/ui/components/left_sidebar.py)) | Largura fixa `230 px`. Alterna visões (*Início*, *Biblioteca* com contador, *Configurações Locais* e *Ajuda* via `HelpModal`). No rodapé, exibe o cartão *Verificação dos Motores* (Tesseract 5 OCR, VLM Local e Memória Livre). |
 | **Área Central** | `CenterWorkspace` ([`center_workspace.py`](src/ui/components/center_workspace.py)) | Alterna via `QStackedWidget` entre: **(0)** `DropzoneCard`/`DropzoneBox` para arrastar arquivos ou selecionar pastas; **(1)** `ViewerStage` com barra do leitor (`30×30 px` paginação/zoom, alternância de grade e fechar) e pilha interna entre `A4DocumentViewer` (com destaques de busca e entidades), `PageGridWorkspace` (miniaturas 72 DPI virtualizadas) e `MarkdownDocumentViewer`; **(2)** `SettingsWorkspace` com 5 cartões de configuração. |
-| **Gaveta Direita** | `DrawerManager` ([`drawer_manager.py`](src/ui/drawers/drawer_manager.py)) | Largura fixa `380 px` com transição de opacidade (`160 ms`, `OutCubic`). Alterna entre `DrawerCatalogue` (catálogo das 4 ferramentas + resumo da sessão), `DrawerDetails` (botão voltar, formulário de [`tool_options.py`](src/ui/drawers/tool_options.py), rodapé de execução) e `DrawerLibrary`. |
+| **Gaveta Direita** | `DrawerManager` ([`drawer_manager.py`](src/ui/drawers/drawer_manager.py)) | Largura fixa `380 px` com transição de opacidade (`160 ms`, `OutCubic`). Alterna entre `DrawerCatalogue` (catálogo das 3 ferramentas + resumo da sessão), `DrawerDetails` (botão voltar, formulário de [`tool_options.py`](src/ui/drawers/tool_options.py), rodapé de execução) e `DrawerLibrary`. |
 | **Rodapé** | `InstitutionalFooter` ([`footer.py`](src/ui/components/footer.py)) | Faixa inferior com identificação institucional e indicação de operação local. |
 | **Modais e Feedback** | [`progress_modal.py`](src/ui/components/progress_modal.py), [`batch_modal.py`](src/ui/components/batch_modal.py), [`external_ai_consent.py`](src/ui/components/external_ai_consent.py), [`toast.py`](src/ui/components/toast.py) | Telemetria de tarefas com cancelamento seguro, processamento de pastas em lote, termo de consentimento antes de envios externos e notificações flutuantes. |
 

@@ -29,7 +29,7 @@ from PySide6.QtGui import (
 )
 
 from src.engines.audit_ner import NEREntity
-from src.ui.theme import DEFAULT_OVERLAY_STYLE, OVERLAY_PALETTE, USER_HIGHLIGHT_STYLE
+from src.ui.theme import DEFAULT_OVERLAY_STYLE, OVERLAY_PALETTE, PALETA, USER_HIGHLIGHT_STYLE
 
 
 class _A4OverlayCanvas(QLabel):
@@ -108,10 +108,10 @@ class _A4OverlayCanvas(QLabel):
                     max(1, int((y1 - y0) * scale_y)),
                 )
                 if idx == viewer._active_search_index:
-                    pen = QPen(QColor("#fc814a"), 2)
+                    pen = QPen(QColor(PALETA["laranja"]), 2)
                     brush = QBrush(QColor(252, 129, 74, 130))
                 else:
-                    pen = QPen(QColor("#d6c841"), 1)
+                    pen = QPen(QColor(PALETA["amarelo"]), 1)
                     brush = QBrush(QColor(214, 200, 65, 110))
                 painter.setPen(pen)
                 painter.setBrush(brush)
@@ -143,7 +143,7 @@ class _A4OverlayCanvas(QLabel):
                 sel_y0 = min(p1[1], p2[1])
                 sel_x1 = max(p1[0], p2[0])
                 sel_y1 = max(p1[1], p2[1])
-                painter.setPen(QPen(QColor("#3d5a80"), 1, Qt.DashLine))
+                painter.setPen(QPen(QColor(PALETA["azul"]), 1, Qt.DashLine))
                 painter.setBrush(QBrush(QColor(61, 90, 128, 45)))
                 painter.drawRect(
                     QRect(

@@ -289,8 +289,6 @@ class HybridOcrPipeline:
                     for blk in text_dict.get("blocks", []):
                         for ln in blk.get("lines", []):
                             for sp in ln.get("spans", []):
-                                if int(sp.get("flags", 0)) & 0:  # preserve check clarity
-                                    pass
                                 # Render mode 3 não aparece em dict flags em todas versões; usa palavras visíveis como referência
                                 bbox = sp.get("bbox")
                                 if bbox and len(bbox) == 4 and str(sp.get("text", "")).strip():
@@ -1024,6 +1022,15 @@ class HybridOcrPipeline:
             tmp_file.unlink(missing_ok=True)
 
         if worker:
+            status_info = {
+                "fallback_triggered": self.fallback_triggered,
+                "fallback_reason": self.fallback_reason,
+                "effective_mode": self.effective_mode.value,
+            }
+            try:
+                setattr(worker, "ocr_status", status_info)
+            except Exception:
+                pass
             worker.emit_finished(not cancelled, str(out_file) if not cancelled else "")
 
         return str(out_file) if not cancelled else ""

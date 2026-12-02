@@ -125,13 +125,19 @@ if /i "%ARG1%"=="--cuda" set "IS_MAINT_FLAG=1"
 set "LOCAL_LLAMA_WHL="
 for %%F in ("resources\wheels\llama_cpp_python-*.whl") do set "LOCAL_LLAMA_WHL=%%~fF"
 
+set "PIP_TARGET=."
+if /i "%ARG1%"=="--dev" (
+    set "PIP_TARGET=.[dev]"
+    set "IS_MAINT_FLAG=1"
+)
+if /i "%ARG1%"=="--dev" goto DO_INSTALL
 if /i "%ARG1%"=="--reinstall" goto DO_INSTALL
 if not exist ".venv\.installed" goto DO_INSTALL
 if /i "%ARG1%"=="--cpu" goto INSTALL_LLAMA_ONLY
 if /i "%ARG1%"=="--gpu" goto INSTALL_LLAMA_ONLY
 if /i "%ARG1%"=="--vulkan" goto INSTALL_LLAMA_ONLY
 if /i "%ARG1%"=="--cuda" goto INSTALL_LLAMA_ONLY
-"%VENV_PY%" -c "import PySide6, fitz, cv2, pytesseract, openpyxl, pydantic, psutil, keyring, PIL" >nul 2>&1
+"%VENV_PY%" -c "import PySide6, fitz, cv2, pytesseract, openpyxl, pydantic, psutil, keyring, PIL, jinja2, diskcache" >nul 2>&1
 if errorlevel 1 goto DO_INSTALL
 
 :: Se o ambiente foi instalado antes com wheel CPU-only (sem escolha explicita --cpu) e ha Vulkan, migra 1x
@@ -152,7 +158,7 @@ echo Atualizando pip...
 "%VENV_PY%" -m pip install --upgrade pip
 
 echo Instalando dependencias principais do AuditPDF...
-"%VENV_PY%" -m pip install -e ".[dev]"
+"%VENV_PY%" -m pip install -e "%PIP_TARGET%"
 if errorlevel 1 goto DEPS_ERR
 
 :INSTALL_LLAMA_ONLY

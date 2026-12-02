@@ -27,16 +27,19 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QSizePolicy
 
 from src.config.constants import ICONS_DIR, BRANDING_DIR
+from src.ui.theme import PALETA
 
 __all__ = ["IconProvider", "BrandMark"]
 
 
-_FALLBACK_DIAMOND_SVG = b"""<svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <path d="M50 10 L90 50 L50 90 L10 50 Z" fill="#3d5a80"/>
-    <path d="M10 50 L50 50 L50 90 Z" fill="#293241"/>
-    <path d="M50 10 L90 50 L50 50 Z" fill="#fc814a"/>
-    <path d="M10 50 L30 30 L50 50 Z" fill="#7dcd85"/>
-</svg>"""
+_FALLBACK_DIAMOND_SVG = (
+    '<svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">'
+    f'<path d="M50 10 L90 50 L50 90 L10 50 Z" fill="{PALETA["azul"]}"/>'
+    f'<path d="M10 50 L50 50 L50 90 Z" fill="{PALETA["grafite"]}"/>'
+    f'<path d="M50 10 L90 50 L50 50 Z" fill="{PALETA["laranja"]}"/>'
+    f'<path d="M10 50 L30 30 L50 50 Z" fill="{PALETA["verde"]}"/>'
+    "</svg>"
+).encode("utf-8")
 
 
 def _load_diamond_svg_bytes() -> bytes:

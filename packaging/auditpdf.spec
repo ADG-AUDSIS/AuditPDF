@@ -77,8 +77,6 @@ except Exception as exc:
 hiddenimports = [
     "PySide6.QtSvg",
     "PySide6.QtNetwork",
-    "pydantic_settings",
-    "dotenv",
     "llama_cpp",
     "llama_cpp.llama_chat_format",
     "llama_cpp.mtmd_cpp",

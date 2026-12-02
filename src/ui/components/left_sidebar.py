@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
 
 from src.config.constants import resolve_tesseract_cmd, get_available_vlm_models
 from src.ui.components.icon_provider import IconProvider
+from src.ui.theme import PALETA, get_token
 
 logger = logging.getLogger("AuditPDF.LeftSidebar")
 
@@ -334,15 +335,14 @@ class LeftSidebar(QFrame):
         if theme_name is None:
             from src.config.settings import settings
             theme_name = getattr(settings, "theme", "light")
-        is_dark = str(theme_name or "").strip().lower() == "dark"
-        inactive_color = "#94a3b8" if is_dark else "#5b6678"
+        inactive_color = get_token("@text-muted@", theme_name)
         for name, meta in self._view_meta.items():
             btn: QPushButton = meta["btn"]
             icon_name: str = meta["icon"]
             is_active = (name == active_view)
 
             # Ícone laranja quando selecionado, cor neutra quando inativo
-            color = "#fc814a" if is_active else inactive_color
+            color = PALETA["laranja"] if is_active else inactive_color
             btn_icon = IconProvider.get_icon(icon_name, color=color, size=17)
             if not btn_icon.isNull():
                 btn.setIcon(btn_icon)

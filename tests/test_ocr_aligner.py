@@ -860,3 +860,58 @@ class TestOcrAlignerVisualPrecision:
             "rejected_full_page_repetition_loop",
         )
         assert out_blocks == [solid_block]
+
+    def test_full_page_handles_none_page_bgr_without_type_error(self):
+        """page_bgr=None não gera TypeError nos ramos sem âncoras nem nas lacunas entre âncoras."""
+        from src.engines.ocr.aligner import align_full_page_vlm_with_anchors
+
+        # Sem âncoras
+        ok_empty, blocks_empty, _ = align_full_page_vlm_with_anchors(
+            None, [], "Despacho manuscrito folha inteira", dpi=150
+        )
+        assert ok_empty is True
+        assert len(blocks_empty) >= 1
+
+        # Com âncoras e lacunas
+        anchor_blk = OcrBlock(
+            block_id=1,
+            lines=[
+                OcrLine(
+                    words=[
+                        OcrWord("Processo", BBox(10.0, 20.0, 40.0, 35.0), 95.0),
+                        OcrWord("Auditado", BBox(45.0, 20.0, 80.0, 35.0), 95.0),
+                    ],
+                    bbox=BBox(10.0, 20.0, 80.0, 35.0),
+                )
+            ],
+            bbox=BBox(10.0, 20.0, 80.0, 35.0),
+            label="impresso",
+        )
+        ok_mixed, blocks_mixed, _ = align_full_page_vlm_with_anchors(
+            None, [anchor_blk], "Processo Auditado\nNota complementar manuscrita", dpi=150
+        )
+        assert ok_mixed is True
+        all_text = " ".join(b.text for b in blocks_mixed)
+        assert "Processo" in all_text and "complementar" in all_text
+
+    def test_full_page_no_double_counting_of_decomposed_anchor_words(self):
+        """Sub-âncoras curtas de primary_anchors decompostos não são contadas duas vezes na cobertura."""
+        from src.engines.ocr.aligner import align_full_page_vlm_with_anchors
+
+        # Bloco primário de 12 palavras composto por 6 linhas de 2 palavras (< 15 palavras reais).
+        # Antes da correção, se falhasse como bloco todo, cada linha de 2 palavras era anexada a
+        # secondary_anchors dobrando a contagem para 24 (>= 15) e acionando rejeição indevida.
+        lines = []
+        for row in range(6):
+            y0, y1 = 10.0 + row * 25.0, 30.0 + row * 25.0
+            w1 = OcrWord(f"Termo{row}A", BBox(10.0, y0, 45.0, y1), 95.0, line_index=row, word_index=0)
+            w2 = OcrWord(f"Termo{row}B", BBox(50.0, y0, 85.0, y1), 95.0, line_index=row, word_index=1)
+            lines.append(OcrLine(words=[w1, w2], bbox=BBox(10.0, y0, 85.0, y1), line_index=row))
+        blk_12 = OcrBlock(block_id=1, lines=lines, bbox=BBox(10.0, 10.0, 85.0, 160.0), label="impresso")
+
+        # VLM retorna apenas 6 palavras (50% de 12, mas < 40% de 24 se fosse contado em dobro).
+        ok, _, decision = align_full_page_vlm_with_anchors(
+            None, [blk_12], "Texto divergente curto com seis palavras", dpi=150
+        )
+        assert decision != "rejected_full_page_low_coverage"
+        assert ok is True

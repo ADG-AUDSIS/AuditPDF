@@ -54,7 +54,7 @@ from src.config.constants import (
     resolve_tesseract_cmd,
 )
 from src.config.settings import settings
-from src.ui.theme import apply_theme
+from src.ui.theme import apply_theme, get_theme_tokens, get_token
 from src.ui.components.icon_provider import IconProvider
 from src.core.checkpoint_manager import JOBS_DIR
 from src.core.job_controller import run_in_background_responsive
@@ -117,7 +117,7 @@ class SettingsWorkspace(QWidget):
 
         btn_save = QPushButton(" Salvar Configurações", header_box)
         btn_save.setObjectName("BtnSaveSettings")
-        btn_save.setIcon(IconProvider.get_icon("check-white", color="#ffffff", size=14))
+        btn_save.setIcon(IconProvider.get_icon("check-white", color=get_token("@on-primary@"), size=14))
         btn_save.setCursor(Qt.PointingHandCursor)
         btn_save.clicked.connect(self._save_all_settings)
         header_layout.addWidget(btn_save)
@@ -163,10 +163,10 @@ class SettingsWorkspace(QWidget):
 
     def update_theme_icons(self, theme_name: str = "light") -> None:
         """Atualiza os ícones vetoriais de cards e botões conforme o tema ativo."""
-        is_dark = str(theme_name or "").strip().lower() == "dark"
-        accent = "#7da2d4" if is_dark else "#3d5a80"
-        fg = "#f1f5f9" if is_dark else "#293241"
-        danger = "#f87171" if is_dark else "#b91c1c"
+        tokens = get_theme_tokens(theme_name)
+        accent = tokens["@accent-info@"]
+        fg = tokens["@text-primary@"]
+        danger = tokens["@danger-text@"]
         if hasattr(self, "_header_icon_lbl"):
             self._header_icon_lbl.setPixmap(IconProvider.get_pixmap("sliders", color=accent, size=18))
         for icon_lbl, icon_name in getattr(self, "_bento_card_icons", []):
@@ -195,8 +195,7 @@ class SettingsWorkspace(QWidget):
         if not hasattr(self, "_bento_card_icons"):
             self._bento_card_icons: list[tuple[QLabel, str]] = []
         self._bento_card_icons.append((icon_lbl, icon_name))
-        is_dark = str(getattr(settings, "theme", "light") or "light").strip().lower() == "dark"
-        accent = "#7da2d4" if is_dark else "#3d5a80"
+        accent = get_token("@accent-info@")
         icon_lbl.setPixmap(IconProvider.get_pixmap(icon_name, color=accent, size=18))
         lbl = QLabel(title, box)
         lbl.setTextFormat(Qt.TextFormat.PlainText)

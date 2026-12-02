@@ -250,8 +250,11 @@ class BatchProcessor:
                 OCREngine.generate_searchable_pdf(
                     input_path=str(file_path),
                     output_path=str(output_file),
-                    mode=opts.get("mode", "hybrid"),
-                    lang=opts.get("lang", "por"),
+                    mode=opts.get("mode", getattr(settings, "ocr_mode", "hybrid")),
+                    lang=opts.get("lang", getattr(settings, "ocr_language", "por")),
+                    auto_deskew=opts.get("auto_deskew", getattr(settings, "auto_deskew_default", True)),
+                    remove_blank=opts.get("remove_blank", opts.get("remove_blank_pages", getattr(settings, "remove_blank_pages_default", False))),
+                    thinking_mode=opts.get("thinking_mode", getattr(settings, "thinking_mode_default", True)),
                     pdfa=opts.get("pdfa", True),
                     acceleration=opts.get("acceleration") or getattr(settings, "vlm_acceleration", "auto"),
                     vlm=vlm_adapter,
@@ -280,6 +283,7 @@ class BatchProcessor:
                         model=m_name,
                         api_key=key,
                         provider_type=p_type,
+                        timeout_seconds=opts.get("api_timeout_seconds", getattr(settings, "api_timeout_seconds", 60)),
                     )
                     from src.engines.ocr.preprocess import clamp_safe_dpi
 
@@ -295,7 +299,8 @@ class BatchProcessor:
                             txt = prov.transcribe_page(
                                 pix.tobytes("png"),
                                 rules_prompt=rules_prompt,
-                                language=opts.get("lang", getattr(settings, "ocr_language", "por")),
+                                thinking_mode=opts.get("thinking_mode", getattr(settings, "thinking_mode_default", True)),
+                                lang=opts.get("lang", getattr(settings, "ocr_language", "por")),
                             )
                             sections.append(f"## Folha {page_idx + 1}\n\n{txt}\n")
                             if (page_idx + 1) % BATCH_SIZE == 0:

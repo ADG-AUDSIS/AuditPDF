@@ -204,3 +204,58 @@ def test_batch_custom_folder_collision_and_local_ai_tool(tmp_path, monkeypatch):
     assert res_ai["status"] == "OK"
     assert out_md.is_file()
     assert "Texto transcrito." in out_md.read_text(encoding="utf-8")
+
+
+def test_batch_process_local_ai_external_api_passes_lang_and_thinking(tmp_path, monkeypatch):
+    """Garante que o lote de local-ai com API externa passa lang, thinking_mode e timeout_seconds."""
+    pdf_path = tmp_path / "oficio_api.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((50, 80), "Ofício administrativo")
+    doc.save(str(pdf_path))
+    doc.close()
+
+    captured = {}
+
+    class FakeProvider:
+        def __init__(self, base_url=None, model=None, api_key="", provider_type="gemini", timeout_seconds=60, **_kw):
+            captured["init"] = {
+                "base_url": base_url,
+                "model": model,
+                "api_key": api_key,
+                "provider_type": provider_type,
+                "timeout_seconds": timeout_seconds,
+            }
+
+        def transcribe_page(self, image_bytes, rules_prompt="", thinking_mode=None, lang="por", **_kw):
+            captured["call"] = {
+                "image_len": len(image_bytes),
+                "rules_prompt": rules_prompt,
+                "thinking_mode": thinking_mode,
+                "lang": lang,
+            }
+            return "Texto transcrito pela API externa."
+
+    monkeypatch.setattr("src.config.settings.settings.strict_offline_lock", False)
+    monkeypatch.setattr("src.engines.providers.api_provider.ExternalAPIProvider", FakeProvider)
+
+    out_md = BatchProcessor.resolve_output_filepath(pdf_path, "local-ai", "same_folder")
+    res = BatchProcessor.process_single_file(
+        file_path=pdf_path,
+        tool_id="local-ai",
+        output_file=out_md,
+        options={
+            "ai_engine": "api",
+            "api_provider": "gemini",
+            "api_model": "gemini-2.5-flash",
+            "api_key": "fake-key",
+            "api_timeout_seconds": 45,
+            "thinking_mode": False,
+            "lang": "eng",
+        },
+    )
+    assert res["status"] == "OK"
+    assert captured["init"]["timeout_seconds"] == 45
+    assert captured["call"]["lang"] == "eng"
+    assert captured["call"]["thinking_mode"] is False
+    assert "Texto transcrito pela API externa." in out_md.read_text(encoding="utf-8")

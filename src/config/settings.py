@@ -110,8 +110,46 @@ class UserSettings(BaseModel):
         self.save()
 
     @staticmethod
+    def _parse_dotenv_file(env_file: Path, allowed_keys: tuple[str, ...]) -> Dict[str, str]:
+        """Analisa um arquivo .env preservando aspas, prefixo 'export' e comentários inline."""
+        parsed: Dict[str, str] = {}
+        try:
+            content = env_file.read_text(encoding="utf-8", errors="ignore")
+        except OSError as exc:
+            logger.debug(f"Não foi possível ler arquivo .env ({env_file}): {exc}")
+            return parsed
+
+        for raw_line in content.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export ") and "=" in line[7:]:
+                line = line[7:].strip()
+            if "=" not in line:
+                continue
+
+            raw_key, raw_val = line.split("=", 1)
+            key = raw_key.strip().upper()
+            if key not in allowed_keys:
+                continue
+
+            val = raw_val.strip()
+            if not val:
+                continue
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+                val = val[1:-1].strip()
+            else:
+                if " #" in val:
+                    val = val.split(" #", 1)[0].strip()
+                elif "\t#" in val:
+                    val = val.split("\t#", 1)[0].strip()
+            if val:
+                parsed[key] = val
+        return parsed
+
+    @staticmethod
     def _read_env_overrides() -> Dict[str, str]:
-        """Lê variáveis suportadas do arquivo .env (via pydantic-settings/fallback) e os.environ."""
+        """Lê variáveis suportadas do arquivo .env e de os.environ."""
         keys = (
             "TESSERACT_CMD",
             "AUDITPDF_OFFLINE_ONLY",
@@ -121,25 +159,7 @@ class UserSettings(BaseModel):
         merged: Dict[str, str] = {}
         env_file = BASE_DIR / ".env"
         if env_file.is_file():
-            try:
-                from pydantic_settings import DotEnvSettingsSource
-                dotenv_data = DotEnvSettingsSource(UserSettings, env_file=env_file).init_kwargs()
-                for k, v in dotenv_data.items():
-                    if k.upper() in keys and v is not None:
-                        merged[k.upper()] = str(v).strip()
-            except Exception:
-                try:
-                    for raw_line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
-                        line = raw_line.strip()
-                        if not line or line.startswith("#") or "=" not in line:
-                            continue
-                        k, v = line.split("=", 1)
-                        k = k.strip().upper()
-                        v = v.strip().strip('"').strip("'")
-                        if k in keys and v:
-                            merged[k] = v
-                except Exception:
-                    pass
+            merged.update(UserSettings._parse_dotenv_file(env_file, keys))
         for k in keys:
             env_val = os.environ.get(k)
             if env_val is not None and env_val.strip():

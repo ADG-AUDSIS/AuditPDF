@@ -33,6 +33,8 @@ APP_SUBTITLE = "OCR Inteligente e Análise Documental com IA Local"
 APP_VERSION = "1.0.0"
 INSTITUTION = "Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)"
 SECTOR = "Auditoria-Geral (ADG) / Subcontroladoria de Auditoria e Conformidade (SUBAC)"
+BRAND_COLOR_GRAFITE = "#293241"
+EXCEL_HEADER_FONT_FAMILY = "Segoe UI"
 
 # --- Limites de Hardware e Recursos do Sistema (Orçamento Adaptativo em Dois Níveis) ---
 RAM_HARD_LIMIT_MB = 2048        # Teto de referência para buffers do pipeline (sem pesos VLM)

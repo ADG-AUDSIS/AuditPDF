@@ -35,6 +35,7 @@ import urllib.error
 from urllib.parse import urlparse, quote
 from typing import List, Dict, Any, Optional, Tuple, Set
 
+from src.config.constants import APP_VERSION
 from src.engines.providers.base import BaseAIProvider
 from src.engines.vlm.parsers import _extract_choice_text, get_document_language_spec
 
@@ -364,7 +365,7 @@ class ExternalAPIProvider(BaseAIProvider):
         base_path = self._base_path()
         headers = {
             "Content-Type": "application/json",
-            "User-Agent": "AuditPDF-Desktop/1.0",
+            "User-Agent": f"AuditPDF-Desktop/{APP_VERSION}",
         }
         if self.provider_type == "gemini":
             if base_path.endswith("/v1beta") or base_path.endswith("/v1"):
@@ -565,7 +566,7 @@ class ExternalAPIProvider(BaseAIProvider):
         base_path = self._base_path()
         headers = {
             "Content-Type": "application/json",
-            "User-Agent": "AuditPDF-Desktop/1.0",
+            "User-Agent": f"AuditPDF-Desktop/{APP_VERSION}",
         }
         if self.provider_type == "gemini":
             clean_model = normalize_model_name("gemini", target_model)
@@ -1009,7 +1010,7 @@ class ExternalAPIProvider(BaseAIProvider):
                 )
                 try:
                     return self._dispatch_transcribe(
-                        b64_img, prompt_text, system_instruction, mime_type=mime_type, thinking_mode=thinking_mode
+                        b64_img, prompt_text, system_instruction, mime_type=mime_type, thinking_mode=eff_thinking
                     )
                 except RuntimeError as fb_err:
                     last_err = fb_err
@@ -1070,7 +1071,7 @@ class ExternalAPIProvider(BaseAIProvider):
             if finish_reason in ("SAFETY", "RECITATION", "PROHIBITED_CONTENT"):
                 raise RuntimeError(f"Resposta bloqueada pelo filtro Gemini ({finish_reason}).")
             parts = candidates[0].get("content", {}).get("parts", [])
-            text_parts = [p.get("text", "") for p in parts if "text" in p]
+            text_parts = [p.get("text", "") for p in parts if "text" in p and not p.get("thought")]
             return "\n".join(text_parts).strip()
         return ""
 

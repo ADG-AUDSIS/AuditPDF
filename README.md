@@ -1,11 +1,11 @@
 # AuditPDF — OCR Inteligente e Análise Documental com IA Local
 
-**Leitura inteligente, transcrição com IA local e proteção de dados sensíveis em documentos PDF — Versão para Windows 10/11 (64-bit).**
+**Leitura inteligente, transcrição com IA local e proteção de dados sensíveis em documentos PDF — Versão para Windows 10/11 e Linux x86_64.**
 
 [![Licença: GNU AGPL v3+](https://img.shields.io/badge/Licen%C3%A7a-GNU%20AGPL%20v3%2B-blue.svg)](LICENSE)
 [![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-green.svg)](pyproject.toml)
 [![Interface: PySide6 (Qt6)](https://img.shields.io/badge/Interface-PySide6%20(Qt6)-orange.svg)](src/ui/)
-[![Plataforma: Windows 10/11](https://img.shields.io/badge/Plataforma-Windows%2010%20%7C%2011%20(64--bit)-lightgrey.svg)](#requisitos-do-sistema)
+[![Plataforma: Windows 10/11 | Linux x86_64](https://img.shields.io/badge/Plataforma-Windows%2010%2F11%20%7C%20Linux%20x86__64-lightgrey.svg)](#requisitos-do-sistema)
 
 ---
 
@@ -63,7 +63,7 @@ Por padrão, todo o processamento ocorre **100% localmente** no computador do us
 
 | Requisito | Modo Rápido (somente Tesseract) | Modo Híbrido / IA Local (VLM) |
 |---|---|---|
-| **Sistema Operacional** | Windows 10/11 (64-bit) ou Linux x86_64 (Ubuntu 22.04+, Debian 12+, Mint 21+) | Windows 10/11 (64-bit) ou Linux x86_64 (Ubuntu 22.04+, Debian 12+, Mint 21+) |
+| **Sistema Operacional** | Windows 10/11 (64-bit) ou Linux x86_64 (`glibc 2.39+`: Ubuntu 24.04+, Debian 13+, Mint 22+) | Windows 10/11 (64-bit) ou Linux x86_64 (`glibc 2.39+`: Ubuntu 24.04+, Debian 13+, Mint 22+) |
 | **Processador** | Intel Core i5 / AMD Ryzen 5 ou equivalente (x86_64) | Intel Core i5 / AMD Ryzen 5+ com instruções AVX2 |
 | **Memória RAM** | 4 GB de RAM física | Mínimo de **5 GB de RAM livre** ao carregar o modelo |
 | **Espaço em Disco** | ~2 GB livres | ~6 GB livres (incluindo pesos GGUF em `models/`) |
@@ -289,7 +289,7 @@ O texto integral da licença está disponível em [`LICENSE`](LICENSE).
 ---
 
 **Pronto!**  
-Com o inicializador automático você tem um ambiente de OCR e análise documental pronto para operar localmente com privacidade no Windows.
+Com o inicializador automático você tem um ambiente de OCR e análise documental pronto para operar localmente com privacidade no Windows e Linux.
 
 Encontrou algum bug? Tem sugestão ou melhoria?  
 → Por favor, abra uma [issue](https://github.com/ADG-AUDISIS/AuditPDF/issues) ou mande sua ideia!

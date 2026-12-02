@@ -56,6 +56,7 @@ from src.ui.components.help_modal import HelpModal
 from src.ui.components.toast import ToastNotification
 from src.ui.components.icon_provider import IconProvider
 from src.ui.components.external_ai_consent import ExternalAIConsentModal
+from src.ui.theme import get_theme_tokens
 from src.config.secrets import get_api_key
 from src.engines.providers.api_provider import ExternalAPIProvider, sanitize_error_message
 from src.db.repository import compile_prompt_rules_text
@@ -909,7 +910,7 @@ class MainWindow(QMainWindow):
         is_offline = bool(getattr(settings, "strict_offline_lock", True)) or getattr(settings, "ai_engine_type", "local") != "api"
         provider_label = "" if is_offline else str(getattr(settings, "api_provider_type", "API") or "API").upper()
         if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_offline_mode"):
-            self.top_bar.set_offline_mode(is_offline)
+            self.top_bar.set_offline_mode(is_offline, provider_name=provider_label)
         if hasattr(self, "footer") and hasattr(self.footer, "set_connection_mode"):
             self.footer.set_connection_mode(is_offline, provider_label)
 
@@ -934,9 +935,9 @@ class MainWindow(QMainWindow):
             if not logs:
                 text_lines.append("<p>Nenhuma operação registrada ainda nesta estação.</p>")
             else:
-                is_dark = getattr(settings, "theme", "light") == "dark"
-                hdr_bg = "#242936" if is_dark else "#f1f5f9"
-                hdr_fg = "#f1f5f9" if is_dark else "#293241"
+                tokens = get_theme_tokens()
+                hdr_bg = tokens["@bg-elevated@"]
+                hdr_fg = tokens["@text-primary@"]
                 text_lines.append("<table border='1' cellpadding='4' style='border-collapse:collapse; width:100%; font-size:11px;'>")
                 text_lines.append(f"<tr style='background:{hdr_bg}; color:{hdr_fg};'><th>Data/Hora (UTC)</th><th>Ação</th><th>Arquivo</th><th>Páginas</th><th>Duração</th><th>Status</th></tr>")
                 for log in logs:
@@ -999,7 +1000,7 @@ class MainWindow(QMainWindow):
     def _resolve_output_path(self, options: Dict[str, Any], default_filename: str, default_ext: str) -> str:
         return resolve_output_path(self.current_file_path, options, default_filename, default_ext)
 
-    # --- Execução das 4 Ferramentas Oficiais no Worker Assíncrono ---
+    # --- Execução das 3 Ferramentas Oficiais no Worker Assíncrono ---
 
     def _execute_tool_task(self, tool_id: str, options: Dict[str, Any]) -> None:
         if JobController.is_running():
@@ -1185,7 +1186,7 @@ class MainWindow(QMainWindow):
                 api_key=api_key,
             )
             if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_offline_mode"):
-                self.top_bar.set_offline_mode(False)
+                self.top_bar.set_offline_mode(False, provider_name=p_type.upper())
         else:
             if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_offline_mode"):
                 self.top_bar.set_offline_mode(True)
@@ -1237,7 +1238,11 @@ class MainWindow(QMainWindow):
                     settings.save()
                     self._on_settings_saved()
             self._on_task_finished(m, ok, out_file)
-            if ok and getattr(worker, "ocr_status", None) == "FAST_FALLBACK":
+            ocr_status = getattr(worker, "ocr_status", None)
+            if ok and (
+                (isinstance(ocr_status, dict) and ocr_status.get("fallback_triggered"))
+                or ocr_status == "FAST_FALLBACK"
+            ):
                 self.toast.show_message(
                     "VLM indisponível ou RAM insuficiente: OCR concluído em modo Rápido (Tesseract).",
                     duration_ms=7000,
@@ -1400,6 +1405,7 @@ class MainWindow(QMainWindow):
         custom_prompt = options.get("custom_prompt", "")
         active_rule_codes = options.get("active_rules")
         doc_lang = options.get("lang") or getattr(settings, "ocr_language", "por") or "por"
+        thinking_mode = bool(options.get("thinking_mode", False))
         page_scope = options.get("page_scope") or options.get("scope", "current")
         page_range = options.get("page_range", "")
         input_path = self.current_file_path
@@ -1467,7 +1473,7 @@ class MainWindow(QMainWindow):
 
             # Atualiza telemetria superior indicando uso de API externa
             if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_offline_mode"):
-                self.top_bar.set_offline_mode(False)
+                self.top_bar.set_offline_mode(False, provider_name=provider_type.upper())
 
             suffix = "_transcricao_api.md" if len(selected_pages) > 1 else f"_folha_{selected_pages[0]}_api.md"
             out_md = self._resolve_output_path(options, f"{p.stem}{suffix}", ".md")
@@ -1520,6 +1526,7 @@ class MainWindow(QMainWindow):
                                 image_bytes=img_bytes,
                                 prompt=custom_prompt,
                                 rules_prompt=rules_prompt_str,
+                                thinking_mode=thinking_mode,
                                 lang=doc_lang,
                             )
                             all_sections.append(f"## Folha {p_num}\n\n{page_text}\n")
@@ -1589,7 +1596,6 @@ class MainWindow(QMainWindow):
             return
 
         # Modo Local (Offline — NuExtract3 / Qwen3-VL)
-        thinking_mode = bool(options.get("thinking_mode", False))
         model_path = options.get("model_path") or settings.selected_model_path
         acceleration = options.get("acceleration") or getattr(settings, "vlm_acceleration", "auto")
 

@@ -1387,60 +1387,54 @@ class VLMSession:
         kwargs.setdefault("presence_penalty", self.presence_penalty)
 
         if self.chat_handler is not None:
-            try:
-                return self.chat_handler(
-                    llama=self.model,
-                    messages=messages,
-                    max_tokens=max_tokens,
-                    temperature=resolved_temp,
-                    **kwargs,
-                )
-            except TypeError:
-                filtered_kwargs = {
-                    k: v for k, v in kwargs.items()
-                    if k not in ("enable_thinking", "thinking_mode")
-                }
-                try:
-                    return self.chat_handler(
-                        llama=self.model,
-                        messages=messages,
-                        max_tokens=max_tokens,
-                        temperature=resolved_temp,
-                        **filtered_kwargs,
-                    )
-                except TypeError:
-                    return self.chat_handler(
-                        llama=self.model,
-                        messages=messages,
-                        max_tokens=max_tokens,
-                        temperature=resolved_temp,
-                    )
-
-        try:
-            return self.model.create_chat_completion(
+            filtered_kwargs = self._filter_supported_kwargs(self.chat_handler, kwargs)
+            return self.chat_handler(
+                llama=self.model,
                 messages=messages,
                 max_tokens=max_tokens,
                 temperature=resolved_temp,
-                **kwargs,
+                **filtered_kwargs,
             )
-        except TypeError:
-            filtered_kwargs = {
-                k: v for k, v in kwargs.items()
-                if k not in ("enable_thinking", "thinking_mode")
-            }
-            try:
-                return self.model.create_chat_completion(
-                    messages=messages,
-                    max_tokens=max_tokens,
-                    temperature=resolved_temp,
-                    **filtered_kwargs,
-                )
-            except TypeError:
-                return self.model.create_chat_completion(
-                    messages=messages,
-                    max_tokens=max_tokens,
-                    temperature=resolved_temp,
-                )
+
+        filtered_kwargs = self._filter_supported_kwargs(self.model.create_chat_completion, kwargs)
+        return self.model.create_chat_completion(
+            messages=messages,
+            max_tokens=max_tokens,
+            temperature=resolved_temp,
+            **filtered_kwargs,
+        )
+
+    @staticmethod
+    def _filter_supported_kwargs(callable_obj: Any, candidate_kwargs: Dict[str, Any]) -> Dict[str, Any]:
+        """Filtra kwargs aceitos via inspect.signature para evitar fallback amplo por TypeError."""
+        if not candidate_kwargs:
+            return {}
+        try:
+            sig = inspect.signature(callable_obj)
+        except (ValueError, TypeError) as exc:
+            logger.debug(f"Assinatura indisponível para {callable_obj}; mantendo kwargs sem filtragem: {exc}")
+            return dict(candidate_kwargs)
+
+        params = sig.parameters
+        if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            return dict(candidate_kwargs)
+
+        accepted: Dict[str, Any] = {}
+        omitted: List[str] = []
+        for k, v in candidate_kwargs.items():
+            param = params.get(k)
+            if param is not None and param.kind in (
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.KEYWORD_ONLY,
+            ):
+                accepted[k] = v
+            else:
+                omitted.append(k)
+        if omitted:
+            logger.debug(
+                f"Parâmetros não suportados por {getattr(callable_obj, '__name__', callable_obj)} omitidos: {omitted}"
+            )
+        return accepted
 
     def locate_regions(self, image_rgb: Any) -> List[VlmRegion]:
         """
@@ -1636,6 +1630,80 @@ class VLMSession:
 
 
 # ==============================================================================
+# Helper Unificado de Transcrição de Página Completa (Markdown)
+# ==============================================================================
+
+
+def run_vlm_page_markdown(
+    vlm_session: Any,
+    image_bytes: bytes,
+    system_prompt: str,
+    user_task: str,
+    thinking_mode: bool = False,
+    max_megapixels: float = 1.8,
+    max_tokens_cap: int = 2048,
+) -> str:
+    """Executa transcrição de página em Markdown com temperatura, n_ctx e retry sem thinking unificados."""
+    from src.config.settings import settings
+
+    data_uri, _, _ = encode_image_to_data_uri(image_bytes, max_megapixels=max_megapixels)
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": user_task},
+                {"type": "image_url", "image_url": {"url": data_uri}},
+            ],
+        },
+    ]
+
+    session_temp = getattr(vlm_session, "temperature", None)
+    raw_temp = (
+        session_temp
+        if session_temp is not None
+        else getattr(settings, "vlm_temperature", VLM_DEFAULT_TEMPERATURE)
+    )
+    base_temp = float(VLM_DEFAULT_TEMPERATURE if raw_temp is None else raw_temp)
+    resolved_temp = (
+        float(VLM_DEFAULT_THINKING_TEMPERATURE)
+        if (thinking_mode and base_temp <= 0.1)
+        else base_temp
+    )
+
+    session_ctx = int(getattr(vlm_session, "n_ctx", VLM_CTX) or VLM_CTX)
+    max_ctx_tokens = max(128, session_ctx // 2)
+    max_tokens = min(int(max_tokens_cap), max_ctx_tokens)
+
+    response = vlm_session.create_chat_completion(
+        messages=messages,
+        max_tokens=max_tokens,
+        temperature=resolved_temp,
+        thinking_mode=thinking_mode,
+    )
+    output_text, finish_reason = _extract_choice_text(response)
+    enforce_think = _should_enforce_thinking_closure(
+        output_text, thinking_mode, finish_reason
+    )
+    cleaned = strip_thinking_content(output_text, thinking_mode=enforce_think)
+    if thinking_mode and enforce_think and not cleaned.strip():
+        logger.info("Transcrição Markdown em thinking_mode truncou antes de </think>; repetindo com thinking_mode=False.")
+        retry_temp = float(VLM_DEFAULT_TEMPERATURE if raw_temp is None else raw_temp)
+        retry_cap = min(max_ctx_tokens, 1536)
+        retry_resp = vlm_session.create_chat_completion(
+            messages=messages,
+            max_tokens=retry_cap,
+            temperature=retry_temp,
+            thinking_mode=False,
+        )
+        retry_text, _ = _extract_choice_text(retry_resp)
+        cleaned = strip_thinking_content(retry_text, thinking_mode=False)
+
+    sanitized = strip_forbidden_doc_tags(strip_markdown_fences(cleaned))
+    return sanitized.strip()
+
+
+# ==============================================================================
 # Fachada LocalAIEngine (Compatibilidade Retroativa e Transcrição em Massa)
 # ==============================================================================
 
@@ -1810,32 +1878,15 @@ class LocalAIEngine:
                 acceleration=acceleration,
                 require_available_ram=True,
             ) as session:
-                data_uri, _, _ = encode_image_to_data_uri(image_bytes, max_megapixels=1.0)
-                messages = [
-                    {"role": "system", "content": full_system_prompt},
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": user_task},
-                            {"type": "image_url", "image_url": {"url": data_uri}},
-                        ],
-                    },
-                ]
-                session_ctx = int(getattr(session, "n_ctx", VLM_CTX) or VLM_CTX)
-                max_tokens = min(2048 if thinking_mode else 1024, max(128, session_ctx // 2))
-                response = session.create_chat_completion(
-                    messages=messages,
-                    max_tokens=max_tokens,
-                    temperature=None,
+                return run_vlm_page_markdown(
+                    vlm_session=session,
+                    image_bytes=image_bytes,
+                    system_prompt=full_system_prompt,
+                    user_task=user_task,
                     thinking_mode=thinking_mode,
+                    max_megapixels=1.8,
+                    max_tokens_cap=2048 if thinking_mode else 1024,
                 )
-                output_text, finish_reason = _extract_choice_text(response)
-                enforce_think = _should_enforce_thinking_closure(
-                    output_text, thinking_mode, finish_reason
-                )
-                cleaned = strip_thinking_content(output_text, thinking_mode=enforce_think)
-                sanitized = strip_forbidden_doc_tags(strip_markdown_fences(cleaned))
-                return sanitized.strip()
         finally:
             gc.collect()
 
@@ -1901,8 +1952,6 @@ class LocalAIEngine:
                 acceleration=acceleration,
                 require_available_ram=True,
             ) as session:
-                session_ctx = int(getattr(session, "n_ctx", VLM_CTX) or VLM_CTX)
-                max_ctx_tokens = max(128, session_ctx // 2)
                 for idx, page_num in enumerate(target_pages):
                     # Verificação de interrupção ou pausa solicitada pelo usuário
                     if worker is not None:
@@ -1927,35 +1976,18 @@ class LocalAIEngine:
                     safe_dpi = clamp_safe_dpi(page.rect, 150)
                     pix = page.get_pixmap(dpi=safe_dpi, colorspace=fitz.csRGB, alpha=False)
                     page_png_bytes = pix.tobytes("png")
+                    del pix
 
-                    data_uri, _, _ = encode_image_to_data_uri(page_png_bytes, max_megapixels=1.0)
-                    del pix, page_png_bytes
-
-                    messages = [
-                        {"role": "system", "content": full_system_prompt},
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": user_task},
-                                {"type": "image_url", "image_url": {"url": data_uri}},
-                            ],
-                        },
-                    ]
-
-                    max_tokens = min(2048 if thinking_mode else 1536, max_ctx_tokens)
-
-                    response = session.create_chat_completion(
-                        messages=messages,
-                        max_tokens=max_tokens,
-                        temperature=None,
+                    page_text = run_vlm_page_markdown(
+                        vlm_session=session,
+                        image_bytes=page_png_bytes,
+                        system_prompt=full_system_prompt,
+                        user_task=user_task,
                         thinking_mode=thinking_mode,
+                        max_megapixels=1.8,
+                        max_tokens_cap=2048 if thinking_mode else 1536,
                     )
-                    page_raw, finish_reason = _extract_choice_text(response)
-                    enforce_think = _should_enforce_thinking_closure(
-                        page_raw, thinking_mode, finish_reason
-                    )
-                    cleaned = strip_thinking_content(page_raw, thinking_mode=enforce_think)
-                    page_text = strip_forbidden_doc_tags(strip_markdown_fences(cleaned)).strip()
+                    del page_png_bytes
                     transcribed_sections.append(f"## Página {page_num}\n\n{page_text}")
                     MemoryGovernor.check_and_reclaim()
                     if (idx + 1) % BATCH_SIZE == 0:

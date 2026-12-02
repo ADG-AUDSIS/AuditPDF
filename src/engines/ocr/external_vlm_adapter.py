@@ -98,12 +98,17 @@ class ExternalAPIOCRAdapter:
             return ""
 
         try:
-            from src.engines.vlm.parsers import get_document_language_spec
+            from src.engines.vlm.parsers import (
+                get_document_language_spec,
+                strip_forbidden_crop_tags,
+                strip_markdown_fences,
+            )
             lang_name, _ = get_document_language_spec(lang)
+            clean_label = (label or "impresso").strip().lower()
 
-            # Redimensiona recortes excessivamente grandes (> 1.2 MPx) antes do envio externo
+            # Redimensiona recortes excessivamente grandes (1.8 MPx para página completa, 1.2 MPx para blocos)
             h_c, w_c = crop_rgb.shape[:2]
-            max_crop_px = 1_200_000
+            max_crop_px = 1_800_000 if clean_label in ("pagina_completa", "full_page") else 1_200_000
             if (h_c * w_c) > max_crop_px and h_c > 0 and w_c > 0:
                 scale = (max_crop_px / float(h_c * w_c)) ** 0.5
                 new_w = max(1, int(round(w_c * scale)))
@@ -117,9 +122,16 @@ class ExternalAPIOCRAdapter:
                 return ""
 
             img_bytes = encoded_img.tobytes()
-            clean_label = (label or "impresso").strip().lower()
             clean_hint = (tesseract_hint or "").strip()
-            if clean_label in ("manuscrito", "assinatura") or not clean_hint:
+            if clean_label in ("pagina_completa", "full_page"):
+                prompt = (
+                    f"Transcribe all visible text on this document page in {lang_name} from top to bottom "
+                    "(printed text, headers, stamps, tables, and handwritten notes), preserving original spelling, "
+                    "accents, numbers, percentages, and line breaks (do NOT translate).\n"
+                    "Do NOT emit HTML tags (<figure>, <img>, <table>) or Markdown code fences. "
+                    "Return strictly the raw transcribed text, without comments."
+                )
+            elif clean_label in ("manuscrito", "assinatura") or not clean_hint:
                 prompt = (
                     f"Transcribe with maximum accuracy the handwritten or stamped {clean_label} text visible in this image "
                     f"in {lang_name} (do NOT translate or guess unreadable fragments).\n"
@@ -138,7 +150,7 @@ class ExternalAPIOCRAdapter:
                 thinking_mode=thinking_mode,
                 lang=lang,
             )
-            return transcription.strip()
+            return strip_forbidden_crop_tags(strip_markdown_fences(transcription or "")).strip()
         except (PermissionError, ValueError):
             raise
         except Exception as e:

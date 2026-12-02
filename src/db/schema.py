@@ -66,30 +66,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     completed_at TEXT DEFAULT NULL
 );
 
--- 4. Grades Morfológicas de Tabelas
-CREATE TABLE IF NOT EXISTS table_grids (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
-    table_index INTEGER NOT NULL,
-    row_count INTEGER NOT NULL,
-    col_count INTEGER NOT NULL,
-    bbox_coords TEXT NOT NULL
-);
-
--- 5. Células de Tabelas com Tipagem Numérica IEEE-754
-CREATE TABLE IF NOT EXISTS table_cells (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    grid_id INTEGER NOT NULL REFERENCES table_grids(id) ON DELETE CASCADE,
-    row_idx INTEGER NOT NULL,
-    col_idx INTEGER NOT NULL,
-    rowspan INTEGER DEFAULT 1,
-    colspan INTEGER DEFAULT 1,
-    raw_text TEXT NOT NULL,
-    numeric_value REAL DEFAULT NULL,
-    number_format TEXT DEFAULT NULL
-);
-
--- 6. Entidades Mapeadas (AuditNER)
+-- 4. Entidades Mapeadas (AuditNER)
 CREATE TABLE IF NOT EXISTS ner_entities (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
@@ -142,8 +119,6 @@ CREATE INDEX IF NOT EXISTS idx_pages_session_id ON pages(session_id);
 CREATE INDEX IF NOT EXISTS idx_pages_number ON pages(session_id, page_number);
 CREATE INDEX IF NOT EXISTS idx_jobs_session ON jobs(session_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
-CREATE INDEX IF NOT EXISTS idx_table_grids_page_id ON table_grids(page_id);
-CREATE INDEX IF NOT EXISTS idx_table_cells_grid_id ON table_cells(grid_id);
 CREATE INDEX IF NOT EXISTS idx_ner_page_id ON ner_entities(page_id);
 CREATE INDEX IF NOT EXISTS idx_ner_type ON ner_entities(entity_type);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_job_id ON audit_logs(job_id);

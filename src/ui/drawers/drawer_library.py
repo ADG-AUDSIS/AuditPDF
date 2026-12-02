@@ -29,6 +29,7 @@ from PySide6.QtCore import Qt, Signal, QSize
 
 from src.config.settings import settings
 from src.ui.components.icon_provider import IconProvider
+from src.ui.theme import get_theme_tokens, get_token
 
 
 class LibraryItemCard(QFrame):
@@ -106,9 +107,9 @@ class LibraryItemCard(QFrame):
 
     def update_theme_icons(self, theme_name: str = "light") -> None:
         """Atualiza cores dos ícones do card conforme o tema ativo."""
-        is_dark = str(theme_name or "").strip().lower() == "dark"
-        accent = "#7da2d4" if is_dark else "#3d5a80"
-        muted = "#cbd5e1" if is_dark else "#64748b"
+        tokens = get_theme_tokens(theme_name)
+        accent = tokens["@accent-info@"]
+        muted = tokens["@summary-label@"] if str(theme_name or "").strip().lower() == "dark" else tokens["@text-muted@"]
         self.icon_lbl.setPixmap(IconProvider.get_icon("file-text", color=accent, size=16).pixmap(16, 16))
         self.btn_del.setIcon(IconProvider.get_icon("x", color=muted, size=12))
         self.btn_open.setIcon(IconProvider.get_icon("folder-open", color=accent, size=12))
@@ -174,7 +175,7 @@ class DrawerLibrary(QWidget):
         self.btn_close.setObjectName("BtnLibraryClose")
         self.btn_close.setProperty("class", "ViewerBtnIcon")
         self.btn_close.setFixedSize(28, 28)
-        self.btn_close.setIcon(IconProvider.get_icon("x", color="#94a3b8", size=14))
+        self.btn_close.setIcon(IconProvider.get_icon("x", color=get_token("@text-muted@"), size=14))
         self.btn_close.setIconSize(QSize(14, 14))
         self.btn_close.setToolTip("Fechar Biblioteca")
         self.btn_close.setCursor(Qt.PointingHandCursor)
@@ -265,8 +266,7 @@ class DrawerLibrary(QWidget):
 
     def update_theme_icons(self, theme_name: str = "light") -> None:
         """Atualiza ícones da barra e cards da biblioteca para o tema ativo."""
-        is_dark = str(theme_name or "").strip().lower() == "dark"
-        muted = "#cbd5e1" if is_dark else "#64748b"
+        muted = get_token("@summary-label@" if str(theme_name or "").strip().lower() == "dark" else "@text-muted@", theme_name)
         if hasattr(self, "btn_close"):
             self.btn_close.setIcon(IconProvider.get_icon("x", color=muted, size=14))
         for i in range(self.list_layout.count()):

@@ -149,7 +149,14 @@ def main():
         seed_database()
     except Exception as e:
         logger.exception("Falha crítica ao inicializar banco de dados local:")
-        print(f"Erro fatal ao abrir banco SQLite: {e}")
+        try:
+            QMessageBox.critical(
+                None,
+                f"{APP_NAME} — Erro Crítico",
+                f"Não foi possível inicializar o banco de dados local:\n\n{e}",
+            )
+        except Exception:
+            pass
         sys.exit(1)
 
     # 1. Carrega fontes corporativas da CGM (Barlow Semi Condensed e Hepta Slab)

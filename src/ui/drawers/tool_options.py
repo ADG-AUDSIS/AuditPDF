@@ -43,6 +43,7 @@ from src.engines.providers.api_provider import (
 )
 from src.ui.components.external_ai_consent import ExternalAIConsentModal
 from src.ui.components.icon_provider import IconProvider
+from src.ui.theme import get_token
 from src.db.repository import get_all_prompt_rules, toggle_prompt_rule
 
 
@@ -581,7 +582,7 @@ class BaseToolOptionsWidget(QWidget):
         self.btn_browse_output = QPushButton("")
         self.btn_browse_output.setObjectName("BtnBrowseOutput")
         self.btn_browse_output.setProperty("class", "btn-icon-folder")
-        self.btn_browse_output.setIcon(IconProvider.get_icon("folder-open", color="#3d5a80", size=16))
+        self.btn_browse_output.setIcon(IconProvider.get_icon("folder-open", color=get_token("@text-secondary@"), size=16))
         self.btn_browse_output.setIconSize(QSize(16, 16))
         self.btn_browse_output.setFixedSize(36, 36)
         self.btn_browse_output.setCursor(Qt.PointingHandCursor)

@@ -170,7 +170,9 @@ class JobWorker(QRunnable):
                 close_connection()
             except Exception:
                 pass
-            JobController._release_worker(self)
+            from PySide6.QtCore import QCoreApplication
+            if QCoreApplication.instance() is None:
+                JobController._release_worker(self)
 
 class JobController:
     """Orquestrador mestre para submissão e monitoramento thread-safe de tarefas."""
@@ -325,6 +327,7 @@ def run_in_background_responsive(
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
 
     worker = JobWorker(_task)
+    worker.is_background_probe = True
     JobController._track_worker(worker)
     parent_destroyed = False
 

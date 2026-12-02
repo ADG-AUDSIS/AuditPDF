@@ -9,9 +9,9 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e es
 ### Adicionado
 - **Portabilidade Linux (`x86_64`) e Pacote Portátil `.tar.xz` (`packaging/linux/`):**
   - Suporte nativo ao padrão **XDG Base Directory** (`~/.local/share/auditpdf` e `~/.cache/auditpdf/tmp`), proteção multiplataforma em `src/config/secrets.py` (sem importação de `ctypes.wintypes` fora do Windows), resolução Linux de Tesseract/`tessdata`, fallback `QDesktopServices` ao abrir arquivos externos e suporte a `.so` versionados do `llama-cpp`.
-  - Pipeline de build reproduzível `packaging/linux/build_linux.sh` e `packaging/linux/Dockerfile.build` (base `ubuntu:22.04` / `glibc 2.35`) gerando `AuditPDF-v1.0.0-bin-Ubuntu-x64.tar.xz` com Tesseract OCR 5 (`por`, `eng`, `osd`) e `llama-cpp` (CPU + GPU Vulkan) embutidos, além dos utilitários opcionais sem `sudo` (`instalar-atalho.sh` e `baixar-modelos-ia.sh`).
+  - Pipeline de build reproduzível `packaging/linux/build_linux.sh` e `packaging/linux/Dockerfile.build` (base `ubuntu:24.04` / `glibc 2.39`) gerando `AuditPDF-v1.0.0-bin-Ubuntu-x64.tar.xz` com Tesseract OCR 5 (`por`, `eng`, `osd`) e `llama-cpp` (CPU + GPU Vulkan) embutidos, além dos utilitários opcionais sem `sudo` (`instalar-atalho.sh` e `baixar-modelos-ia.sh`).
 - **CI/CD Multiplataforma Portável (`.github/workflows/`):**
-  - `ci.yml` executando `pytest -m "not slow"` em matriz Windows + Ubuntu 22.04.
+  - `ci.yml` executando `pytest -m "not slow"` em matriz Windows + Ubuntu 24.04.
   - `release.yml` automatizando o build e publicação de Windows (`.exe`) + Linux (`.tar.xz`) no GitHub Releases a cada tag `v*.*.*`.
 - **Empacotamento e Instaladores Windows (`packaging/`):**
   - Receita PyInstaller (`--onedir`, sem console) em `packaging/auditpdf.spec` com **Tesseract OCR 5** (`por`, `eng`, `osd`) e `llama-cpp-python` (CPU + GPU Vulkan) embutidos.

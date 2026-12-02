@@ -282,3 +282,63 @@ def test_prompt_rules_builtin_filter_toggle_persistence_and_local_ai_forwarding(
     finally:
         JobController.shutdown(wait_ms=1000)
         win.close()
+
+
+def test_background_probe_does_not_block_job_controller_and_lazy_inits(qapp):
+    """run_in_background_responsive marca is_background_probe=True e __init__.py expõe símbolos lazy."""
+    import time
+    from src.core.job_controller import JobController, run_in_background_responsive
+    import src.engines.ocr as ocr_pkg
+    import src.engines.providers as prov_pkg
+
+    saw_is_running = []
+
+    def probe_fn():
+        time.sleep(0.05)
+        saw_is_running.append(JobController.is_running())
+        return "ok-probe"
+
+    res = run_in_background_responsive(probe_fn)
+    assert res == "ok-probe"
+    assert saw_is_running == [False]
+    assert hasattr(ocr_pkg, "HybridOcrPipeline")
+    assert hasattr(prov_pkg, "LocalAIProvider")
+    assert hasattr(prov_pkg, "ExternalAPIProvider")
+
+
+def test_close_all_connections_skips_foreign_thread_without_crashing(tmp_path):
+    """close_all_connections não tenta fechar conexão pertencente a outra thread diretamente."""
+    import threading
+    from src.config import constants as const_mod
+
+    orig_db = const_mod.DB_PATH
+    orig_conn_db = db_conn.DB_PATH
+    test_db = tmp_path / "thread_test.db"
+    const_mod.DB_PATH = test_db
+    db_conn.DB_PATH = test_db
+    ready = threading.Event()
+    release = threading.Event()
+    errors = []
+
+    def worker_fn():
+        try:
+            db_conn.get_connection()
+            ready.set()
+            release.wait(timeout=3.0)
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            db_conn.close_connection()
+
+    t = threading.Thread(target=worker_fn)
+    t.start()
+    try:
+        assert ready.wait(timeout=3.0)
+        # Na thread principal não deve lançar nem fechar conexão da outra thread
+        db_conn.close_all_connections()
+    finally:
+        release.set()
+        t.join(timeout=3.0)
+        const_mod.DB_PATH = orig_db
+        db_conn.DB_PATH = orig_conn_db
+    assert not errors

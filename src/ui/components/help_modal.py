@@ -26,6 +26,7 @@ from PySide6.QtCore import Qt
 
 from src.config.constants import APP_NAME, APP_VERSION
 from src.config.settings import settings
+from src.ui.theme import get_theme_tokens
 
 
 class HelpModal(QDialog):
@@ -79,10 +80,10 @@ class HelpModal(QDialog):
         self.tabs.addTab(guide_browser, "Guia Rápido")
 
         # Aba 2: Atalhos de Teclado
-        is_dark = str(getattr(settings, "theme", "light") or "light").strip().lower() == "dark"
-        tbl_border = "#2c3340" if is_dark else "#e2e8f0"
-        tbl_hdr_bg = "#242936" if is_dark else "#f1f5f9"
-        tbl_hdr_fg = "#f1f5f9" if is_dark else "#293241"
+        tokens = get_theme_tokens()
+        tbl_border = tokens["@table-border@"]
+        tbl_hdr_bg = tokens["@bg-elevated@"]
+        tbl_hdr_fg = tokens["@text-primary@"]
         shortcuts_browser = QTextBrowser()
         shortcuts_browser.setOpenExternalLinks(False)
         shortcuts_browser.setOpenLinks(False)

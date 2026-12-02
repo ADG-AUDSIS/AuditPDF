@@ -31,6 +31,7 @@ from PySide6.QtGui import QPixmap, QImage, QMouseEvent
 
 from src.config.settings import settings
 from src.ui.components.icon_provider import IconProvider
+from src.ui.theme import get_token
 
 logger = logging.getLogger("AuditPDF.PageGrid")
 
@@ -80,7 +81,7 @@ class PageThumbnailCard(QFrame):
         self.btn_view = QPushButton()
         self.btn_view.setProperty("class", "ThumbActionBtn")
         self.btn_view.setFixedSize(26, 26)
-        view_icon_color = "#f1f5f9" if getattr(settings, "theme", "light") == "dark" else "#293241"
+        view_icon_color = get_token("@text-primary@")
         self.btn_view.setIcon(IconProvider.get_icon("maximize-2", color=view_icon_color, size=13))
         self.btn_view.setIconSize(QSize(13, 13))
         self.btn_view.setToolTip("Ampliar folha no visualizador central (duplo clique)")
@@ -92,8 +93,7 @@ class PageThumbnailCard(QFrame):
 
     def update_theme_icons(self, theme_name: str = "light") -> None:
         """Atualiza o ícone de ampliação da miniatura conforme o tema ativo."""
-        is_dark = str(theme_name or "").strip().lower() == "dark"
-        view_icon_color = "#f1f5f9" if is_dark else "#293241"
+        view_icon_color = get_token("@text-primary@", theme_name)
         self.btn_view.setIcon(IconProvider.get_icon("maximize-2", color=view_icon_color, size=13))
 
     def set_pixmap(self, pixmap: Union[QPixmap, QImage]) -> None:

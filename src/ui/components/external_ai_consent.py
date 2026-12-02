@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QThread
 
 from src.ui.components.icon_provider import IconProvider
+from src.ui.theme import PALETA
 
 logger = logging.getLogger("AuditPDF.AIConsent")
 
@@ -73,7 +74,7 @@ class ExternalAIConsentDialog(QDialog):
         alert_layout = QHBoxLayout(alert_box)
 
         icon_lbl = QLabel(alert_box)
-        icon_lbl.setPixmap(IconProvider.get_icon("shield-alert", color="#fc814a", size=28).pixmap(28, 28))
+        icon_lbl.setPixmap(IconProvider.get_icon("shield-alert", color=PALETA["laranja"], size=28).pixmap(28, 28))
         alert_layout.addWidget(icon_lbl)
 
         header_text = QVBoxLayout()

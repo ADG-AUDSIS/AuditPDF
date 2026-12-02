@@ -1172,5 +1172,55 @@ class TestVlmHardwareAccelerationDetection:
             lae.LocalAIEngine.unload_model()
             settings.vlm_acceleration = orig_accel
 
+    def test_filter_supported_kwargs_keeps_valid_sampling_without_broad_fallback(self):
+        """_filter_supported_kwargs omite apenas kwargs incompatíveis, preservando os suportados."""
+        def fake_create(messages, max_tokens=512, temperature=0.0, top_p=0.9, top_k=40):
+            return {"messages": messages, "top_p": top_p, "top_k": top_k}
+
+        filtered = VLMSession._filter_supported_kwargs(
+            fake_create,
+            {
+                "enable_thinking": True,
+                "thinking_mode": True,
+                "top_p": 0.85,
+                "top_k": 30,
+                "min_p": 0.05,
+            },
+        )
+        assert filtered == {"top_p": 0.85, "top_k": 30}
+        res = fake_create(messages=[], **filtered)
+        assert res["top_p"] == 0.85 and res["top_k"] == 30
+
+    def test_run_vlm_page_markdown_retries_without_thinking_when_truncated(self):
+        """Se thinking_mode truncar dentro de <think> sem resposta, refaz 1x com thinking_mode=False."""
+        from src.engines.local_ai_engine import run_vlm_page_markdown
+        import io
+        from PIL import Image
+
+        calls = []
+
+        class FakeSess:
+            n_ctx = 4096
+            temperature = 0.0
+
+            def create_chat_completion(self, messages, max_tokens=512, temperature=0.0, thinking_mode=False):
+                calls.append((max_tokens, temperature, thinking_mode))
+                if thinking_mode:
+                    return {"choices": [{"message": {"content": "<think>raciocínio inacabado"}, "finish_reason": "length"}]}
+                return {"choices": [{"message": {"content": "```markdown\n## Folha 1\nConteúdo final\n```"}, "finish_reason": "stop"}]}
+
+        buf = io.BytesIO()
+        Image.new("RGB", (32, 32), color="white").save(buf, format="PNG")
+        out = run_vlm_page_markdown(
+            vlm_session=FakeSess(),
+            image_bytes=buf.getvalue(),
+            system_prompt="sys",
+            user_task="task",
+            thinking_mode=True,
+        )
+        assert out == "## Folha 1\nConteúdo final"
+        assert len(calls) == 2
+        assert calls[0][2] is True and calls[1][2] is False
+
 
 

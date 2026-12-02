@@ -91,6 +91,9 @@ Name: "{app}\models"
 [Files]
 ; Binários e runtime completos gerados pelo PyInstaller (inclui Tesseract 5 + por/eng/osd + llama-cpp Vulkan)
 Source: "{#DistDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Textos legais acessíveis diretamente na raiz da instalação (AGPL-3.0-or-later)
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 ; Guia da pasta models/
 Source: "..\models\README.md"; DestDir: "{app}\models"; Flags: ignoreversion
 #if BuildMode == "offline"
@@ -126,6 +129,11 @@ const
   FILE_NUEXTRACT_MMPROJ = 'NuExtract3-Q5_K_M-mmproj-BF16.gguf';
   FILE_QWEN_BASE        = 'Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf';
   FILE_QWEN_MMPROJ      = 'Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M-mmproj-BF16.gguf';
+
+  SHA256_NUEXTRACT_BASE   = '1e6792f3402347785eb54e965255329e96204233b4bbf717c67a99f267736383';
+  SHA256_NUEXTRACT_MMPROJ = '9a506ce43544691f4f56f1533768f43e1887ef69b8cd74b2e7a46c4d9a155a01';
+  SHA256_QWEN_BASE        = '2512dbc59dfdabfee5e2652d735a7ac54ef65827f6e3211baa4bdfd922e0193b';
+  SHA256_QWEN_MMPROJ      = '2a8b818a3b1bfcaa35b736ffd588da1d0c614088651548038a0423f6533fd149';
 
 function OnDownloadProgress(const Url, FileName: String; const Progress, ProgressMax: Int64): Boolean;
 begin
@@ -201,12 +209,12 @@ begin
     begin
       if not FileExists(ModelsDir + FILE_NUEXTRACT_BASE) then
       begin
-        DownloadPage.Add(URL_NUEXTRACT_BASE, FILE_NUEXTRACT_BASE, '');
+        DownloadPage.Add(URL_NUEXTRACT_BASE, FILE_NUEXTRACT_BASE, SHA256_NUEXTRACT_BASE);
         NeedAny := True;
       end;
       if not FileExists(ModelsDir + FILE_NUEXTRACT_MMPROJ) then
       begin
-        DownloadPage.Add(URL_NUEXTRACT_MMPROJ, FILE_NUEXTRACT_MMPROJ, '');
+        DownloadPage.Add(URL_NUEXTRACT_MMPROJ, FILE_NUEXTRACT_MMPROJ, SHA256_NUEXTRACT_MMPROJ);
         NeedAny := True;
       end;
     end;
@@ -215,12 +223,12 @@ begin
     begin
       if not FileExists(ModelsDir + FILE_QWEN_BASE) then
       begin
-        DownloadPage.Add(URL_QWEN_BASE, FILE_QWEN_BASE, '');
+        DownloadPage.Add(URL_QWEN_BASE, FILE_QWEN_BASE, SHA256_QWEN_BASE);
         NeedAny := True;
       end;
       if not FileExists(ModelsDir + FILE_QWEN_MMPROJ) then
       begin
-        DownloadPage.Add(URL_QWEN_MMPROJ, FILE_QWEN_MMPROJ, '');
+        DownloadPage.Add(URL_QWEN_MMPROJ, FILE_QWEN_MMPROJ, SHA256_QWEN_MMPROJ);
         NeedAny := True;
       end;
     end;
