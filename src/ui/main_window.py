@@ -75,7 +75,6 @@ from src.ui.components.progress_modal import ProgressModal
 from src.ui.components.toast import ToastNotification
 from src.ui.drawers.drawer_manager import DrawerManager
 from src.ui.drawers.tool_options import parse_page_selection
-from src.ui.theme import get_theme_tokens
 from src.ui.window_helpers import resolve_output_path
 from src.utils.atomic_io import write_text_atomic
 from src.utils.hasher import compute_file_sha256

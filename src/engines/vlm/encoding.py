@@ -50,7 +50,7 @@ def encode_image_to_data_uri(
         raise ValueError(f"max_megapixels inválido: {max_megapixels}")
 
     max_input_pixels = 50_000_000
-    if Image.MAX_IMAGE_PIXELS is None or Image.MAX_IMAGE_PIXELS > max_input_pixels:
+    if Image.MAX_IMAGE_PIXELS is None or max_input_pixels < Image.MAX_IMAGE_PIXELS:
         Image.MAX_IMAGE_PIXELS = max_input_pixels
 
     def _to_rgb_white_bg(im: Image.Image) -> Image.Image:

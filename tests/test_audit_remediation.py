@@ -344,6 +344,7 @@ def test_resolve_output_path_uses_card4_custom_folder(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 def test_settings_save_with_offline_lock_preserves_api_key(qapp, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
+
     from src.config.settings import UserSettings
     from src.ui.components.settings_workspace import SettingsWorkspace
 
@@ -414,7 +415,9 @@ def test_local_ai_engine_transcribe_document_end_to_end_mocked(tmp_path):
 # ---------------------------------------------------------------------------
 def test_run_vlm_page_markdown_retries_on_partial_length_truncation():
     import io
+
     from PIL import Image
+
     from src.engines.local_ai_engine import run_vlm_page_markdown
 
     calls = []
@@ -522,6 +525,7 @@ def test_ocr_engine_tooltips_vlm_guidance_and_ner_copy(qapp, monkeypatch):
 # ---------------------------------------------------------------------------
 def test_help_modal_didactic_guide_tabs_and_recommendations(qapp):
     from PySide6.QtWidgets import QTextBrowser
+
     from src.ui.components.help_modal import HelpModal
 
     dlg = HelpModal()

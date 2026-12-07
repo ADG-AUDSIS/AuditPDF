@@ -105,6 +105,7 @@ def test_zero_external_network_calls_guarantee(tmp_path, qapp, monkeypatch):
 
     # 5. Visualizador Markdown bloqueia incondicionalmente recursos remotos, file:// e UNC
     from PySide6.QtCore import QUrl
+
     from src.ui.components.markdown_viewer import _OfflineMarkdownBrowser
 
     browser = _OfflineMarkdownBrowser()

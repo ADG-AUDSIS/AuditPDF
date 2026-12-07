@@ -115,9 +115,11 @@ def should_route_block_to_vlm(
         return (True, "uncertain_numeric_token")
     for w in words:
         w_txt = str(getattr(w, "text", ""))
-        if sum(1 for ch in w_txt if ch.isdigit()) >= 4:
-            if float(getattr(w, "confidence", 100.0)) < numeric_word_conf_threshold:
-                return (True, "uncertain_numeric_token")
+        if (
+            sum(1 for ch in w_txt if ch.isdigit()) >= 4
+            and float(getattr(w, "confidence", 100.0)) < numeric_word_conf_threshold
+        ):
+            return (True, "uncertain_numeric_token")
 
     # 3.4 Proporção elevada de palavras com baixa confiança individual
     uncertain_ratio = block.low_confidence_word_ratio(low_word_conf_threshold)
