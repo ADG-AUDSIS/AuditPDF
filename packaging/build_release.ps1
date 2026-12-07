@@ -51,7 +51,7 @@ function Resolve-Python {
     if ($PythonExe -and (Test-Path $PythonExe)) { return (Resolve-Path $PythonExe).Path }
     $venvPy = Join-Path $RepoRoot ".venv\Scripts\python.exe"
     if (Test-Path $venvPy) { return $venvPy }
-    throw "Python .venv não encontrado. Crie o ambiente virtual (.venv) e instale as dependências com 'pip install -e \".[dev]\"' antes do build."
+    throw "Python .venv não encontrado. Crie o ambiente virtual (.venv) e instale as dependências com 'pip install -e .[dev]' antes do build."
 }
 
 function Resolve-Iscc {
