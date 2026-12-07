@@ -27,6 +27,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QMenu, QScrollArea, QVBoxLay
 
 from src.engines.audit_ner import NEREntity
 from src.ui.theme import DEFAULT_OVERLAY_STYLE, OVERLAY_PALETTE, PALETA
+from src.utils.formatters import PII_ENTITY_TYPES, mask_pii_value
 
 
 class _A4OverlayCanvas(QLabel):
@@ -50,6 +51,7 @@ class _A4OverlayCanvas(QLabel):
             or viewer._search_rects
             or viewer._selected_word_indices
             or (viewer._is_selecting and viewer._drag_start_pdf_pt and viewer._drag_current_pdf_pt)
+            or (viewer._is_drawing_manual and viewer._manual_drag_start_pt and viewer._manual_drag_current_pt)
         ):
             return
         if viewer._base_pixmap.width() <= 0 or viewer._base_pixmap.height() <= 0:
@@ -72,29 +74,59 @@ class _A4OverlayCanvas(QLabel):
         try:
             painter.setRenderHint(QPainter.Antialiasing)
 
-            # 1. Destaques de Entidades NER
+            # 1. Destaques de Entidades NER e Tarjas Manuais
             for ent in viewer._entities:
-                x0, y0, x1, y1 = ent.bbox
-                if not all(math.isfinite(float(c)) for c in (x0, y0, x1, y1)):
-                    continue
-                if x1 > x0 and y1 > y0:
-                    rect = QRect(
-                        int(x0 * scale_x),
-                        int(y0 * scale_y),
-                        int((x1 - x0) * scale_x),
-                        int((y1 - y0) * scale_y),
-                    )
-                    fill_rgba, pen_rgba, _tag = OVERLAY_PALETTE.get(ent.entity_type, DEFAULT_OVERLAY_STYLE)
-                    line_style = (
-                        Qt.SolidLine
-                        if (ent.entity_type not in ("CPF", "CNPJ") or ent.is_valid_mod11)
-                        else Qt.DashLine
-                    )
-                    pen = QPen(QColor(*pen_rgba), 2, line_style)
-                    brush = QBrush(QColor(*fill_rgba))
-                    painter.setPen(pen)
-                    painter.setBrush(brush)
-                    painter.drawRoundedRect(rect, 3, 3)
+                ent_type_norm = str(getattr(ent, "entity_type", "")).strip().upper()
+                ent_id = getattr(ent, "entity_id", "")
+                is_selected = bool(viewer._selected_entity_id and ent_id == viewer._selected_entity_id)
+                boxes = getattr(ent, "bboxes", ()) or (ent.bbox,)
+                fill_rgba, pen_rgba, _tag = OVERLAY_PALETTE.get(ent_type_norm, DEFAULT_OVERLAY_STYLE)
+                line_style = (
+                    Qt.SolidLine
+                    if (ent_type_norm not in ("CPF", "CNPJ") or ent.is_valid_mod11)
+                    else Qt.DashLine
+                )
+                pen_width = 3 if is_selected else 2
+
+                for box in boxes:
+                    if not box or len(box) != 4:
+                        continue
+                    x0, y0, x1, y1 = box
+                    if not all(math.isfinite(float(c)) for c in (x0, y0, x1, y1)):
+                        continue
+                    if x1 > x0 and y1 > y0:
+                        rect = QRect(
+                            int(x0 * scale_x),
+                            int(y0 * scale_y),
+                            max(2, int((x1 - x0) * scale_x)),
+                            max(2, int((y1 - y0) * scale_y)),
+                        )
+                        if ent_type_norm == "CPF":
+                            # Indica visualmente o tarjamento parcial (3 primeiros e 2 últimos dígitos ocultos)
+                            light_fill = QColor(fill_rgba[0], fill_rgba[1], fill_rgba[2], max(25, fill_rgba[3] // 3))
+                            painter.setPen(QPen(QColor(*pen_rgba), pen_width, line_style))
+                            painter.setBrush(QBrush(light_fill))
+                            painter.drawRoundedRect(rect, 3, 3)
+
+                            cap_color = QColor(pen_rgba[0], pen_rgba[1], pen_rgba[2], 145)
+                            left_w = max(2, int(rect.width() * 0.22))
+                            right_w = max(2, int(rect.width() * 0.16))
+                            painter.setPen(Qt.NoPen)
+                            painter.setBrush(QBrush(cap_color))
+                            painter.drawRect(QRect(rect.left(), rect.top(), left_w, rect.height()))
+                            painter.drawRect(QRect(rect.right() - right_w + 1, rect.top(), right_w, rect.height()))
+                        else:
+                            pen = QPen(QColor(*pen_rgba), pen_width, line_style)
+                            brush = QBrush(QColor(*fill_rgba))
+                            painter.setPen(pen)
+                            painter.setBrush(brush)
+                            painter.drawRoundedRect(rect, 3, 3)
+
+                        if is_selected:
+                            sel_pen = QPen(QColor(PALETA["amarelo"]), 2, Qt.DashLine)
+                            painter.setPen(sel_pen)
+                            painter.setBrush(Qt.NoBrush)
+                            painter.drawRoundedRect(rect.adjusted(-2, -2, 2, 2), 4, 4)
 
             # 2. Destaques de Busca
             for idx, (x0, y0, x1, y1) in enumerate(viewer._search_rects):
@@ -150,6 +182,25 @@ class _A4OverlayCanvas(QLabel):
                         int((sel_y1 - sel_y0) * scale_y),
                     )
                 )
+
+            # 5. Prévia ao vivo do desenho de Tarja Manual
+            if viewer._is_drawing_manual and viewer._manual_drag_start_pt and viewer._manual_drag_current_pt:
+                p1 = viewer._manual_drag_start_pt
+                p2 = viewer._manual_drag_current_pt
+                mx0 = min(p1[0], p2[0])
+                my0 = min(p1[1], p2[1])
+                mx1 = max(p1[0], p2[0])
+                my1 = max(p1[1], p2[1])
+                painter.setPen(QPen(QColor(PALETA["laranja"]), 2, Qt.DashLine))
+                painter.setBrush(QBrush(QColor(41, 50, 65, 135)))
+                painter.drawRect(
+                    QRect(
+                        int(mx0 * scale_x),
+                        int(my0 * scale_y),
+                        max(1, int((mx1 - mx0) * scale_x)),
+                        max(1, int((my1 - my0) * scale_y)),
+                    )
+                )
         finally:
             painter.end()
 
@@ -159,6 +210,12 @@ class A4DocumentViewer(QScrollArea):
     zoom_changed = Signal(float)
     text_copied = Signal(str)
     selection_changed = Signal(str)
+    entity_selected = Signal(str)
+    entity_remove_requested = Signal(str)
+    entity_remove_value_requested = Signal(str, str)
+    manual_redaction_added = Signal(tuple)
+    manual_redaction_from_selection_requested = Signal(list, str)
+    undo_redaction_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -202,11 +259,24 @@ class A4DocumentViewer(QScrollArea):
         self._drag_current_pdf_pt: Optional[tuple[float, float]] = None
         self._is_selecting: bool = False
 
+        # Estado de revisão interativa e tarjamento manual
+        self._manual_redaction_mode: bool = False
+        self._selected_entity_id: Optional[str] = None
+        self._is_drawing_manual: bool = False
+        self._manual_drag_start_pt: Optional[tuple[float, float]] = None
+        self._manual_drag_current_pt: Optional[tuple[float, float]] = None
+
         # Atalhos de teclado restritos à subárvore do visualizador
         self._copy_shortcut = QShortcut(QKeySequence.Copy, self, self.copy_selected_text)
         self._copy_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self._select_all_shortcut = QShortcut(QKeySequence.SelectAll, self, self.select_all_text)
         self._select_all_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._delete_entity_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Delete), self, self._request_remove_selected_entity)
+        self._delete_entity_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._backspace_entity_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Backspace), self, self._request_remove_selected_entity)
+        self._backspace_entity_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._undo_shortcut = QShortcut(QKeySequence.Undo, self, self.undo_redaction_requested.emit)
+        self._undo_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
 
     def _get_logical_page_size(self) -> tuple[float, float]:
         """Retorna as dimensões lógicas da página em pontos PDF (72 DPI) para escala e coordenadas."""
@@ -322,6 +392,126 @@ class A4DocumentViewer(QScrollArea):
         }
         self._selected_text = self._build_selected_text()
 
+    def _find_entity_at_point(self, px: float, py: float) -> Optional[NEREntity]:
+        """Retorna a entidade NER ou tarja manual sob o ponto (em pontos PDF), priorizando as mais recentes."""
+        for ent in reversed(self._entities):
+            boxes = getattr(ent, "bboxes", ()) or (ent.bbox,)
+            for box in boxes:
+                if not box or len(box) != 4:
+                    continue
+                x0, y0, x1, y1 = box
+                if x1 > x0 and y1 > y0 and (x0 - 2.0) <= px <= (x1 + 2.0) and (y0 - 2.0) <= py <= (y1 + 2.0):
+                    return ent
+        return None
+
+    def _get_selected_word_line_bboxes(self) -> list[tuple[float, float, float, float]]:
+        """Agrupa as palavras atualmente selecionadas por linha, retornando uma bbox justa por linha."""
+        if not self._selected_word_indices:
+            return []
+
+        def _word_sort_key(idx: int) -> tuple:
+            w = self._words[idx]
+            if "block_no" in w and "line_no" in w and "word_no" in w:
+                return (0, w["block_no"], w["line_no"], w["word_no"])
+            bbox = w.get("bbox") or (0.0, 0.0, 0.0, 0.0)
+            return (1, round(float(bbox[1]), 1), float(bbox[0]), 0)
+
+        sorted_indices = sorted(self._selected_word_indices, key=_word_sort_key)
+        groups: list[list[tuple[float, float, float, float]]] = []
+        current_key = None
+        current_boxes: list[tuple[float, float, float, float]] = []
+        for idx in sorted_indices:
+            w = self._words[idx]
+            bbox = w.get("bbox")
+            if not bbox or len(bbox) != 4:
+                continue
+            if "block_no" in w and "line_no" in w:
+                line_key = (0, w["block_no"], w["line_no"])
+            else:
+                line_key = (1, round(float(bbox[1]), 1), 0)
+            if line_key != current_key:
+                if current_boxes:
+                    groups.append(current_boxes)
+                    current_boxes = []
+                current_key = line_key
+            current_boxes.append((float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])))
+        if current_boxes:
+            groups.append(current_boxes)
+
+        return [
+            (
+                min(b[0] for b in grp),
+                min(b[1] for b in grp),
+                max(b[2] for b in grp),
+                max(b[3] for b in grp),
+            )
+            for grp in groups
+        ]
+
+    def _request_remove_selected_entity(self) -> None:
+        """Emite remoção do bloco atualmente selecionado (atalhos Delete / Backspace)."""
+        if self._selected_entity_id:
+            self.entity_remove_requested.emit(self._selected_entity_id)
+
+    def set_manual_redaction_mode(self, enabled: bool) -> None:
+        """Ativa ou desativa o modo de desenho livre de tarja manual sobre a folha."""
+        self._manual_redaction_mode = bool(enabled)
+        self._is_drawing_manual = False
+        self._manual_drag_start_pt = None
+        self._manual_drag_current_pt = None
+        if self._manual_redaction_mode:
+            self._is_selecting = False
+            self._drag_start_pdf_pt = None
+            self._drag_current_pdf_pt = None
+            self.a4_sheet.setCursor(Qt.CrossCursor)
+        else:
+            self.a4_sheet.setCursor(Qt.ArrowCursor)
+        self.a4_sheet.update()
+
+    def is_manual_redaction_mode(self) -> bool:
+        return self._manual_redaction_mode
+
+    def set_entities(
+        self,
+        entities: list[NEREntity],
+        selected_entity_id: Optional[str] = None,
+    ) -> None:
+        """Atualiza os overlays NER e tarjas manuais na folha atual sem reescalar o pixmap."""
+        self._entities = list(entities or [])
+        if selected_entity_id is not None:
+            self._selected_entity_id = selected_entity_id or None
+        elif self._selected_entity_id and not any(
+            getattr(e, "entity_id", None) == self._selected_entity_id for e in self._entities
+        ):
+            self._selected_entity_id = None
+        self.a4_sheet.update()
+
+    def select_entity(self, entity_id: Optional[str], scroll_into_view: bool = False) -> None:
+        """Seleciona visualmente um bloco na folha A4 e opcionalmente rola até ele."""
+        self._selected_entity_id = entity_id or None
+        self.a4_sheet.update()
+        if not scroll_into_view or not self._selected_entity_id:
+            return
+        target = next(
+            (e for e in self._entities if getattr(e, "entity_id", None) == self._selected_entity_id),
+            None,
+        )
+        if target is None or self._base_pixmap is None or self._base_pixmap.isNull():
+            return
+        logical_w, logical_h = self._get_logical_page_size()
+        if logical_w <= 0 or logical_h <= 0:
+            return
+        scale_x = self.a4_sheet.width() / logical_w
+        scale_y = self.a4_sheet.height() / logical_h
+        x0, y0, _, _ = target.bbox
+        rx = int(x0 * scale_x)
+        ry = int(y0 * scale_y)
+        if self.widget() is not None:
+            pos = self.a4_sheet.mapTo(self.widget(), QPoint(rx, ry))
+            self.ensureVisible(pos.x(), pos.y(), 80, 80)
+        else:
+            self.ensureVisible(rx, ry, 80, 80)
+
     def eventFilter(self, watched, event) -> bool:
         """Captura eventos do mouse e contexto sobre a folha A4."""
         if watched == self.a4_sheet:
@@ -329,13 +519,25 @@ class A4DocumentViewer(QScrollArea):
             if event_type == QEvent.MouseMove:
                 pos = event.position() if hasattr(event, "position") else event.pos()
                 px, py = self._widget_pos_to_pdf_pt(pos.x(), pos.y())
+                if self._manual_redaction_mode:
+                    self.a4_sheet.setCursor(Qt.CrossCursor)
+                    if self._is_drawing_manual:
+                        logical_w, logical_h = self._get_logical_page_size()
+                        clamped_x = max(0.0, min(px, logical_w))
+                        clamped_y = max(0.0, min(py, logical_h))
+                        self._manual_drag_current_pt = (clamped_x, clamped_y)
+                        self.a4_sheet.update()
+                        return True
+                    return False
                 if self._is_selecting:
                     self._drag_current_pdf_pt = (px, py)
                     self._update_selection_from_drag()
                     self._render_view()
                     return True
                 else:
-                    if self._find_word_at_point(px, py) is not None:
+                    if self._find_entity_at_point(px, py) is not None:
+                        self.a4_sheet.setCursor(Qt.PointingHandCursor)
+                    elif self._find_word_at_point(px, py) is not None:
                         self.a4_sheet.setCursor(Qt.IBeamCursor)
                     else:
                         self.a4_sheet.setCursor(Qt.ArrowCursor)
@@ -345,6 +547,14 @@ class A4DocumentViewer(QScrollArea):
                 if event.button() == Qt.LeftButton:
                     pos = event.position() if hasattr(event, "position") else event.pos()
                     px, py = self._widget_pos_to_pdf_pt(pos.x(), pos.y())
+                    if self._manual_redaction_mode:
+                        logical_w, logical_h = self._get_logical_page_size()
+                        clamped = (max(0.0, min(px, logical_w)), max(0.0, min(py, logical_h)))
+                        self._is_drawing_manual = True
+                        self._manual_drag_start_pt = clamped
+                        self._manual_drag_current_pt = clamped
+                        self.a4_sheet.update()
+                        return True
                     self._is_selecting = True
                     self._drag_start_pdf_pt = (px, py)
                     self._drag_current_pdf_pt = (px, py)
@@ -354,6 +564,27 @@ class A4DocumentViewer(QScrollArea):
                     return True
 
             elif event_type == QEvent.MouseButtonRelease:
+                if event.button() == Qt.LeftButton and self._is_drawing_manual:
+                    pos = event.position() if hasattr(event, "position") else event.pos()
+                    px, py = self._widget_pos_to_pdf_pt(pos.x(), pos.y())
+                    logical_w, logical_h = self._get_logical_page_size()
+                    cx = max(0.0, min(px, logical_w))
+                    cy = max(0.0, min(py, logical_h))
+                    p1 = self._manual_drag_start_pt or (cx, cy)
+                    self._is_drawing_manual = False
+                    self._manual_drag_start_pt = None
+                    self._manual_drag_current_pt = None
+                    rect_pt = (
+                        round(min(p1[0], cx), 2),
+                        round(min(p1[1], cy), 2),
+                        round(max(p1[0], cx), 2),
+                        round(max(p1[1], cy), 2),
+                    )
+                    self.a4_sheet.update()
+                    if (rect_pt[2] - rect_pt[0]) >= 4.0 and (rect_pt[3] - rect_pt[1]) >= 4.0:
+                        self.manual_redaction_added.emit(rect_pt)
+                    return True
+
                 if event.button() == Qt.LeftButton and self._is_selecting:
                     pos = event.position() if hasattr(event, "position") else event.pos()
                     px, py = self._widget_pos_to_pdf_pt(pos.x(), pos.y())
@@ -362,14 +593,27 @@ class A4DocumentViewer(QScrollArea):
                         p1 = self._drag_start_pdf_pt
                         dist = math.hypot(px - p1[0], py - p1[1])
                         if dist < 3.0:
-                            idx = self._find_word_at_point(px, py)
-                            if idx is not None:
-                                self._selected_word_indices = {idx}
-                                self._selected_text = self._build_selected_text()
-                            else:
+                            hit_ent = self._find_entity_at_point(px, py)
+                            if hit_ent is not None:
+                                self._selected_entity_id = getattr(hit_ent, "entity_id", None)
                                 self._selected_word_indices.clear()
                                 self._selected_text = ""
+                                self.entity_selected.emit(self._selected_entity_id or "")
+                            else:
+                                if self._selected_entity_id is not None:
+                                    self._selected_entity_id = None
+                                    self.entity_selected.emit("")
+                                idx = self._find_word_at_point(px, py)
+                                if idx is not None:
+                                    self._selected_word_indices = {idx}
+                                    self._selected_text = self._build_selected_text()
+                                else:
+                                    self._selected_word_indices.clear()
+                                    self._selected_text = ""
                         else:
+                            if self._selected_entity_id is not None:
+                                self._selected_entity_id = None
+                                self.entity_selected.emit("")
                             self._update_selection_from_drag()
                     self._is_selecting = False
                     self._drag_start_pdf_pt = None
@@ -379,7 +623,7 @@ class A4DocumentViewer(QScrollArea):
                     return True
 
             elif event_type == QEvent.MouseButtonDblClick:
-                if event.button() == Qt.LeftButton:
+                if event.button() == Qt.LeftButton and not self._manual_redaction_mode:
                     pos = event.position() if hasattr(event, "position") else event.pos()
                     px, py = self._widget_pos_to_pdf_pt(pos.x(), pos.y())
                     idx = self._find_word_at_point(px, py)
@@ -394,7 +638,47 @@ class A4DocumentViewer(QScrollArea):
                     return True
 
             elif event_type == QEvent.ContextMenu:
+                pos = event.pos() if hasattr(event, "pos") else QPoint(0, 0)
+                px, py = self._widget_pos_to_pdf_pt(pos.x(), pos.y())
+                hit_ent = self._find_entity_at_point(px, py)
+
                 menu = QMenu(self)
+                if hit_ent is not None:
+                    hit_id = getattr(hit_ent, "entity_id", "")
+                    self._selected_entity_id = hit_id or None
+                    self.entity_selected.emit(self._selected_entity_id or "")
+                    self.a4_sheet.update()
+
+                    menu.addAction(
+                        "Remover este bloco (Del)",
+                        lambda eid=hit_id: self.entity_remove_requested.emit(eid),
+                    )
+                    if not getattr(hit_ent, "is_manual", False) and getattr(hit_ent, "normalized_value", ""):
+                        ent_type_norm = str(getattr(hit_ent, "entity_type", "")).strip().upper()
+                        raw_norm = str(hit_ent.normalized_value)
+                        display_val = (
+                            mask_pii_value(ent_type_norm, raw_norm)
+                            if ent_type_norm in PII_ENTITY_TYPES
+                            else raw_norm
+                        )
+                        if len(display_val) > 28:
+                            display_val = display_val[:25] + "..."
+                        menu.addAction(
+                            f"Remover todas as ocorrências de '{display_val}' no documento",
+                            lambda et=hit_ent.entity_type, nv=raw_norm: self.entity_remove_value_requested.emit(et, nv),
+                        )
+                    menu.addSeparator()
+
+                if self._selected_word_indices:
+                    line_boxes = self._get_selected_word_line_bboxes()
+                    if line_boxes:
+                        sel_txt = self._selected_text
+                        menu.addAction(
+                            "Adicionar tarja manual na seleção",
+                            lambda boxes=line_boxes, txt=sel_txt: self.manual_redaction_from_selection_requested.emit(boxes, txt),
+                        )
+                        menu.addSeparator()
+
                 copy_action = menu.addAction("Copiar texto selecionado (Ctrl+C)", self.copy_selected_text)
                 copy_action.setEnabled(bool(self._selected_text))
                 select_all_action = menu.addAction("Selecionar todo o texto da página (Ctrl+A)", self.select_all_text)
@@ -421,7 +705,11 @@ class A4DocumentViewer(QScrollArea):
         self._scaled_pixmap_cache = None
         self._cached_zoom = -1.0
         self._pdf_page_size_pt = page_size_pt
-        self._entities = entities or []
+        self._entities = list(entities or [])
+        if self._selected_entity_id and not any(
+            getattr(e, "entity_id", None) == self._selected_entity_id for e in self._entities
+        ):
+            self._selected_entity_id = None
         self._search_rects = []
         self._active_search_index = -1
         if words is not None:
@@ -440,6 +728,10 @@ class A4DocumentViewer(QScrollArea):
         self._cached_zoom = -1.0
         self._pdf_page_size_pt = None
         self._entities = []
+        self._selected_entity_id = None
+        self._is_drawing_manual = False
+        self._manual_drag_start_pt = None
+        self._manual_drag_current_pt = None
         self._words = []
         self._word_y_buckets = {}
         self._selected_word_indices.clear()

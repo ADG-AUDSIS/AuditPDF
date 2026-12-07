@@ -199,7 +199,11 @@ class AppTopBar(QFrame):
         tokens = get_theme_tokens(theme_name)
         audit_color = tokens["@text-primary@"]
         search_icon_color = tokens["@text-muted@"]
-        orange_color = PALETA["laranja"]
+        orange_color = (
+            PALETA["laranja"]
+            if str(theme_name or "").strip().lower() == "dark"
+            else tokens["@orange-text@"]
+        )
         self.title_label.setText(
             f'<span style="color: {audit_color}; font-family: \'Barlow Semi Condensed\', \'Segoe UI\', sans-serif; font-weight: 800; font-size: 19px; letter-spacing: -0.3px;">Audit</span>'
             f'<span style="color: {orange_color}; font-family: \'Barlow Semi Condensed\', \'Segoe UI\', sans-serif; font-weight: 800; font-size: 19px; letter-spacing: -0.3px;">PDF</span>'

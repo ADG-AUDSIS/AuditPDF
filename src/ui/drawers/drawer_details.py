@@ -45,6 +45,7 @@ class DrawerDetails(QWidget):
     """Painel de opções e disparo de ação para a ferramenta selecionada."""
     back_clicked = Signal()
     execute_clicked = Signal(str, dict)  # tool_id, options_dict
+    tool_loaded = Signal(str, object)  # tool_id, options_widget
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -184,7 +185,7 @@ class DrawerDetails(QWidget):
 
         self.lbl_title.setText(tool_data["name"].upper())
         self.lbl_desc.setText(tool_data["desc"])
-        self._default_btn_label = " Executar Tarefa"
+        self._default_btn_label = " Mapear Entidades" if tool_id == "auditner" else " Executar Tarefa"
         self.btn_execute.setText(self._default_btn_label)
         self.btn_execute.setEnabled(True)
 
@@ -213,6 +214,7 @@ class DrawerDetails(QWidget):
 
         self.options_layout.addStretch(1)
         self.update_theme_icons(getattr(settings, "theme", "light"))
+        self.tool_loaded.emit(tool_id, self.options_widget)
         return True
 
     def update_theme_icons(self, theme_name: str = "light") -> None:

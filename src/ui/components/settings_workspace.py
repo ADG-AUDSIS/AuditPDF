@@ -459,6 +459,7 @@ class SettingsWorkspace(QWidget):
             target_url=resolved_url,
             model_name="auto-detect",
             provider_type=provider,
+            purpose="connection_test",
         ):
             return
         try:
@@ -568,6 +569,10 @@ class SettingsWorkspace(QWidget):
         model_layout.addWidget(QLabel("Modelo VLM Padrão:", card))
         self.combo_default_model = QComboBox(card)
         self.combo_default_model.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.combo_default_model.setToolTip(
+            "Recomendação de uso: Qwen3.5-4B para OCR Inteligente e NuExtract3 para Transcrição com IA "
+            "(especialmente com Thinking Mode). Qualquer modelo pode ser usado em ambas as ferramentas."
+        )
         self._populate_default_model_combo(getattr(settings, "selected_model_path", "") or "")
         model_layout.addWidget(self.combo_default_model)
 
@@ -629,7 +634,13 @@ class SettingsWorkspace(QWidget):
         self.combo_accel.currentIndexChanged.connect(self._on_accel_changed)
         self.combo_ctx.currentIndexChanged.connect(lambda _idx: self._update_accel_status_label())
 
-        self.chk_thinking_default = QCheckBox("Thinking Mode ativo na IA local por padrão (temp=0.6)", card)
+        self.chk_thinking_default = QCheckBox(
+            "Thinking Mode ativo na Transcrição com IA por padrão (recomendado no NuExtract3)", card
+        )
+        self.chk_thinking_default.setToolTip(
+            "Habilita o Modo de Raciocínio (temp=0.6) por padrão na Transcrição com IA para modelos NuExtract3.\n"
+            "Em modelos Qwen3.5, o Thinking Mode permanece desmarcado automaticamente na Transcrição para evitar cortes em páginas longas."
+        )
         self.chk_thinking_default.setChecked(bool(getattr(settings, "thinking_mode_default", True)))
         param_layout.addWidget(self.chk_thinking_default)
         layout.addLayout(param_layout)
@@ -1027,6 +1038,7 @@ class SettingsWorkspace(QWidget):
             target_url=url,
             model_name=model,
             provider_type=provider,
+            purpose="connection_test",
         ):
             return
 
@@ -1170,12 +1182,13 @@ class SettingsWorkspace(QWidget):
         self.txt_api_model.setText(norm_model)
         settings.api_model_name = norm_model
 
-        # Salva ou remove chave com segurança no Windows Credential Manager (Keyring)
-        key_val = self.txt_api_key.text().strip()
-        if key_val:
-            set_api_key(key_val, f"api_key_{provider}")
-        else:
-            delete_api_key(f"api_key_{provider}")
+        # Salva ou remove chave com segurança no cofre do sistema (somente quando API externa está destravada)
+        if not is_locked:
+            key_val = self.txt_api_key.text().strip()
+            if key_val:
+                set_api_key(key_val, f"api_key_{provider}")
+            else:
+                delete_api_key(f"api_key_{provider}")
 
         # Lote e Destino de Exportação
         settings.output_destination_mode = dest_mode

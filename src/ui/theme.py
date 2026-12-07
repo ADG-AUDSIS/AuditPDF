@@ -74,6 +74,7 @@ OVERLAY_PALETTE: dict[str, tuple[tuple[int, int, int, int], tuple[int, int, int,
     "TELEFONE": ((255, 172, 129, 75), (217, 96, 43, 200), "TEL"),
     "PESSOA_LGPD": ((220, 38, 38, 55), (220, 38, 38, 170), "PESSOA"),
     "DATA": ((61, 90, 128, 50), (61, 90, 128, 150), "DATA"),
+    "TARJA_MANUAL": ((41, 50, 65, 115), (252, 129, 74, 230), "MANUAL"),
 }
 DEFAULT_OVERLAY_STYLE: tuple[tuple[int, int, int, int], tuple[int, int, int, int], str] = (
     (61, 90, 128, 55),

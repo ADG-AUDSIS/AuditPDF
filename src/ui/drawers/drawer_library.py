@@ -19,6 +19,7 @@ Painel 3 da Gaveta Direita: Biblioteca de Processos e Documentos Abertos (Drawer
 AuditPDF - CGM-Rio.
 Exibe histórico de processos abertos em painel retrátil com opções de voltar ao início e fechar.
 """
+import html
 from pathlib import Path
 from typing import Optional
 
@@ -64,7 +65,7 @@ class LibraryItemCard(QFrame):
         self.lbl_name = QLabel(elided_name, self)
         self.lbl_name.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_name.setProperty("class", "LibraryItemTitle")
-        self.lbl_name.setToolTip(file_path)
+        self.lbl_name.setToolTip(html.escape(file_path))
         top_row.addWidget(self.lbl_name, 1)
 
         self.btn_del = QPushButton(self)
@@ -89,7 +90,7 @@ class LibraryItemCard(QFrame):
         self.lbl_path = QLabel(elided_dir, self)
         self.lbl_path.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_path.setProperty("class", "LibraryItemPath")
-        self.lbl_path.setToolTip(file_path)
+        self.lbl_path.setToolTip(html.escape(file_path))
         bottom_row.addWidget(self.lbl_path, 1)
 
         self.btn_open = QPushButton(" Abrir", self)

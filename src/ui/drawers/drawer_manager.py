@@ -32,6 +32,8 @@ from src.ui.drawers.drawer_library import DrawerLibrary
 class DrawerManager(QWidget):
     """Container da gaveta lateral de 380px com padrão de substituição de painéis e animação suave."""
     execute_task_requested = Signal(str, dict)  # tool_id, options
+    tool_loaded = Signal(str, object)  # tool_id, options_widget
+    tool_closed = Signal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -55,6 +57,7 @@ class DrawerManager(QWidget):
         self.details = DrawerDetails(self)
         self.details.back_clicked.connect(self.show_catalogue)
         self.details.execute_clicked.connect(self.execute_task_requested.emit)
+        self.details.tool_loaded.connect(self.tool_loaded.emit)
         self.stack.addWidget(self.details)
 
         # Painel 2: Biblioteca de Processos e Documentos Abertos
@@ -102,6 +105,7 @@ class DrawerManager(QWidget):
         self.refresh_session_metrics()
         self.stack.setCurrentIndex(0)
         self._animate_panel(self.catalogue)
+        self.tool_closed.emit()
 
     def open_tool(self, tool_id: str) -> None:
         """Abre os detalhes e parâmetros da ferramenta selecionada."""

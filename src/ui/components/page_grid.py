@@ -324,10 +324,10 @@ class PageGridWorkspace(QScrollArea):
             batch_end = min(total_pages, next_start + self._MAX_RESIDENT_TEXTURES - 1)
             _create_batch(next_start, batch_end)
             if batch_end < total_pages:
-                QTimer.singleShot(0, lambda ns=batch_end + 1: _schedule_next(ns))
+                QTimer.singleShot(0, self, lambda ns=batch_end + 1: _schedule_next(ns))
 
         if initial_end < total_pages:
-            QTimer.singleShot(0, lambda: _schedule_next(initial_end + 1))
+            QTimer.singleShot(0, self, lambda: _schedule_next(initial_end + 1))
 
     def update_thumbnail(self, page_number: int, pixmap: Union[QPixmap, QImage]) -> None:
         """Atualiza a imagem de miniatura de uma folha específica (aceita QPixmap ou QImage)."""

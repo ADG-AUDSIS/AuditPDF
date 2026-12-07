@@ -19,6 +19,7 @@
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 Design System Institucional e Arquitetura Bento (100% Offline).
 """
+import html
 import logging
 from pathlib import Path
 from typing import Optional, Union
@@ -340,6 +341,7 @@ class CenterWorkspace(QWidget):
         # Metadados do documento
         self.lbl_doc_title = QLabel("Nenhum arquivo carregado", self.viewer_toolbar)
         self.lbl_doc_title.setObjectName("DocTitle")
+        self.lbl_doc_title.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_doc_title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.lbl_doc_title.setFont(QFont("Barlow Semi Condensed", 11, QFont.Weight.Bold))
         tb_layout.addWidget(self.lbl_doc_title, stretch=1)
@@ -477,10 +479,7 @@ class CenterWorkspace(QWidget):
         status_layout.setContentsMargins(14, 2, 14, 2)
         status_layout.setSpacing(10)
 
-        self.lbl_status_spec = QLabel(
-            "300 DPI • Dimensões: 210 x 297 mm (A4) • Camada de Texto: GlyphLessFont (render_mode=3)",
-            self.viewer_status_bar,
-        )
+        self.lbl_status_spec = QLabel("", self.viewer_status_bar)
         self.lbl_status_spec.setFont(QFont("Barlow Semi Condensed", 9))
         status_layout.addWidget(self.lbl_status_spec)
 
@@ -528,9 +527,7 @@ class CenterWorkspace(QWidget):
         self._update_pagination_buttons()
 
         self.btn_view_mode.setVisible(True)
-        self.lbl_status_spec.setText(
-            "300 DPI • Dimensões: 210 x 297 mm (A4) • Camada de Texto: GlyphLessFont (render_mode=3)"
-        )
+        self.lbl_status_spec.setText("")
         self.stage_content_stack.setCurrentIndex(0)  # Folha A4
         self.btn_view_mode.setText(" Ver Grid")
         accent_color = get_token("@text-secondary@")
@@ -562,6 +559,37 @@ class CenterWorkspace(QWidget):
         self.stack.setCurrentIndex(1)  # ViewerStage
         QTimer.singleShot(0, self._update_elided_doc_title)
 
+    @staticmethod
+    def _format_page_spec(
+        page_size_pt: Optional[tuple[float, float]],
+        has_text_layer: bool,
+    ) -> str:
+        """Formata dimensões reais da folha em mm e estado real da camada de texto."""
+        parts: list[str] = []
+        if page_size_pt is not None and len(page_size_pt) == 2:
+            w_pt, h_pt = float(page_size_pt[0]), float(page_size_pt[1])
+            if w_pt > 0 and h_pt > 0:
+                w_mm = int(round(w_pt * 25.4 / 72.0))
+                h_mm = int(round(h_pt * 25.4 / 72.0))
+                std_formats = (
+                    ("A4", 210, 297),
+                    ("A3", 297, 420),
+                    ("A5", 148, 210),
+                    ("Letter", 216, 279),
+                    ("Ofício", 216, 356),
+                )
+                fmt_suffix = ""
+                for name, sw, sh in std_formats:
+                    if (abs(w_mm - sw) <= 3 and abs(h_mm - sh) <= 3) or (
+                        abs(w_mm - sh) <= 3 and abs(h_mm - sw) <= 3
+                    ):
+                        fmt_suffix = f" ({name})"
+                        break
+                parts.append(f"Dimensões: {w_mm} × {h_mm} mm{fmt_suffix}")
+        text_status = "Pesquisável" if has_text_layer else "Sem camada de texto"
+        parts.append(f"Camada de Texto: {text_status}")
+        return " • ".join(parts)
+
     def set_a4_page(
         self,
         pixmap: Union[QPixmap, QImage],
@@ -569,18 +597,29 @@ class CenterWorkspace(QWidget):
         words: Optional[list[dict]] = None,
         page_size_pt: Optional[tuple[float, float]] = None,
     ) -> None:
-        """Renderiza a folha na prancha A4 e atualiza o badge de texto pesquisável."""
+        """Renderiza a folha na prancha A4 e atualiza o badge de texto pesquisável e dimensões reais."""
         try:
             self.a4_viewer.set_page_pixmap(pixmap, entities, words=words, page_size_pt=page_size_pt)
         except TypeError:
             self.a4_viewer.set_page_pixmap(pixmap, entities)
 
-        if words is not None and len(words) > 0:
+        has_text_layer = words is not None and len(words) > 0
+        if has_text_layer:
             self.badge_status.setText("Pesquisável")
             self.badge_status.setToolTip("Documento PDF com camada de texto pesquisável.")
         else:
             self.badge_status.setText("Pronto")
             self.badge_status.setToolTip("Página sem camada de texto selecionável.")
+
+        self.lbl_status_spec.setText(self._format_page_spec(page_size_pt, has_text_layer))
+
+    def set_a4_entities(
+        self,
+        entities: list[NEREntity],
+        selected_entity_id: Optional[str] = None,
+    ) -> None:
+        """Atualiza os blocos/tarjas exibidos na prancha A4 atual."""
+        self.a4_viewer.set_entities(entities, selected_entity_id=selected_entity_id)
 
     def set_search_match_status(self, current: int, total: int, visible: bool = True) -> None:
         """Atualiza o contador de ocorrências de busca."""
@@ -619,7 +658,7 @@ class CenterWorkspace(QWidget):
         fm = QFontMetrics(self.lbl_doc_title.font())
         elided = fm.elidedText(self._full_doc_title, Qt.TextElideMode.ElideMiddle, avail)
         self.lbl_doc_title.setText(elided)
-        self.lbl_doc_title.setToolTip(self._full_doc_title)
+        self.lbl_doc_title.setToolTip(html.escape(self._full_doc_title))
 
     def _on_a4_zoom_changed(self, zoom: float) -> None:
         pct_text = f"{int(zoom * 100)}%"

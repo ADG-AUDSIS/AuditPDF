@@ -19,7 +19,6 @@ Janela Principal Unificada do AuditPDF (Shell da Aplicação).
 Orquestra as 4 colunas desacopladas, eventos de drag-and-drop e execução assíncrona.
 AuditPDF - CGM-Rio.
 """
-import html
 import inspect
 import logging
 import os
@@ -57,7 +56,7 @@ from src.db.repository import (
     save_ner_entities,
     save_pages_metadata,
 )
-from src.engines.audit_ner import AuditNER
+from src.engines.audit_ner import AuditNER, NEREntity
 from src.engines.local_ai_engine import LocalAIEngine
 from src.engines.ocr_engine import OCREngine
 from src.engines.pdf_structural import PdfAccessStatus, PDFStructuralEngine
@@ -68,6 +67,7 @@ from src.ui.components import (
     InstitutionalFooter,
     LeftSidebar,
 )
+from src.ui.components.audit_log_dialog import AuditLogDialog
 from src.ui.components.external_ai_consent import ExternalAIConsentModal
 from src.ui.components.help_modal import HelpModal
 from src.ui.components.icon_provider import IconProvider
@@ -78,7 +78,6 @@ from src.ui.drawers.tool_options import parse_page_selection
 from src.ui.theme import get_theme_tokens
 from src.ui.window_helpers import resolve_output_path
 from src.utils.atomic_io import write_text_atomic
-from src.utils.formatters import format_duration
 from src.utils.hasher import compute_file_sha256
 
 logger = logging.getLogger("AuditPDF.MainWindow")
@@ -114,6 +113,8 @@ class MainWindow(QMainWindow):
         self.active_ner_types: Optional[set[str]] = None
         self.ner_strict_mod11: bool = False
         self._ner_entities_cache: dict[int, list[Any]] = {}
+        self._ner_undo_stack: list[dict[str, Any]] = []
+        self._selected_ner_entity_id: Optional[str] = None
 
         self._pdf_search_query: str = ""
         self._pdf_search_matches: list[dict[str, Any]] = []
@@ -173,6 +174,19 @@ class MainWindow(QMainWindow):
             self.center_workspace.a4_viewer.text_copied.connect(
                 lambda txt: self.toast.show_message("Texto copiado para a área de transferência.")
             )
+        a4_v = self.center_workspace.a4_viewer
+        if hasattr(a4_v, "entity_selected"):
+            a4_v.entity_selected.connect(self._on_ner_entity_selected)
+        if hasattr(a4_v, "entity_remove_requested"):
+            a4_v.entity_remove_requested.connect(self._on_ner_entity_remove)
+        if hasattr(a4_v, "entity_remove_value_requested"):
+            a4_v.entity_remove_value_requested.connect(self._on_ner_entity_remove_value)
+        if hasattr(a4_v, "manual_redaction_added"):
+            a4_v.manual_redaction_added.connect(self._on_manual_redaction_added)
+        if hasattr(a4_v, "manual_redaction_from_selection_requested"):
+            a4_v.manual_redaction_from_selection_requested.connect(self._on_manual_redaction_from_selection)
+        if hasattr(a4_v, "undo_redaction_requested"):
+            a4_v.undo_redaction_requested.connect(self._on_ner_undo)
         if hasattr(self.center_workspace, "md_viewer") and hasattr(self.center_workspace.md_viewer, "text_copied"):
             self.center_workspace.md_viewer.text_copied.connect(
                 lambda txt: self.toast.show_message("Texto copiado para a área de transferência.")
@@ -193,6 +207,10 @@ class MainWindow(QMainWindow):
         # 3. Gaveta Lateral Direita (DrawerManager)
         self.drawer_manager = DrawerManager(self.workspace_grid)
         self.drawer_manager.execute_task_requested.connect(self._execute_tool_task)
+        if hasattr(self.drawer_manager, "tool_loaded"):
+            self.drawer_manager.tool_loaded.connect(self._on_tool_loaded)
+        if hasattr(self.drawer_manager, "tool_closed"):
+            self.drawer_manager.tool_closed.connect(self._on_tool_closed)
         if hasattr(self.drawer_manager, "drawer_library"):
             self.drawer_manager.drawer_library.close_requested.connect(self.drawer_manager.hide_drawer)
             self.drawer_manager.drawer_library.home_requested.connect(self._on_library_home_requested)
@@ -359,10 +377,15 @@ class MainWindow(QMainWindow):
             self.active_ner_types = None
             self.ner_strict_mod11 = False
             self._ner_entities_cache.clear()
+            self._ner_undo_stack.clear()
+            self._selected_ner_entity_id = None
+            if hasattr(self.center_workspace.a4_viewer, "set_manual_redaction_mode"):
+                self.center_workspace.a4_viewer.set_manual_redaction_mode(False)
             self._pdf_search_query = ""
             self._pdf_search_matches = []
             self._pdf_search_idx = -1
             self.center_workspace.a4_viewer.clear()
+            self._sync_ner_drawer_review_ui()
 
             settings.add_recent_file(str(p.resolve()))
             self.center_workspace.show_markdown_document(str(p), content)
@@ -397,7 +420,7 @@ class MainWindow(QMainWindow):
 
         if p.suffix.lower() in (".md", ".markdown"):
             self.load_markdown_file(file_path)
-            return False
+            return self.current_file_path == str(p)
 
         # 1. Validação estrutural de integridade e acesso (RNF04 / RF06)
         status, details = PDFStructuralEngine.validate_pdf_access(file_path, password=password)
@@ -461,6 +484,10 @@ class MainWindow(QMainWindow):
                 self.current_file_hash = compute_file_sha256(file_path)
             self.active_ner_types = None
             self._ner_entities_cache.clear()
+            self._ner_undo_stack.clear()
+            self._selected_ner_entity_id = None
+            if hasattr(self.center_workspace.a4_viewer, "set_manual_redaction_mode"):
+                self.center_workspace.a4_viewer.set_manual_redaction_mode(False)
             self._pdf_search_matches = []
             self._pdf_search_idx = -1
 
@@ -527,17 +554,17 @@ class MainWindow(QMainWindow):
                 else:
                     page_size_pt = None
 
-                if self.active_ner_types:
-                    if self.current_page_num in self._ner_entities_cache:
-                        entities = self._ner_entities_cache[self.current_page_num]
-                    elif 0 <= page_idx < len(doc):
-                        entities = AuditNER.find_entities_in_page(
-                            doc[page_idx],
-                            page_number=self.current_page_num,
-                            allowed_types=self.active_ner_types,
-                            strict_mod11=self.ner_strict_mod11,
-                            use_ocr_fallback=False,
-                        )
+                if self.current_page_num in self._ner_entities_cache:
+                    entities = list(self._ner_entities_cache[self.current_page_num])
+                elif self.active_ner_types and 0 <= page_idx < len(doc):
+                    entities = AuditNER.find_entities_in_page(
+                        doc[page_idx],
+                        page_number=self.current_page_num,
+                        allowed_types=self.active_ner_types,
+                        strict_mod11=self.ner_strict_mod11,
+                        use_ocr_fallback=False,
+                    )
+                    self._ner_entities_cache[self.current_page_num] = list(entities)
                 try:
                     words = PDFStructuralEngine.extract_page_words_from_doc(doc, self.current_page_num)
                 except Exception as ex_w:
@@ -548,6 +575,9 @@ class MainWindow(QMainWindow):
                 self.center_workspace.set_a4_page(qimg, entities, words=words, page_size_pt=page_size_pt)
             except TypeError:
                 self.center_workspace.set_a4_page(qimg, entities, words=words)
+            if self._selected_ner_entity_id and hasattr(self.center_workspace.a4_viewer, "select_entity"):
+                self.center_workspace.a4_viewer.select_entity(self._selected_ner_entity_id, scroll_into_view=False)
+            self._sync_ner_drawer_review_ui()
             self._update_current_page_search_highlights()
         except Exception as e:
             logger.error(f"Erro ao renderizar folha {self.current_page_num}: {e}")
@@ -715,6 +745,7 @@ class MainWindow(QMainWindow):
                 worker.signals.result_ready.emit({"path": target_path, "term": target_term, "matches": matches})
 
         s_worker = JobWorker(_search_task)
+        s_worker.is_background_probe = True
         self._search_worker = s_worker
 
         def _on_search_ready(payload: Any):
@@ -734,7 +765,12 @@ class MainWindow(QMainWindow):
             )
             self._update_current_page_search_highlights()
 
+        def _on_search_finished(_ok: bool, _msg: str, w=s_worker):
+            if self._search_worker is w:
+                self._search_worker = None
+
         s_worker.signals.result_ready.connect(_on_search_ready)
+        s_worker.signals.finished.connect(_on_search_finished, Qt.ConnectionType.QueuedConnection)
         JobController._track_worker(s_worker)
         JobController.get_pool().start(s_worker)
 
@@ -778,7 +814,7 @@ class MainWindow(QMainWindow):
         """Busca termo textual ou navega para a próxima ocorrência no documento aberto."""
         self._search_debounce_timer.stop()
         term = query.strip()
-        if not term or not self.current_file_path:
+        if not term or not self.current_file_path or self.center_workspace.stack.currentIndex() != 1:
             return
 
         if self._is_markdown_active():
@@ -899,9 +935,19 @@ class MainWindow(QMainWindow):
                 self.center_workspace.show_settings()
                 self.toast.show_message("Central de Configurações Locais.")
             elif view_name == "guidelines":
+                prev_view = "settings" if self.center_workspace.stack.currentIndex() == 2 else (
+                    "library"
+                    if hasattr(self.drawer_manager, "stack")
+                    and self.drawer_manager.stack.currentWidget() is getattr(self.drawer_manager, "drawer_library", None)
+                    else "home"
+                )
                 modal = HelpModal(self)
                 modal.exec()
-                self.left_sidebar.set_active_view("home")
+                self.left_sidebar.blockSignals(True)
+                try:
+                    self.left_sidebar.set_active_view(prev_view)
+                finally:
+                    self.left_sidebar.blockSignals(False)
         except Exception as e:
             safe_err = sanitize_error_message(str(e))
             logger.error("Erro na navegação lateral: %s\n%s", safe_err, sanitize_error_message(traceback.format_exc()))
@@ -930,36 +976,11 @@ class MainWindow(QMainWindow):
             logger.debug(f"Falha ao sincronizar gaveta após salvar configurações: {e}")
 
     def _show_history_dialog(self) -> None:
-        """Exibe os registros imutáveis da trilha de auditoria local."""
+        """Exibe os registros imutáveis da trilha de auditoria local em diálogo rolável."""
         try:
-            logs = get_recent_audit_logs(limit=25)
-            text_lines = ["<h3>Trilha de Auditoria Imutável (SQLite Local):</h3>"]
-            if not logs:
-                text_lines.append("<p>Nenhuma operação registrada ainda nesta estação.</p>")
-            else:
-                tokens = get_theme_tokens()
-                hdr_bg = tokens["@bg-elevated@"]
-                hdr_fg = tokens["@text-primary@"]
-                text_lines.append("<table border='1' cellpadding='4' style='border-collapse:collapse; width:100%; font-size:11px;'>")
-                text_lines.append(f"<tr style='background:{hdr_bg}; color:{hdr_fg};'><th>Data/Hora (UTC)</th><th>Ação</th><th>Arquivo</th><th>Páginas</th><th>Duração</th><th>Status</th></tr>")
-                for log in logs:
-                    ts = html.escape(str(log['timestamp'][:19]))
-                    action = html.escape(str(log['action']))
-                    fname = html.escape(str(log['file_name']))
-                    pages = html.escape(str(log['pages_affected']))
-                    dur = html.escape(str(format_duration(log['duration_ms'])))
-                    status = html.escape(str(log['status']))
-                    text_lines.append(
-                        f"<tr><td>{ts}</td><td><b>{action}</b></td><td>{fname}</td>"
-                        f"<td>{pages}</td><td>{dur}</td><td>{status}</td></tr>"
-                    )
-                text_lines.append("</table>")
-
-            msg = QMessageBox(self)
-            msg.setWindowTitle("Trilha de Auditoria Local — AuditPDF")
-            msg.setTextFormat(Qt.RichText)
-            msg.setText("\n".join(text_lines))
-            msg.exec()
+            dlg = AuditLogDialog(self, logs_loader=get_recent_audit_logs, limit=500)
+            self._last_audit_log_dialog = dlg
+            dlg.exec()
         except Exception as e:
             safe_err = sanitize_error_message(str(e))
             logger.error("Erro ao exibir trilha de auditoria: %s\n%s", safe_err, sanitize_error_message(traceback.format_exc()))
@@ -975,10 +996,16 @@ class MainWindow(QMainWindow):
         self.current_pdf_password = None
         self.current_page_count = 0
         self.active_ner_types = None
+        self._ner_entities_cache.clear()
+        self._ner_undo_stack.clear()
+        self._selected_ner_entity_id = None
+        if hasattr(self.center_workspace.a4_viewer, "set_manual_redaction_mode"):
+            self.center_workspace.a4_viewer.set_manual_redaction_mode(False)
         self._pdf_search_query = ""
         self._pdf_search_matches = []
         self._pdf_search_idx = -1
         self.center_workspace.show_empty_stage()
+        self._sync_ner_drawer_review_ui()
         self.drawer_manager.refresh_session_metrics()
         self.toast.show_message("Documento fechado. Retornado à tela inicial.")
 
@@ -1139,11 +1166,10 @@ class MainWindow(QMainWindow):
             else:
                 CheckpointManager.clear_job(file_hash)
 
-        modal = ProgressModal("Geração de PDF/A Pesquisável", len(selected_pages), self)
-
         is_locked = bool(getattr(settings, "strict_offline_lock", True))
         is_api = (not is_locked) and (options.get("ai_engine") == "api" and options.get("mode") != "fast")
         external_vlm = None
+        api_key = ""
         if is_api:
             from src.config.secrets import get_api_key, set_api_key
             from src.engines.providers.api_provider import DEFAULT_ENDPOINTS, normalize_model_name
@@ -1193,6 +1219,8 @@ class MainWindow(QMainWindow):
             if hasattr(self, "top_bar") and hasattr(self.top_bar, "set_offline_mode"):
                 self.top_bar.set_offline_mode(True)
 
+        modal = ProgressModal("Geração de PDF/A Pesquisável", len(selected_pages), self)
+
         def task(worker: JobWorker):
             start_t = time.time()
             ocr_kwargs = {
@@ -1217,7 +1245,12 @@ class MainWindow(QMainWindow):
             }
             if external_vlm is not None:
                 ocr_kwargs["vlm"] = external_vlm
-            self._call_compatible(OCREngine.generate_searchable_pdf, **ocr_kwargs)
+            try:
+                self._call_compatible(OCREngine.generate_searchable_pdf, **ocr_kwargs)
+            except Exception as exc:
+                if api_key:
+                    raise RuntimeError(sanitize_error_message(str(exc), api_key)) from None
+                raise
             duration_ms = int((time.time() - start_t) * 1000)
             record_audit_log(
                 action="OCR_PDFA_GENERATED",
@@ -1275,7 +1308,14 @@ class MainWindow(QMainWindow):
 
         strict_mod11 = bool(options.get("strict_mod11", False))
         self.ner_strict_mod11 = strict_mod11
+        preserved_manuals: dict[int, list[Any]] = {
+            pg: [e for e in ents if getattr(e, "is_manual", False)]
+            for pg, ents in self._ner_entities_cache.items()
+            if any(getattr(e, "is_manual", False) for e in ents)
+        }
         self._ner_entities_cache.clear()
+        self._ner_undo_stack.clear()
+        self._selected_ner_entity_id = None
 
         export_xlsx = bool(options.get("export_xlsx", False))
         redact_pdf = bool(options.get("redact_pdf", False))
@@ -1326,14 +1366,16 @@ class MainWindow(QMainWindow):
                             strict_mod11=strict_mod11,
                             use_ocr_fallback=True,
                         )
-                        page_cache[p_num] = ents
-                        all_entities.extend(ents)
+                        manual_ents = list(preserved_manuals.get(p_num, []))
+                        combined_ents = ents + manual_ents
+                        page_cache[p_num] = combined_ents
+                        all_entities.extend(combined_ents)
                         page_records.append({
                             "page_number": p_num,
                             "has_native_text": True,
                             "ocr_applied": False,
                             "tables_count": 0,
-                            "entities_count": len(ents),
+                            "entities_count": len(combined_ents),
                             "rotation": 0,
                         })
                         worker.emit_progress(p_num, page_count, f"Auditando entidades na folha {p_num}...")
@@ -1348,11 +1390,14 @@ class MainWindow(QMainWindow):
                 generated_files.append(xlsx_out)
 
             if redact_pdf and all_entities:
+                effective_redact_types = set(allowed)
+                if any(getattr(e, "entity_type", "") == "TARJA_MANUAL" for e in all_entities):
+                    effective_redact_types.add("TARJA_MANUAL")
                 AuditNER.apply_redactions_to_pdf(
                     input_path,
                     redact_out,
                     all_entities,
-                    redact_types=allowed,
+                    redact_types=effective_redact_types,
                 )
                 generated_files.append(redact_out)
 
@@ -1393,6 +1438,11 @@ class MainWindow(QMainWindow):
             extra_msg = ""
             if generated_holder["files"]:
                 extra_msg = "\n\nArquivos gerados:\n" + "\n".join(generated_holder["files"])
+            else:
+                extra_msg = (
+                    "\n\nRevise os blocos na folha (remova falsos positivos ou desenhe tarjas manuais) "
+                    "e utilize 'Gerar PDF Tarjado (LGPD)' ou 'Exportar Relatório Excel (.xlsx)' na gaveta."
+                )
             QMessageBox.information(
                 self,
                 "AuditNER Concluído",
@@ -1402,6 +1452,346 @@ class MainWindow(QMainWindow):
             )
 
         self._bind_modal_worker(modal, worker, input_path, on_success_custom=on_ner_done)
+
+    # --- Revisão Interativa, Tarjamento Manual e Exportação Etapa 2 (AuditNER) ---
+
+    def _on_tool_loaded(self, tool_id: str, options_widget: Any) -> None:
+        """Conecta sinais da gaveta do AuditNER e sincroniza estado de revisão ao abrir a ferramenta."""
+        if tool_id != "auditner" or options_widget is None:
+            if hasattr(self.center_workspace.a4_viewer, "set_manual_redaction_mode"):
+                self.center_workspace.a4_viewer.set_manual_redaction_mode(False)
+            return
+
+        if hasattr(options_widget, "manual_mode_toggled"):
+            options_widget.manual_mode_toggled.connect(self._on_manual_redaction_mode_toggled)
+        if hasattr(options_widget, "undo_requested"):
+            options_widget.undo_requested.connect(self._on_ner_undo)
+        if hasattr(options_widget, "entity_focus_requested"):
+            options_widget.entity_focus_requested.connect(self._on_ner_entity_focus)
+        if hasattr(options_widget, "entity_remove_requested"):
+            options_widget.entity_remove_requested.connect(self._on_ner_entity_remove)
+        if hasattr(options_widget, "export_redacted_pdf_requested"):
+            options_widget.export_redacted_pdf_requested.connect(self._export_reviewed_ner_pdf)
+        if hasattr(options_widget, "export_excel_requested"):
+            options_widget.export_excel_requested.connect(self._export_reviewed_ner_excel)
+
+        if hasattr(options_widget, "set_manual_mode_checked"):
+            options_widget.set_manual_mode_checked(
+                self.center_workspace.a4_viewer.is_manual_redaction_mode()
+                if hasattr(self.center_workspace.a4_viewer, "is_manual_redaction_mode")
+                else False
+            )
+        self._sync_ner_drawer_review_ui()
+
+    def _on_tool_closed(self) -> None:
+        """Desativa o modo de desenho manual ao retornar ao catálogo de ferramentas."""
+        if hasattr(self.center_workspace.a4_viewer, "set_manual_redaction_mode"):
+            self.center_workspace.a4_viewer.set_manual_redaction_mode(False)
+
+    def _on_manual_redaction_mode_toggled(self, enabled: bool) -> None:
+        """Ativa ou desativa o desenho livre de tarja manual na folha A4."""
+        if enabled and (not self.current_file_path or self._is_markdown_active()):
+            QMessageBox.information(
+                self,
+                "Tarjamento Manual",
+                "Abra um documento PDF antes de desenhar tarjas manuais na folha.",
+            )
+            opt_widget = getattr(self.drawer_manager.details, "options_widget", None)
+            if opt_widget is not None and hasattr(opt_widget, "set_manual_mode_checked"):
+                opt_widget.set_manual_mode_checked(False)
+            if hasattr(self.center_workspace.a4_viewer, "set_manual_redaction_mode"):
+                self.center_workspace.a4_viewer.set_manual_redaction_mode(False)
+            return
+
+        if hasattr(self.center_workspace.a4_viewer, "set_manual_redaction_mode"):
+            self.center_workspace.a4_viewer.set_manual_redaction_mode(bool(enabled))
+        if enabled:
+            self.toast.show_message("Modo Tarja Manual ativo: arraste um retângulo sobre a área a ocultar.")
+
+    def _on_manual_redaction_added(self, bbox: tuple) -> None:
+        """Registra uma tarja manual desenhada livremente na página atual."""
+        if not self.current_file_path or self._is_markdown_active():
+            return
+        p_num = self.current_page_num
+        ent = NEREntity(
+            entity_type="TARJA_MANUAL",
+            raw_value="",
+            normalized_value="Região tarjada manualmente",
+            is_valid_mod11=True,
+            page_number=p_num,
+            bbox=tuple(float(c) for c in bbox),
+            bboxes=(tuple(float(c) for c in bbox),),
+            is_manual=True,
+        )
+        self._ner_entities_cache.setdefault(p_num, []).append(ent)
+        self._ner_undo_stack.append({"op": "add", "items": [(p_num, ent)]})
+        self._selected_ner_entity_id = ent.entity_id
+        self._sync_ner_review_ui()
+
+    def _on_manual_redaction_from_selection(self, bboxes: list, selected_text: str) -> None:
+        """Cria uma tarja manual cobrindo exatamente as linhas do texto selecionado."""
+        if not self.current_file_path or self._is_markdown_active() or not bboxes:
+            return
+        p_num = self.current_page_num
+        clean_boxes = tuple(tuple(float(c) for c in b) for b in bboxes if len(b) == 4)
+        if not clean_boxes:
+            return
+        ent = NEREntity(
+            entity_type="TARJA_MANUAL",
+            raw_value=selected_text or "",
+            normalized_value="Região tarjada manualmente",
+            is_valid_mod11=True,
+            page_number=p_num,
+            bbox=clean_boxes[0],
+            bboxes=clean_boxes,
+            is_manual=True,
+        )
+        self._ner_entities_cache.setdefault(p_num, []).append(ent)
+        self._ner_undo_stack.append({"op": "add", "items": [(p_num, ent)]})
+        self._selected_ner_entity_id = ent.entity_id
+        if hasattr(self.center_workspace.a4_viewer, "clear_selection"):
+            self.center_workspace.a4_viewer.clear_selection()
+        self._sync_ner_review_ui()
+        self.toast.show_message("Tarja manual adicionada sobre a seleção.")
+
+    def _on_ner_entity_selected(self, entity_id: str) -> None:
+        self._selected_ner_entity_id = entity_id or None
+        self._sync_ner_drawer_review_ui()
+
+    def _on_ner_entity_focus(self, entity_id: str) -> None:
+        self._selected_ner_entity_id = entity_id or None
+        if hasattr(self.center_workspace.a4_viewer, "select_entity"):
+            self.center_workspace.a4_viewer.select_entity(self._selected_ner_entity_id, scroll_into_view=True)
+
+    def _on_ner_entity_remove(self, entity_id: str) -> None:
+        """Remove manualmente um bloco identificado ou tarja manual da revisão."""
+        if not entity_id:
+            return
+        removed_items: list[tuple[int, int, Any]] = []
+        for p_num, ents in self._ner_entities_cache.items():
+            for idx, ent in enumerate(ents):
+                if getattr(ent, "entity_id", None) == entity_id:
+                    removed_items.append((p_num, idx, ents.pop(idx)))
+                    break
+            if removed_items:
+                break
+        if not removed_items:
+            return
+        self._ner_undo_stack.append({"op": "remove", "items": removed_items})
+        if self._selected_ner_entity_id == entity_id:
+            self._selected_ner_entity_id = None
+        self._sync_ner_review_ui()
+        self.toast.show_message("Bloco removido da revisão (Ctrl+Z para desfazer).")
+
+    def _on_ner_entity_remove_value(self, entity_type: str, normalized_value: str) -> None:
+        """Remove todas as ocorrências de um mesmo valor automático em todo o documento."""
+        target_type = str(entity_type or "").strip().upper()
+        target_val = str(normalized_value or "")
+        removed_items: list[tuple[int, int, Any]] = []
+        for p_num in sorted(self._ner_entities_cache.keys()):
+            ents = self._ner_entities_cache[p_num]
+            new_ents = []
+            for idx, ent in enumerate(ents):
+                if (
+                    not getattr(ent, "is_manual", False)
+                    and str(getattr(ent, "entity_type", "")).strip().upper() == target_type
+                    and str(getattr(ent, "normalized_value", "")) == target_val
+                ):
+                    removed_items.append((p_num, idx, ent))
+                else:
+                    new_ents.append(ent)
+            self._ner_entities_cache[p_num] = new_ents
+        if not removed_items:
+            return
+        self._ner_undo_stack.append({"op": "remove", "items": removed_items})
+        self._selected_ner_entity_id = None
+        self._sync_ner_review_ui()
+        self.toast.show_message(f"{len(removed_items)} ocorrência(s) removida(s) da revisão.")
+
+    def _on_ner_undo(self) -> None:
+        """Desfaz a última adição ou remoção de bloco/tarja na revisão atual."""
+        if not self._ner_undo_stack:
+            return
+        action = self._ner_undo_stack.pop()
+        op = action.get("op")
+        if op == "add":
+            for p_num, ent in action.get("items", []):
+                ents = self._ner_entities_cache.get(p_num, [])
+                target_id = getattr(ent, "entity_id", None)
+                self._ner_entities_cache[p_num] = [
+                    e for e in ents if getattr(e, "entity_id", None) != target_id
+                ]
+        elif op == "remove":
+            # Restaura na ordem crescente de índice original dentro de cada página
+            by_page: dict[int, list[tuple[int, Any]]] = {}
+            for p_num, idx, ent in action.get("items", []):
+                by_page.setdefault(p_num, []).append((idx, ent))
+            for p_num, entries in by_page.items():
+                ents = self._ner_entities_cache.setdefault(p_num, [])
+                for idx, ent in sorted(entries, key=lambda item: item[0]):
+                    insert_at = max(0, min(idx, len(ents)))
+                    ents.insert(insert_at, ent)
+        self._selected_ner_entity_id = None
+        self._sync_ner_review_ui()
+        self.toast.show_message("Alteração desfeita na revisão.")
+
+    def _collect_all_cached_ner_entities(self) -> list[Any]:
+        """Coleta todas as entidades e tarjas manuais mantidas na revisão, ordenadas por folha."""
+        all_ents: list[Any] = []
+        for p_num in sorted(self._ner_entities_cache.keys()):
+            all_ents.extend(self._ner_entities_cache[p_num])
+        return all_ents
+
+    def _sync_ner_drawer_review_ui(self) -> None:
+        """Atualiza lista de marcações e estado dos botões na gaveta do AuditNER."""
+        opt_widget = getattr(self.drawer_manager.details, "options_widget", None)
+        if opt_widget is not None and hasattr(opt_widget, "update_review_state"):
+            page_ents = list(self._ner_entities_cache.get(self.current_page_num, []))
+            total_doc = sum(len(v) for v in self._ner_entities_cache.values())
+            opt_widget.update_review_state(
+                page_ents,
+                total_doc,
+                can_undo=bool(self._ner_undo_stack),
+                selected_id=self._selected_ner_entity_id,
+            )
+
+    def _sync_ner_review_ui(self) -> None:
+        """Sincroniza os overlays da prancha A4 atual e o painel lateral de revisão."""
+        page_ents = list(self._ner_entities_cache.get(self.current_page_num, []))
+        if hasattr(self.center_workspace, "set_a4_entities"):
+            self.center_workspace.set_a4_entities(page_ents, selected_entity_id=self._selected_ner_entity_id)
+        self._sync_ner_drawer_review_ui()
+
+    def _resolve_ner_export_path(self, custom_out: str, default_filename: str, target_ext: str) -> str:
+        """Resolve o caminho de saída para PDF tarjado ou Excel a partir do seletor da gaveta."""
+        cleaned = (custom_out or "").strip()
+        if cleaned:
+            cp = Path(cleaned)
+            if cp.exists() and cp.is_dir():
+                return resolve_output_path(self.current_file_path, {"output_path": cleaned}, default_filename, target_ext)
+            if cp.suffix.lower() in (".pdf", ".xlsx") and cp.suffix.lower() != target_ext.lower():
+                out_p = cp.with_suffix(target_ext)
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                return str(out_p)
+            return resolve_output_path(self.current_file_path, {"output_path": cleaned}, default_filename, target_ext)
+        return resolve_output_path(self.current_file_path, {}, default_filename, target_ext)
+
+    def _export_reviewed_ner_pdf(self, custom_output_path: str = "") -> None:
+        """Etapa 2: aplica tarjamento LGPD WYSIWYG sobre todas as marcações mantidas na revisão."""
+        if JobController.is_running():
+            self.toast.show_message("Aguarde a conclusão da tarefa em andamento.", severity="warning")
+            return
+        if not self.current_file_path or self._is_markdown_active():
+            QMessageBox.information(self, "AuditNER", "Abra um documento PDF para gerar a cópia tarjada.")
+            return
+        all_entities = self._collect_all_cached_ner_entities()
+        if not all_entities:
+            QMessageBox.information(
+                self,
+                "AuditNER",
+                "Não há blocos identificados nem tarjas manuais para aplicar.",
+            )
+            return
+
+        input_path = self.current_file_path
+        p = Path(input_path)
+        file_name = p.name
+        file_hash = self.current_file_hash
+        page_count = self.current_page_count
+        session_id = self.current_session_id
+        redact_types = {str(getattr(e, "entity_type", "")).strip().upper() for e in all_entities if getattr(e, "entity_type", "")}
+
+        self.drawer_manager.set_executing_state(True)
+        try:
+            redact_out = self._resolve_ner_export_path(custom_output_path, f"{p.stem}_tarjado_lgpd.pdf", ".pdf")
+            modal = ProgressModal("Aplicando Tarjamento Digital LGPD", 1, self)
+
+            def task(worker: JobWorker):
+                start_t = time.time()
+                worker.emit_progress(0, 1, "Gravando PDF tarjado (LGPD)...")
+                AuditNER.apply_redactions_to_pdf(
+                    input_path,
+                    redact_out,
+                    all_entities,
+                    redact_types=redact_types,
+                    partial_cpf=True,
+                )
+                if session_id is not None:
+                    save_ner_entities(session_id, all_entities)
+                duration_ms = int((time.time() - start_t) * 1000)
+                record_audit_log(
+                    action="AUDIT_NER_REDACT",
+                    file_name=file_name,
+                    file_hash=file_hash,
+                    pages_affected=page_count,
+                    duration_ms=duration_ms,
+                    status="SUCCESS",
+                    details=f"Marcações tarjadas: {len(all_entities)}",
+                )
+                worker.emit_progress(1, 1, "PDF tarjado gerado.")
+                worker.emit_finished(True, redact_out)
+
+            worker = JobController.submit_task(task, start_immediately=False)
+            self._bind_modal_worker(modal, worker, redact_out)
+        except Exception as exc:
+            self.drawer_manager.set_executing_state(False)
+            safe_err = sanitize_error_message(str(exc))
+            QMessageBox.critical(self, "Erro ao Exportar PDF Tarjado", f"Não foi possível exportar o PDF tarjado:\n{safe_err}")
+
+    def _export_reviewed_ner_excel(self, custom_output_path: str = "") -> None:
+        """Etapa 2: exporta relatório Excel com as marcações revisadas (entidades + tarjas manuais)."""
+        if JobController.is_running():
+            self.toast.show_message("Aguarde a conclusão da tarefa em andamento.", severity="warning")
+            return
+        if not self.current_file_path or self._is_markdown_active():
+            QMessageBox.information(self, "AuditNER", "Abra um documento PDF para exportar o relatório.")
+            return
+        all_entities = self._collect_all_cached_ner_entities()
+        if not all_entities:
+            QMessageBox.information(
+                self,
+                "AuditNER",
+                "Não há blocos identificados nem tarjas manuais para exportar.",
+            )
+            return
+
+        input_path = self.current_file_path
+        p = Path(input_path)
+        file_name = p.name
+        file_hash = self.current_file_hash
+        page_count = self.current_page_count
+        session_id = self.current_session_id
+
+        self.drawer_manager.set_executing_state(True)
+        try:
+            xlsx_out = self._resolve_ner_export_path(custom_output_path, f"{p.stem}_entidades_ner.xlsx", ".xlsx")
+            modal = ProgressModal("Exportando Relatório Excel (AuditNER)", 1, self)
+
+            def task(worker: JobWorker):
+                start_t = time.time()
+                worker.emit_progress(0, 1, "Gerando planilha Excel...")
+                AuditNER.export_entities_to_excel(all_entities, xlsx_out)
+                if session_id is not None:
+                    save_ner_entities(session_id, all_entities)
+                duration_ms = int((time.time() - start_t) * 1000)
+                record_audit_log(
+                    action="AUDIT_NER_EXPORT_XLSX",
+                    file_name=file_name,
+                    file_hash=file_hash,
+                    pages_affected=page_count,
+                    duration_ms=duration_ms,
+                    status="SUCCESS",
+                    details=f"Entidades exportadas: {len(all_entities)}",
+                )
+                worker.emit_progress(1, 1, "Planilha exportada.")
+                worker.emit_finished(True, xlsx_out)
+
+            worker = JobController.submit_task(task, start_immediately=False)
+            self._bind_modal_worker(modal, worker, xlsx_out)
+        except Exception as exc:
+            self.drawer_manager.set_executing_state(False)
+            safe_err = sanitize_error_message(str(exc))
+            QMessageBox.critical(self, "Erro ao Exportar Excel", f"Não foi possível exportar a planilha Excel:\n{safe_err}")
 
     def _run_ai_task(self, options: dict[str, Any]) -> None:
         custom_prompt = options.get("custom_prompt", "")
@@ -1737,17 +2127,33 @@ class MainWindow(QMainWindow):
                 self._sync_network_status_ui()
                 if ok and Path(out_md).is_file():
                     self.load_markdown_file(out_md)
-                if ok and res_text:
-                    QMessageBox.information(self, "Transcrição com IA Especialista", res_text)
+                    self.toast.show_message(
+                        "Transcrição com IA concluída e aberta no visualizador.",
+                        action_label="Abrir Externo",
+                        action_fn=lambda: self._safe_open_external(out_md),
+                    )
+                elif ok and res_text:
+                    self.toast.show_message("Transcrição com IA concluída.")
 
             self._bind_modal_worker(modal, worker, input_path, on_success_custom=on_ai_done)
 
+    _SAFE_EXTERNAL_EXTENSIONS = frozenset({".pdf", ".xlsx", ".md", ".txt", ".csv"})
+
     def _safe_open_external(self, path: str) -> None:
-        """Abre um arquivo ou diretório no sistema operacional com tratamento de exceções."""
+        """Abre um arquivo seguro (allowlist) ou diretório no sistema operacional com tratamento de exceções."""
         try:
             target = Path(path)
             if not target.exists():
                 QMessageBox.warning(self, "Arquivo Não Encontrado", f"O caminho não existe:\n{path}")
+                return
+            if target.is_file() and target.suffix.lower() not in self._SAFE_EXTERNAL_EXTENSIONS:
+                logger.warning(f"Abertura externa bloqueada para extensão não permitida: {target.suffix}")
+                QMessageBox.warning(
+                    self,
+                    "Tipo de Arquivo Bloqueado",
+                    f"Por segurança, a abertura externa é permitida apenas para documentos "
+                    f"({', '.join(sorted(self._SAFE_EXTERNAL_EXTENSIONS))}) ou pastas.",
+                )
                 return
             if hasattr(os, "startfile"):
                 os.startfile(str(target))
@@ -1838,6 +2244,7 @@ class MainWindow(QMainWindow):
             JobController.shutdown(wait_ms=3000)
             self._active_thumb_workers = {w for w in self._active_thumb_workers if w.is_running}
             LocalAIEngine.unload_model()
+            PDFStructuralEngine.clear_session_passwords()
             close_all_connections()
             close_connection()
         except Exception as e:

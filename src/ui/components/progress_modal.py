@@ -59,12 +59,14 @@ class ProgressModal(QDialog):
 
         # 1. Título da Tarefa (escapado contra RichText injection)
         title_lbl = QLabel(f"<b>Executando Tarefa:</b> {html.escape(str(task_name))}")
+        title_lbl.setObjectName("ModalTitle")
         title_lbl.setWordWrap(True)
         title_lbl.setProperty("class", "ModalTitle")
         layout.addWidget(title_lbl)
 
         # 2. Descrição do Lote Atual (PlainText evita interpretação HTML de nomes de arquivos)
         self.lbl_batch_status = QLabel(f"Iniciando processamento de {self.total_pages} folhas...")
+        self.lbl_batch_status.setObjectName("ModalSub")
         self.lbl_batch_status.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_batch_status.setWordWrap(True)
         self.lbl_batch_status.setProperty("class", "ModalSub")
@@ -90,6 +92,7 @@ class ProgressModal(QDialog):
         metrics_layout.setSpacing(4)
 
         self.lbl_speed_eta = QLabel("• Velocidade: -- páginas/min | Tempo Estimado: --:--")
+        self.lbl_speed_eta.setObjectName("ModalMetrics")
         self.lbl_speed_eta.setProperty("class", "ModalMetrics")
         metrics_layout.addWidget(self.lbl_speed_eta)
 
