@@ -292,6 +292,7 @@ def _rescue_missed_text_blocks(
                 lang=lang,
                 config="--oem 1 --psm 6",
                 output_type=pytesseract.Output.DICT,
+                timeout=20,
             )
             sub_blocks = _parse_tesseract_data_dict(
                 sub_data,
@@ -355,7 +356,8 @@ def extract_tesseract_layout(
             pil_img,
             lang=lang,
             config=f"--oem 1 --psm {psm}",
-            output_type=pytesseract.Output.DICT
+            output_type=pytesseract.Output.DICT,
+            timeout=60,
         )
     except pytesseract.TesseractNotFoundError:
         raise

@@ -52,10 +52,18 @@ _GGUF_SCALAR_SIZES: dict[int, int] = {
 }
 
 
-def _skip_gguf_value(fh: Any, val_type: int) -> bool:
+_MAX_GGUF_SKIP_DEPTH = 8
+_MAX_GGUF_ARRAY_ITEMS = 250_000
+
+
+def _skip_gguf_value(fh: Any, val_type: int, file_size: int = 0, _depth: int = 0) -> bool:
     """Avança o cursor do arquivo sobre um valor GGUF de tipo arbitrário sem alocá-lo em memória."""
+    if _depth > _MAX_GGUF_SKIP_DEPTH:
+        return False
     scalar_sz = _GGUF_SCALAR_SIZES.get(val_type)
     if scalar_sz is not None:
+        if file_size > 0 and fh.tell() + scalar_sz > file_size:
+            return False
         fh.seek(scalar_sz, os.SEEK_CUR)
         return True
     if val_type == _GGUF_TYPE_STRING:
@@ -63,6 +71,8 @@ def _skip_gguf_value(fh: Any, val_type: int) -> bool:
         if len(raw_len) < 8:
             return False
         str_len = struct.unpack("<Q", raw_len)[0]
+        if file_size > 0 and fh.tell() + str_len > file_size:
+            return False
         fh.seek(str_len, os.SEEK_CUR)
         return True
     if val_type == _GGUF_TYPE_ARRAY:
@@ -72,9 +82,14 @@ def _skip_gguf_value(fh: Any, val_type: int) -> bool:
         elem_type, arr_len = struct.unpack("<IQ", raw_hdr)
         elem_scalar_sz = _GGUF_SCALAR_SIZES.get(elem_type)
         if elem_scalar_sz is not None:
-            fh.seek(elem_scalar_sz * arr_len, os.SEEK_CUR)
+            skip_bytes = elem_scalar_sz * arr_len
+            if file_size > 0 and fh.tell() + skip_bytes > file_size:
+                return False
+            fh.seek(skip_bytes, os.SEEK_CUR)
             return True
-        return all(_skip_gguf_value(fh, elem_type) for _ in range(arr_len))
+        if arr_len > _MAX_GGUF_ARRAY_ITEMS:
+            return False
+        return all(_skip_gguf_value(fh, elem_type, file_size=file_size, _depth=_depth + 1) for _ in range(arr_len))
     return False
 
 
@@ -145,29 +160,35 @@ def read_gguf_layer_count(model_path: Union[str, Path]) -> Optional[int]:
                             if val is not None and 1 <= val <= 512:
                                 return int(val)
                             continue
-                    if not _skip_gguf_value(f, vtype):
+                    if not _skip_gguf_value(f, vtype, file_size=file_size):
                         parsed_ok = False
                         break
                 if parsed_ok:
                     return None
 
-        # 2. Fallback tolerante para cabeçalhos parciais/compactos (ex.: fixtures sintéticos)
+        # 2. Fallback tolerante para cabeçalhos parciais/compactos (ex.: fixtures sintéticos), ignorando .vision./.audio.
         with open(path, "rb") as f:
             head = f.read(min(file_size, 131072))
         marker = b".block_count"
-        idx = head.find(marker)
-        if idx == -1:
-            return None
-        pos = idx + len(marker)
-        if pos + 8 > len(head):
-            return None
-        val_type, val = struct.unpack_from("<II", head, pos)
-        if val_type in (_GGUF_TYPE_UINT32, _GGUF_TYPE_INT32) and 1 <= val <= 512:
-            return int(val)
-        if val_type in (_GGUF_TYPE_UINT64, _GGUF_TYPE_INT64) and pos + 12 <= len(head):
-            val64 = struct.unpack_from("<Q", head, pos + 4)[0]
-            if 1 <= val64 <= 512:
-                return int(val64)
+        search_from = 0
+        while True:
+            idx = head.find(marker, search_from)
+            if idx == -1:
+                return None
+            search_from = idx + len(marker)
+            prefix_ctx = head[max(0, idx - 32) : idx]
+            if b".vision" in prefix_ctx or b".audio" in prefix_ctx:
+                continue
+            pos = idx + len(marker)
+            if pos + 8 > len(head):
+                return None
+            val_type, val = struct.unpack_from("<II", head, pos)
+            if val_type in (_GGUF_TYPE_UINT32, _GGUF_TYPE_INT32) and 1 <= val <= 512:
+                return int(val)
+            if val_type in (_GGUF_TYPE_UINT64, _GGUF_TYPE_INT64) and pos + 12 <= len(head):
+                val64 = struct.unpack_from("<Q", head, pos + 4)[0]
+                if 1 <= val64 <= 512:
+                    return int(val64)
         return None
     except Exception:
         return None

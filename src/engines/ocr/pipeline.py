@@ -46,7 +46,9 @@ from src.engines.ocr.aligner import (
     align_full_page_vlm_with_anchors,
     validate_and_align,
 )
+from src.engines.ocr.guards import compute_text_similarity
 from src.engines.ocr.models import (
+    BBox,
     OcrBlock,
     OcrMode,
     PageResult,
@@ -57,7 +59,10 @@ from src.engines.ocr.preprocess import (
     detect_unmapped_ink_regions,
     prepare_page,
 )
-from src.engines.ocr.region_router import merge_vlm_regions_with_tesseract_blocks
+from src.engines.ocr.region_router import (
+    deduplicate_overlapping_lines,
+    merge_vlm_regions_with_tesseract_blocks,
+)
 from src.engines.ocr.tesseract_layout import extract_tesseract_layout
 from src.engines.ocr.text_layer import (
     apply_pdfa2b_metadata,
@@ -137,6 +142,163 @@ def _sanitize_err(exc: BaseException) -> str:
         return sanitize_error_message(str(exc))
     except Exception:
         return str(exc)
+
+
+def _get_solid_printed_neighbors(target: OcrBlock, blocks: list[OcrBlock]) -> list[OcrBlock]:
+    """Retorna blocos impressos sólidos vizinhos não roteados ao VLM."""
+    return [
+        ob
+        for ob in blocks
+        if ob is not target
+        and not getattr(ob, "routed_to_vlm", False)
+        and not getattr(ob, "is_orphan", False)
+        and getattr(ob, "label", "impresso") == "impresso"
+        and ob.bbox.area > 0.0
+    ]
+
+
+def _clamp_safe_crop_bbox(
+    block: OcrBlock,
+    exp_bbox: BBox,
+    solid_neighbors: list[OcrBlock],
+) -> BBox:
+    """
+    Clampa as bordas do recorte expandido para impedir invasão de blocos impressos
+    sólidos adjacentes que não pertencem ao bloco alvo.
+    """
+    nx0, ny0, nx1, ny1 = float(exp_bbox.x0), float(exp_bbox.y0), float(exp_bbox.x1), float(exp_bbox.y1)
+    bx0, by0, bx1, by1 = float(block.bbox.x0), float(block.bbox.y0), float(block.bbox.x1), float(block.bbox.y1)
+
+    for ob in solid_neighbors:
+        ix0 = max(bx0, ob.bbox.x0)
+        iy0 = max(by0, ob.bbox.y0)
+        ix1 = min(bx1, ob.bbox.x1)
+        iy1 = min(by1, ob.bbox.y1)
+        inter_b = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
+        if (inter_b / ob.bbox.area) >= 0.05:
+            continue
+
+        h_overlap = min(bx1, ob.bbox.x1) > max(bx0, ob.bbox.x0)
+        if not h_overlap:
+            continue
+
+        if ob.bbox.y1 <= by0 + 4.0 and ny0 < ob.bbox.y1:
+            ny0 = max(ny0, min(by0, ob.bbox.y1 + 1.0))
+        if ob.bbox.y0 >= by1 - 4.0 and ny1 > ob.bbox.y0:
+            ny1 = min(ny1, max(by1, ob.bbox.y0 - 1.0))
+
+    if nx1 <= nx0:
+        nx0, nx1 = float(exp_bbox.x0), float(exp_bbox.x1)
+    if ny1 <= ny0:
+        ny0, ny1 = float(exp_bbox.y0), float(exp_bbox.y1)
+    return BBox(x0=nx0, y0=ny0, x1=nx1, y1=ny1)
+
+
+def _mask_neighbor_padding_strips(
+    crop_rgb: Any,
+    crop_x0: int,
+    crop_y0: int,
+    block: OcrBlock,
+    solid_neighbors: list[OcrBlock],
+) -> Any:
+    """
+    Mascara com branco eventual faixa residual de bloco impresso vizinho que
+    ainda encoste na margem de padding estritamente fora de `block.bbox`.
+    """
+    if crop_rgb is None or getattr(crop_rgb, "size", 0) == 0:
+        return crop_rgb
+    ch, cw = crop_rgb.shape[:2]
+    crop_x1 = crop_x0 + cw
+    crop_y1 = crop_y0 + ch
+    copied = None
+
+    for ob in solid_neighbors:
+        # Considera apenas a porção do vizinho que está dentro do crop e estritamente fora de block.bbox
+        ox0 = max(crop_x0, int(round(ob.bbox.x0)))
+        ox1 = min(crop_x1, int(round(ob.bbox.x1)))
+        if ox1 <= ox0:
+            continue
+
+        strips: list[tuple[int, int]] = []
+        if ob.bbox.y0 < block.bbox.y0:
+            sy0 = max(crop_y0, int(round(ob.bbox.y0)))
+            sy1 = min(crop_y1, int(round(min(ob.bbox.y1, block.bbox.y0))))
+            if sy1 > sy0:
+                strips.append((sy0, sy1))
+        if ob.bbox.y1 > block.bbox.y1:
+            sy0 = max(crop_y0, int(round(max(ob.bbox.y0, block.bbox.y1))))
+            sy1 = min(crop_y1, int(round(ob.bbox.y1)))
+            if sy1 > sy0:
+                strips.append((sy0, sy1))
+
+        for sy0, sy1 in strips:
+            if copied is None:
+                copied = crop_rgb.copy()
+            copied[sy0 - crop_y0 : sy1 - crop_y0, ox0 - crop_x0 : ox1 - crop_x0] = 255
+
+    return copied if copied is not None else crop_rgb
+
+
+def _strip_boundary_echo_lines(
+    vlm_text: str,
+    block: OcrBlock,
+    solid_neighbors: list[OcrBlock],
+    dpi_scale: float = 1.0,
+) -> str:
+    """
+    Remove eco da linha impressa imediatamente acima/abaixo quando o VLM captura
+    acidentalmente a borda de um bloco impresso sólido vizinho no recorte.
+    """
+    if not vlm_text or not solid_neighbors:
+        return vlm_text
+    if getattr(block, "label", "impresso") not in ("manuscrito", "assinatura", "carimbo") and not getattr(
+        block, "is_orphan", False
+    ):
+        return vlm_text
+
+    vlm_lines = [ln for ln in vlm_text.splitlines() if ln.strip()]
+    if len(vlm_lines) < 2:
+        return vlm_text
+
+    bw = max(1.0, block.bbox.width)
+
+    def _has_horiz_overlap(ob: OcrBlock) -> bool:
+        inter_x = max(0.0, min(block.bbox.x1, ob.bbox.x1) - max(block.bbox.x0, ob.bbox.x0))
+        return (inter_x / max(1.0, min(bw, ob.bbox.width))) >= 0.25
+
+    # Verifica linha superior ecoada
+    top_neighbors = [
+        ob
+        for ob in solid_neighbors
+        if ob.bbox.y1 <= block.bbox.y0 + 35.0 * dpi_scale
+        and ob.bbox.y1 >= block.bbox.y0 - 80.0 * dpi_scale
+        and _has_horiz_overlap(ob)
+    ]
+    for ob in top_neighbors:
+        ob_lines = getattr(ob, "lines", []) or []
+        cands = [ob_lines[-1].text] if ob_lines else []
+        cands.append(ob.text)
+        if any(compute_text_similarity(vlm_lines[0], c) >= 0.80 for c in cands if c.strip()):
+            vlm_lines.pop(0)
+            break
+
+    if len(vlm_lines) >= 2:
+        bot_neighbors = [
+            ob
+            for ob in solid_neighbors
+            if ob.bbox.y0 >= block.bbox.y1 - 35.0 * dpi_scale
+            and ob.bbox.y0 <= block.bbox.y1 + 80.0 * dpi_scale
+            and _has_horiz_overlap(ob)
+        ]
+        for ob in bot_neighbors:
+            ob_lines = getattr(ob, "lines", []) or []
+            cands = [ob_lines[0].text] if ob_lines else []
+            cands.append(ob.text)
+            if any(compute_text_similarity(vlm_lines[-1], c) >= 0.80 for c in cands if c.strip()):
+                vlm_lines.pop()
+                break
+
+    return "\n".join(vlm_lines)
 
 
 class HybridOcrPipeline:
@@ -284,16 +446,15 @@ class HybridOcrPipeline:
                 )
             if raw_existing_text:
                 try:
-                    text_dict = page.get_text("dict")
-                    for blk in text_dict.get("blocks", []):
-                        for ln in blk.get("lines", []):
-                            for sp in ln.get("spans", []):
-                                # Render mode 3 não aparece em dict flags em todas versões; usa palavras visíveis como referência
-                                bbox = sp.get("bbox")
-                                if bbox and len(bbox) == 4 and str(sp.get("text", "")).strip():
-                                    r = fitz.Rect(bbox)
-                                    if r.width > 0 and r.height > 0:
-                                        visible_native_rects.append(r)
+                    # Usa get_texttrace() para ignorar texto invisível prévio (render_mode == 3)
+                    for span in page.get_texttrace():
+                        if span.get("type") == 3:
+                            continue
+                        bbox = span.get("bbox")
+                        if bbox and len(bbox) == 4:
+                            r = fitz.Rect(bbox)
+                            if r.width > 0 and r.height > 0:
+                                visible_native_rects.append(r)
                 except Exception as exc_dict:
                     logger.debug(f"Falha ao extrair spans nativos na folha {page_number}: {exc_dict}")
 
@@ -390,6 +551,8 @@ class HybridOcrPipeline:
                     if supports_lang:
                         fp_kwargs["lang"] = self.lang
                     fp_vlm_txt = active_vlm.transcribe_crop(**fp_kwargs)
+                except (PermissionError, ValueError):
+                    raise
                 except Exception as exc_fp:
                     logger.warning(
                         f"Folha {page_number}: Falha na transcrição VLM de página inteira ({_sanitize_err(exc_fp)}). "
@@ -438,6 +601,8 @@ class HybridOcrPipeline:
                         )
                     try:
                         vlm_regions = active_vlm.locate_regions(prep.rgb)
+                    except (PermissionError, ValueError):
+                        raise
                     except Exception as exc_locate:
                         logger.warning(
                             f"Folha {page_number}: Erro ao localizar regiões via VLM ({_sanitize_err(exc_locate)}). "
@@ -524,11 +689,18 @@ class HybridOcrPipeline:
                     # Expansão proporcional ao DPI (margem generosa para manuscritos/assinaturas evitando corte de borda)
                     base_pad = 24.0 if b.label in ("manuscrito", "assinatura") else 14.0
                     crop_pad = max(8.0, round(base_pad * dpi_scale, 1))
-                    exp_bbox = b.bbox.expand(crop_pad, prep.width_px, prep.height_px)
+                    solid_neighbors = _get_solid_printed_neighbors(b, blocks)
+                    exp_bbox = _clamp_safe_crop_bbox(
+                        b,
+                        b.bbox.expand(crop_pad, prep.width_px, prep.height_px),
+                        solid_neighbors,
+                    )
                     y0, y1 = int(round(exp_bbox.y0)), int(round(exp_bbox.y1))
                     x0, x1 = int(round(exp_bbox.x0)), int(round(exp_bbox.x1))
 
-                    crop_rgb = prep.rgb[y0:y1, x0:x1]
+                    crop_rgb = _mask_neighbor_padding_strips(
+                        prep.rgb[y0:y1, x0:x1], x0, y0, b, solid_neighbors
+                    )
                     crop_bgr = prep.cv_bgr[y0:y1, x0:x1]
 
                     if crop_rgb.size == 0:
@@ -547,6 +719,8 @@ class HybridOcrPipeline:
                         if supports_lang:
                             tc_kwargs["lang"] = self.lang
                         vlm_txt = active_vlm.transcribe_crop(**tc_kwargs)
+                    except (PermissionError, ValueError):
+                        raise
                     except Exception as exc_trans:
                         logger.warning(
                             f"Folha {page_number}, bloco {b.block_id}: Falha ao transcrever com VLM ({_sanitize_err(exc_trans)}). "
@@ -557,6 +731,7 @@ class HybridOcrPipeline:
                     if worker and worker.is_cancelled:
                         break
 
+                    vlm_txt = _strip_boundary_echo_lines(vlm_txt, b, solid_neighbors, dpi_scale=dpi_scale)
                     b.vlm_raw_text = vlm_txt
 
                     # Auditoria anti-alucinação e alinhamento geométrico de palavras
@@ -577,13 +752,15 @@ class HybridOcrPipeline:
                         b.lines = new_lines
                     else:
                         backup_lines = getattr(b, "_pre_vlm_lines_backup", None)
+                        absorbed = getattr(b, "_absorbed_blocks", None)
                         if backup_lines:
                             b.lines = backup_lines
                             b.is_orphan = False
-                        else:
-                            absorbed = getattr(b, "_absorbed_blocks", None)
-                            if absorbed and b in blocks:
-                                idx_rep = blocks.index(b)
+                        if absorbed and b in blocks:
+                            idx_rep = blocks.index(b)
+                            if b.lines:
+                                blocks[idx_rep + 1 : idx_rep + 1] = absorbed
+                            else:
                                 blocks[idx_rep : idx_rep + 1] = absorbed
 
         if worker and worker.is_cancelled:
@@ -592,6 +769,9 @@ class HybridOcrPipeline:
                 osd_rotation_deg=prep.osd_rotation_deg,
                 deskew_angle_deg=prep.deskew_angle_deg,
             )
+
+        # Deduplicação espacial determinística pós-VLM para eliminar sobreposições residuais
+        blocks = deduplicate_overlapping_lines(blocks)
 
         # 6. Mapeamento matemático das palavras para coordenadas tipográficas PDF (72 DPI)
         placed_words = build_placed_words(page, prep, blocks)
@@ -798,6 +978,7 @@ class HybridOcrPipeline:
             completed_set = set(completed_pages_list)
             inserted_set = set(inserted_pages_list)
             completed_pages = len(completed_pages_list)
+            pending_leading_blank_page: Optional[int] = None
 
             logger.info(
                 f"Pipeline OCR ({self.mode.value.upper()}): {total_to_ocr} páginas (de {total_pages}) em {input_path}"
@@ -920,13 +1101,30 @@ class HybridOcrPipeline:
                         logger.info(f"Cancelamento detectado durante a folha {page_num}; página incompleta descartada.")
                         break
 
-                    # Descarte de páginas em branco se solicitado (preserva ao menos 1 página)
-                    if res.is_blank and self.remove_blank and len(output_doc) > 1:
-                        output_doc.delete_page(len(output_doc) - 1)
-                        if inserted_pages_list and inserted_pages_list[-1] == page_num:
-                            inserted_pages_list.pop()
-                        inserted_set.discard(page_num)
-                        logger.info(f"Folha {page_num} removida por ter sido classificada em branco.")
+                    # Descarte de páginas em branco se solicitado (inclui folha 1 caso surjam folhas válidas depois)
+                    if res.is_blank and self.remove_blank:
+                        if len(output_doc) > 1:
+                            output_doc.delete_page(len(output_doc) - 1)
+                            if inserted_pages_list and inserted_pages_list[-1] == page_num:
+                                inserted_pages_list.pop()
+                            inserted_set.discard(page_num)
+                            logger.info(f"Folha {page_num} removida por ter sido classificada em branco.")
+                        else:
+                            pending_leading_blank_page = page_num
+                    elif (
+                        self.remove_blank
+                        and pending_leading_blank_page is not None
+                        and len(output_doc) > 1
+                        and inserted_pages_list
+                        and inserted_pages_list[0] == pending_leading_blank_page
+                    ):
+                        output_doc.delete_page(0)
+                        inserted_pages_list.pop(0)
+                        inserted_set.discard(pending_leading_blank_page)
+                        logger.info(
+                            f"Folha inicial {pending_leading_blank_page} removida por ter sido classificada em branco."
+                        )
+                        pending_leading_blank_page = None
 
                     if res.markdown_text:
                         all_md_pages.append(f"# Folha {page_num}\n\n{res.markdown_text}")
@@ -975,7 +1173,13 @@ class HybridOcrPipeline:
                 with open(tmp_file, "r+b") as _fp_out:
                     _fp_out.flush()
                     os.fsync(_fp_out.fileno())
-
+        except Exception:
+            if tmp_file.exists():
+                try:
+                    tmp_file.unlink()
+                except OSError:
+                    pass
+            raise
         finally:
             self._active_run_mode = None
             if src_doc is not None:

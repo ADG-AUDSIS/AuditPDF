@@ -169,10 +169,14 @@ def discover_vlm_models(
             return []
 
         # Lista todos os arquivos .gguf (case-insensitive) e verifica assinatura antes de abrir cabeçalhos
-        gguf_files = sorted(
-            (p for p in target_dir.iterdir() if p.is_file() and p.suffix.lower() == ".gguf"),
-            key=lambda p: p.name.lower(),
-        )
+        try:
+            gguf_files = sorted(
+                (p for p in target_dir.iterdir() if p.is_file() and p.suffix.lower() == ".gguf"),
+                key=lambda p: p.name.lower(),
+            )
+        except OSError as exc_dir:
+            logger.warning(f"Erro ao listar diretório de modelos {target_dir}: {exc_dir}")
+            return []
         snapshot = _dir_snapshot(gguf_files)
 
         if not force_refresh and cache_key in _DISCOVERY_CACHE:

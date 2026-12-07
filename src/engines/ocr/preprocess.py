@@ -199,7 +199,7 @@ def detect_osd_rotation(cv_img: np.ndarray) -> int:
         _ensure_tesseract_cmd()
         rgb = cv2.cvtColor(cv_img, cv2.COLOR_BGR2RGB) if len(cv_img.shape) == 3 else cv_img
         pil_img = Image.fromarray(rgb)
-        osd_data = pytesseract.image_to_osd(pil_img, config="--psm 0")
+        osd_data = pytesseract.image_to_osd(pil_img, config="--psm 0", timeout=30)
 
         conf_match = re.search(r"Orientation confidence:\s*([0-9]+(?:\.[0-9]+)?)", osd_data)
         if conf_match and float(conf_match.group(1)) < 2.0:
@@ -286,7 +286,8 @@ def is_blank_page(cv_img: np.ndarray, std_threshold: float = 6.0) -> bool:
         inner = gray
 
     std_inner = float(np.std(inner))
-    if std_inner < 1.5 and float(np.mean(inner)) > 240.0:
+    if std_inner < 1.5:
+        # Folha perfeitamente uniforme (toda branca ou toda escura/preta sem conteúdo textual)
         return True
 
     # Detecta pixels de tinta escura usando limiar Otsu limitado (ou fallback < 200)
@@ -297,7 +298,8 @@ def is_blank_page(cv_img: np.ndarray, std_threshold: float = 6.0) -> bool:
         eff_thresh = 185.0
     ink_mask = (inner < eff_thresh).astype(np.uint8)
     ink_count = int(np.count_nonzero(ink_mask))
-    if ink_count >= 120:
+    ink_ratio = float(ink_count) / float(max(1, inner.size))
+    if ink_count >= 120 and ink_ratio <= 0.85:
         num_labels, _labels, stats, _centroids = cv2.connectedComponentsWithStats(ink_mask, connectivity=8)
         sig_ink = int(sum(int(stats[i, cv2.CC_STAT_AREA]) for i in range(1, num_labels) if stats[i, cv2.CC_STAT_AREA] >= 12))
         if sig_ink >= 120:
@@ -474,7 +476,7 @@ def detect_unmapped_ink_regions(
 
         # 1. Binarização Otsu invertida limitada a min(otsu_val, 185)
         otsu_val, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-        effective_thresh = min(float(otsu_val), 185.0)
+        effective_thresh = min(float(otsu_val), 185.0) if otsu_val > 0 else 185.0
         _, binary_ink = cv2.threshold(gray, effective_thresh, 255, cv2.THRESH_BINARY_INV)
 
         # 2. Remoção morfológica de linhas horizontais e verticais longas de tabelas/molduras

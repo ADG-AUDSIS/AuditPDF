@@ -30,6 +30,57 @@ from src.engines.ocr.models import BBox, VlmRegion
 logger = logging.getLogger("AuditPDF.VLM.Parsers")
 
 
+def is_portuguese_lang(lang: str = "por") -> bool:
+    """Retorna True quando o código de idioma representa Português (pt-BR/por)."""
+    code = (lang or "por").strip().lower()
+    return code in ("por", "pt", "pt-br", "pt_br", "portuguese", "português", "portugues")
+
+
+_SUSPECTED_EN_CODESWITCH_WORDS: frozenset[str] = frozenset(
+    {
+        "completeness",
+        "summary",
+        "overview",
+        "handwritten",
+        "signature",
+        "stamp",
+        "header",
+        "footer",
+        "invoice",
+        "government",
+        "municipality",
+        "department",
+        "assessment",
+        "compliance",
+        "requirements",
+        "therefore",
+        "however",
+        "regarding",
+        "although",
+        "whereas",
+        "irregularities",
+        "construction",
+        "taxpayers",
+        "property",
+    }
+)
+
+
+def detect_suspected_english_codeswitch(text: str, lang: str = "por") -> list[str]:
+    """
+    Detecta vocábulos comuns em inglês não-técnicos em saídas que deveriam estar
+    estritamente em português (apenas para diagnóstico/log, sem alterar o texto).
+    """
+    if not text or not is_portuguese_lang(lang):
+        return []
+    found: set[str] = set()
+    for raw_tok in text.split():
+        cleaned = re.sub(r"^[^\w]+|[^\w]+$", "", raw_tok, flags=re.UNICODE).lower()
+        if cleaned in _SUSPECTED_EN_CODESWITCH_WORDS:
+            found.add(cleaned)
+    return sorted(found)
+
+
 def get_document_language_spec(lang: str = "por") -> tuple[str, str]:
     """
     Resolve o nome do idioma em inglês (para prompts de sistema) e o marcador
@@ -38,7 +89,7 @@ def get_document_language_spec(lang: str = "por") -> tuple[str, str]:
     code = (lang or "por").strip().lower()
     if code in ("eng", "en", "english"):
         return ("English", "[illegible]")
-    if code in ("por", "pt", "pt-br", "portuguese"):
+    if is_portuguese_lang(code):
         return ("Brazilian Portuguese (pt-BR)", "[ilegível]")
     iso_names = {
         "spa": ("Spanish", "[ilegible]"),
@@ -142,7 +193,8 @@ def parse_vlm_regions_json(
 
     if parsed_data is None:
         logger.warning(
-            f"Resposta do VLM não pôde ser interpretada como JSON estruturado: {clean_text[:120]}..."
+            "Resposta do VLM não pôde ser interpretada como JSON estruturado (%d caracteres).",
+            len(clean_text),
         )
         return []
 
@@ -264,11 +316,16 @@ def strip_thinking_content(text: str, thinking_mode: bool = False) -> str:
 
     result = text
 
-    if _RE_OPEN_THINK.search(result) and _RE_CLOSE_THINK.search(result):
+    had_full_think = bool(_RE_OPEN_THINK.search(result) and _RE_CLOSE_THINK.search(result))
+    if had_full_think:
         result = _RE_FULL_THINK_BLOCK.sub("", result)
 
     if _RE_CLOSE_THINK.search(result):
-        result = _RE_CLOSE_THINK.split(result)[-1]
+        if had_full_think:
+            # Tag </think> órfã após remoção de bloco completo: remove apenas a tag sem apagar texto válido
+            result = _RE_CLOSE_THINK.sub("", result)
+        else:
+            result = _RE_CLOSE_THINK.split(result)[-1]
 
     if _RE_OPEN_THINK.search(result):
         logger.warning("Resposta truncada antes do fechamento da tag </think>.")

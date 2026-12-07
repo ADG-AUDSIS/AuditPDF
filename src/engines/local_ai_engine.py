@@ -103,7 +103,9 @@ from src.engines.vlm.parsers import (
     _RE_UNCLOSED_THINK_BLOCK,  # noqa: F401
     _extract_choice_text,
     _should_enforce_thinking_closure,
+    detect_suspected_english_codeswitch,
     get_document_language_spec,
+    is_portuguese_lang,
     parse_vlm_regions_json,
     strip_forbidden_crop_tags,
     strip_forbidden_doc_tags,
@@ -802,6 +804,7 @@ class VLMSession:
         def _wrapped_init_mtmd_context(llama_model: Any):
             with _LLAMA_DEVICE_PATCH_LOCK:
                 orig_default = mtmd_cpp.mtmd_context_params_default
+                orig_init_file = getattr(mtmd_cpp, "mtmd_init_from_file", None)
 
                 def _cpu_mtmd_params():
                     params = orig_default()
@@ -810,11 +813,22 @@ class VLMSession:
                         params.device = None
                     return params
 
+                def _cpu_mtmd_init_from_file(mmproj_fname, text_model, ctx_params):
+                    if ctx_params is not None and hasattr(ctx_params, "use_gpu"):
+                        ctx_params.use_gpu = False
+                    if ctx_params is not None and hasattr(ctx_params, "device"):
+                        ctx_params.device = None
+                    return orig_init_file(mmproj_fname, text_model, ctx_params)
+
                 mtmd_cpp.mtmd_context_params_default = _cpu_mtmd_params
+                if callable(orig_init_file):
+                    mtmd_cpp.mtmd_init_from_file = _cpu_mtmd_init_from_file
                 try:
                     return orig_init(llama_model)
                 finally:
                     mtmd_cpp.mtmd_context_params_default = orig_default
+                    if callable(orig_init_file):
+                        mtmd_cpp.mtmd_init_from_file = orig_init_file
 
         handler._init_mtmd_context = _wrapped_init_mtmd_context
 
@@ -870,6 +884,32 @@ class VLMSession:
         )
         threads = min(8, os.cpu_count() or 4)
 
+        def _release_handler(h: Any) -> None:
+            if h is None:
+                return
+            h_close = getattr(h, "close", None)
+            if callable(h_close):
+                try:
+                    h_close()
+                except Exception:
+                    pass
+            else:
+                mtmd_ctx = getattr(h, "_mtmd_ctx", None) or getattr(h, "mtmd_ctx", None)
+                if mtmd_ctx is not None:
+                    mtmd_cpp = getattr(h, "_mtmd_cpp", None)
+                    mtmd_free = getattr(mtmd_cpp, "mtmd_free", None) if mtmd_cpp is not None else None
+                    if callable(mtmd_free):
+                        try:
+                            mtmd_free(mtmd_ctx)
+                        except Exception:
+                            pass
+                    for attr in ("_mtmd_ctx", "mtmd_ctx"):
+                        if hasattr(h, attr):
+                            try:
+                                setattr(h, attr, None)
+                            except Exception:
+                                pass
+
         handler = self._build_chat_handler(mmproj_use_gpu)
         self.chat_handler = handler
 
@@ -877,7 +917,11 @@ class VLMSession:
         for idx_try, cand_layers in enumerate(step_candidates):
             if cand_layers == 0 and idx_try > 0 and mmproj_use_gpu:
                 mmproj_use_gpu = False
+                old_h = handler
+                handler = None
                 self.chat_handler = None
+                _release_handler(old_h)
+                del old_h
                 gc.collect()
                 handler = self._build_chat_handler(False)
                 self.chat_handler = handler
@@ -1072,6 +1116,12 @@ class VLMSession:
                         mtmd_free(mtmd_ctx)
                     except Exception:
                         pass
+                for attr in ("_mtmd_ctx", "mtmd_ctx"):
+                    if hasattr(handler_ref, attr):
+                        try:
+                            setattr(handler_ref, attr, None)
+                        except Exception:
+                            pass
 
         if self._reserved_mb > 0.0:
             MemoryGovernor.release_model()
@@ -1243,49 +1293,99 @@ class VLMSession:
         eff_max_mp = 1.8 if (label in ("manuscrito", "handwriting", "pagina_completa", "full_page") or crop_pixels > 300_000) else 1.0
         data_uri, _, _ = encode_image_to_data_uri(crop_rgb, max_megapixels=eff_max_mp)
         lang_name, illegible_marker = get_document_language_spec(lang)
+        is_pt = is_portuguese_lang(lang)
 
-        system_parts = [
-            "You are a specialist document OCR engine for public audit records.",
-            (
-                f"Language rule: The document is written in {lang_name}. "
-                f"Transcribe verbatim in {lang_name}, preserving original spelling, accents, "
-                "numbers, percentages, fractions, parentheses, currency values, and line breaks. "
-                "Do NOT translate, summarize, or paraphrase any text."
-            ),
-            (
-                "Do NOT emit HTML tags (such as <table>, <tr>, <td>, <br>, <figure>, <img>) or Markdown code blocks. "
-                "Return ONLY the raw transcribed text."
-            ),
-            f"If a word is completely illegible, write {illegible_marker}. Do not add comments, greetings, or explanations.",
-        ]
+        if is_pt:
+            system_parts = [
+                "Você é um motor especialista de OCR documental para registros de auditoria pública.",
+                (
+                    "Regra de idioma: o documento está em Português do Brasil (pt-BR). "
+                    "Transcreva literalmente em português, preservando grafia original, acentos, "
+                    "números, porcentagens, frações, parênteses, valores monetários e quebras de linha. "
+                    "NÃO traduza, NÃO resuma, NÃO parafraseie e NUNCA substitua palavras manuscritas "
+                    "incertas por palavras em inglês."
+                ),
+                (
+                    "NÃO emita tags HTML (como <table>, <tr>, <td>, <br>, <figure>, <img>) nem blocos "
+                    "de código Markdown. Retorne APENAS o texto bruto transcrito."
+                ),
+                f"Se uma palavra estiver completamente ilegível, escreva {illegible_marker}. Não adicione comentários, saudações ou explicações.",
+            ]
 
-        if label in ("pagina_completa", "full_page"):
-            user_instruction = (
-                f"Transcribe all visible text on this document page in {lang_name} from top to bottom "
-                "(printed text, headers, stamps, tables, and handwritten notes), preserving original spelling, "
-                "accents, numbers, percentages, and line breaks."
-            )
-        elif label in ("manuscrito", "handwriting"):
-            user_instruction = (
-                f"Transcribe with extreme accuracy every handwritten cursive or block word visible in this image "
-                f"in {lang_name} from the first line to the last line (administrative dispatches, marginal notes, "
-                "dates, percentages, symbols, and values), preserving original line breaks."
-            )
-        elif label in ("assinatura", "signature"):
-            user_instruction = (
-                f"Transcribe any legible name, identified rubric, or handwritten text associated with this signature "
-                f"in {lang_name}, preserving line breaks."
-            )
-        elif label in ("carimbo", "stamp"):
-            user_instruction = (
-                f"Transcribe the exact visible text of this institutional stamp ({label}) in {lang_name} "
-                "from start to finish, preserving numbers, dates, punctuation, and line breaks."
-            )
+            if label in ("pagina_completa", "full_page"):
+                user_instruction = (
+                    "Transcreva todo o texto visível nesta página do documento em Português do Brasil (pt-BR) "
+                    "de cima para baixo (texto impresso, cabeçalhos, carimbos, tabelas e anotações manuscritas), "
+                    "preservando grafia original, acentos, números, porcentagens, frações e quebras de linha."
+                )
+            elif label in ("manuscrito", "handwriting"):
+                user_instruction = (
+                    "Transcreva com máxima precisão cada palavra manuscrita cursiva ou de fôrma visível "
+                    "nesta imagem em Português do Brasil (pt-BR), da primeira à última linha (despachos "
+                    "administrativos, notas marginais, datas, porcentagens, frações, símbolos e valores). "
+                    "Preserve exatamente uma quebra de linha para cada linha física escrita ou pautada na imagem; "
+                    "NÃO agrupe múltiplas linhas físicas em um único parágrafo."
+                )
+            elif label in ("assinatura", "signature"):
+                user_instruction = (
+                    "Transcreva qualquer nome legível, rubrica identificada ou texto manuscrito associado a esta "
+                    "assinatura em Português do Brasil (pt-BR), preservando as quebras de linha."
+                )
+            elif label in ("carimbo", "stamp"):
+                user_instruction = (
+                    f"Transcreva o texto exato visível neste carimbo institucional ({label}) em Português do Brasil (pt-BR) "
+                    "do início ao fim, preservando números, datas, pontuação e quebras de linha."
+                )
+            else:
+                user_instruction = (
+                    f"Transcreva o texto exato visível nesta região do documento ({label}) em Português do Brasil (pt-BR) "
+                    "do início ao fim, preservando fielmente números, valores, símbolos, pontuação e quebras de linha."
+                )
         else:
-            user_instruction = (
-                f"Transcribe the exact visible text in this document region ({label}) in {lang_name} "
-                "from start to finish, faithfully preserving numbers, values, symbols, punctuation, and line breaks."
-            )
+            system_parts = [
+                "You are a specialist document OCR engine for public audit records.",
+                (
+                    f"Language rule: The document is written in {lang_name}. "
+                    f"Transcribe verbatim in {lang_name}, preserving original spelling, accents, "
+                    "numbers, percentages, fractions, parentheses, currency values, and line breaks. "
+                    "Do NOT translate, summarize, or paraphrase any text. Never switch languages or "
+                    "substitute uncertain words with another language."
+                ),
+                (
+                    "Do NOT emit HTML tags (such as <table>, <tr>, <td>, <br>, <figure>, <img>) or Markdown code blocks. "
+                    "Return ONLY the raw transcribed text."
+                ),
+                f"If a word is completely illegible, write {illegible_marker}. Do not add comments, greetings, or explanations.",
+            ]
+
+            if label in ("pagina_completa", "full_page"):
+                user_instruction = (
+                    f"Transcribe all visible text on this document page in {lang_name} from top to bottom "
+                    "(printed text, headers, stamps, tables, and handwritten notes), preserving original spelling, "
+                    "accents, numbers, percentages, fractions, and line breaks."
+                )
+            elif label in ("manuscrito", "handwriting"):
+                user_instruction = (
+                    f"Transcribe with extreme accuracy every handwritten cursive or block word visible in this image "
+                    f"in {lang_name} from the first line to the last line (administrative dispatches, marginal notes, "
+                    "dates, percentages, fractions, symbols, and values). Preserve one line break per physical written "
+                    "line; do NOT merge multiple visual lines into a single paragraph."
+                )
+            elif label in ("assinatura", "signature"):
+                user_instruction = (
+                    f"Transcribe any legible name, identified rubric, or handwritten text associated with this signature "
+                    f"in {lang_name}, preserving line breaks."
+                )
+            elif label in ("carimbo", "stamp"):
+                user_instruction = (
+                    f"Transcribe the exact visible text of this institutional stamp ({label}) in {lang_name} "
+                    "from start to finish, preserving numbers, dates, punctuation, and line breaks."
+                )
+            else:
+                user_instruction = (
+                    f"Transcribe the exact visible text in this document region ({label}) in {lang_name} "
+                    "from start to finish, faithfully preserving numbers, values, symbols, punctuation, and line breaks."
+                )
 
         # Suprime tesseract_hint quando for manuscrito/assinatura/carimbo/página completa ou quando o rascunho parecer ruído fragmentado
         clean_hint = (tesseract_hint or "").strip()
@@ -1300,9 +1400,14 @@ class VLMSession:
             and label not in ("manuscrito", "assinatura", "carimbo", "pagina_completa", "handwriting", "signature", "stamp", "full_page")
             and not hint_looks_noisy
         ):
-            system_parts.append(
-                f"Preliminary optical OCR draft (may contain character errors; fix only what differs from the image):\n{clean_hint}"
-            )
+            if is_pt:
+                system_parts.append(
+                    f"Rascunho preliminar de OCR óptico (pode conter erros de caracteres; corrija apenas o que divergir da imagem):\n{clean_hint}"
+                )
+            else:
+                system_parts.append(
+                    f"Preliminary optical OCR draft (may contain character errors; fix only what differs from the image):\n{clean_hint}"
+                )
         if rules_prompt and rules_prompt.strip():
             system_parts.append(rules_prompt.strip())
 
@@ -1361,8 +1466,15 @@ class VLMSession:
             )
             retry_content, _ = _extract_choice_text(retry_resp)
             cleaned = strip_thinking_content(retry_content, thinking_mode=False)
-        sanitized = strip_forbidden_crop_tags(strip_markdown_fences(cleaned))
-        return sanitized.strip()
+        sanitized = strip_forbidden_crop_tags(strip_markdown_fences(cleaned)).strip()
+        suspected_en = detect_suspected_english_codeswitch(sanitized, lang)
+        if suspected_en:
+            logger.warning(
+                "Possível code-switching para inglês detectado na transcrição VLM (%s): %s",
+                label,
+                suspected_en,
+            )
+        return sanitized
 
 
 # ==============================================================================
@@ -1422,18 +1534,31 @@ def run_vlm_page_markdown(
         output_text, thinking_mode, finish_reason
     )
     cleaned = strip_thinking_content(output_text, thinking_mode=enforce_think)
-    if thinking_mode and enforce_think and not cleaned.strip():
-        logger.info("Transcrição Markdown em thinking_mode truncou antes de </think>; repetindo com thinking_mode=False.")
+    is_truncated_length = str(finish_reason or "").strip().lower() == "length"
+    should_retry_no_think = bool(
+        thinking_mode and ((enforce_think and not cleaned.strip()) or is_truncated_length)
+    )
+    if should_retry_no_think:
+        logger.info(
+            "Transcrição Markdown em thinking_mode truncou (finish_reason=%s); repetindo com thinking_mode=False.",
+            finish_reason,
+        )
         retry_temp = float(VLM_DEFAULT_TEMPERATURE if raw_temp is None else raw_temp)
-        retry_cap = min(max_ctx_tokens, 1536)
+        retry_cap = min(max_ctx_tokens, 2048)
         retry_resp = vlm_session.create_chat_completion(
             messages=messages,
             max_tokens=retry_cap,
             temperature=retry_temp,
             thinking_mode=False,
         )
-        retry_text, _ = _extract_choice_text(retry_resp)
-        cleaned = strip_thinking_content(retry_text, thinking_mode=False)
+        retry_text, retry_reason = _extract_choice_text(retry_resp)
+        retry_cleaned = strip_thinking_content(retry_text, thinking_mode=False)
+        if retry_cleaned.strip() and (
+            not cleaned.strip()
+            or str(retry_reason or "").strip().lower() != "length"
+            or len(retry_cleaned.strip()) > len(cleaned.strip())
+        ):
+            cleaned = retry_cleaned
 
     sanitized = strip_forbidden_doc_tags(strip_markdown_fences(cleaned))
     return sanitized.strip()
@@ -1525,15 +1650,18 @@ class LocalAIEngine:
 
     @classmethod
     def unload_model(cls) -> None:
-        """Libera os ponteiros C da memória, encerra a sessão VLM e força coleta de lixo."""
+        """Libera os ponteiros C da memória, encerra a sessão VLM própria e força coleta de lixo."""
+        had_session = False
         with cls._lock:
             if cls._session_instance is not None:
+                had_session = True
                 logger.info("Descarregando modelo VLM via VLMSession e liberando tensores...")
                 cls._session_instance.close()
                 cls._session_instance = None
             cls._model_instance = None
             cls._current_model_path = None
-        MemoryGovernor.release_model()
+        if had_session:
+            MemoryGovernor.release_model()
         gc.collect()
         new_ram = MemoryGovernor.get_current_rss_mb()
         logger.info(f"Memória após descarregamento do VLM: {new_ram} MB")
@@ -1547,6 +1675,27 @@ class LocalAIEngine:
         """Compila o system prompt institucional com as diretrizes da CGM-Rio e instrução da tarefa."""
         lang_name, _ = get_document_language_spec(lang)
         system_instructions = compile_prompt_rules_text(active_rules, bullet_with_title=True)
+        if is_portuguese_lang(lang):
+            user_content = (
+                (custom_prompt or "").strip()
+                or "Transcreva o conteúdo completo desta página do documento com máxima precisão em Português do Brasil (pt-BR)."
+            )
+            guidelines_block = (
+                f"Siga rigorosamente estas diretrizes oficiais de transcrição:\n{system_instructions}\n\n"
+                if system_instructions
+                else ""
+            )
+            return (
+                "Você é um assistente especialista em transcrição de documentos de auditoria pública.\n"
+                "Regra de idioma: o documento está em Português do Brasil (pt-BR). Transcreva todo o texto literalmente "
+                "em português sem traduzir títulos, termos, carimbos ou anotações e NUNCA misture palavras em inglês no texto transcrito.\n"
+                "Regra de fidelidade: preserve rigorosamente a ordem visual da página do topo ao rodapé, sem omitir "
+                "cabeçalhos/metadados nem reordenar seções; preserve siglas, frações (ex.: 2/3, 1/3), números e o sentido exato dos verbos sem alterá-los.\n"
+                f"{guidelines_block}"
+                "Regra de formatação: NÃO emita tags <figure> ou <img>. Transcreva o conteúdo textual e tabelas diretamente em Markdown limpo.\n\n"
+                f"Instrução da tarefa: {user_content}"
+            )
+
         user_content = (
             (custom_prompt or "").strip()
             or f"Transcribe the full content of this document page with maximum accuracy in {lang_name}."
@@ -1558,7 +1707,10 @@ class LocalAIEngine:
         )
         return (
             "You are a specialist public audit document transcription assistant.\n"
-            f"Language rule: The document language is {lang_name}. Transcribe all text verbatim in {lang_name} without translating headings, terms, stamps, or notes.\n"
+            f"Language rule: The document language is {lang_name}. Transcribe all text verbatim in {lang_name} "
+            "without translating headings, terms, stamps, or notes, and NEVER switch languages or mix English words.\n"
+            "Fidelity rule: preserve the exact top-to-bottom visual page order without omitting headers/metadata or "
+            "reordering sections; preserve acronyms, fractions, numerals, and exact verb polarity.\n"
             f"{guidelines_block}"
             "Formatting rule: Do NOT emit <figure> or <img> tags. Transcribe textual content and tables directly in clean Markdown.\n\n"
             f"Task instruction: {user_content}"
@@ -1607,25 +1759,38 @@ class LocalAIEngine:
 
         try:
             lang_name, _ = get_document_language_spec(lang)
-            user_task = (
-                (custom_prompt or "").strip()
-                or f"Transcribe the full content of this document page with maximum accuracy in {lang_name} using clean Markdown."
-            )
+            if is_portuguese_lang(lang):
+                user_task = (
+                    (custom_prompt or "").strip()
+                    or "Transcreva o conteúdo completo desta página do documento com máxima precisão em Português do Brasil (pt-BR) usando Markdown limpo, preservando a ordem visual exata do topo ao rodapé."
+                )
+            else:
+                user_task = (
+                    (custom_prompt or "").strip()
+                    or f"Transcribe the full content of this document page with maximum accuracy in {lang_name} using clean Markdown."
+                )
             with VLMSession(
                 model_path=m_path,
                 mmproj_path=mmproj_path,
                 acceleration=acceleration,
                 require_available_ram=True,
             ) as session:
-                return run_vlm_page_markdown(
+                md_out = run_vlm_page_markdown(
                     vlm_session=session,
                     image_bytes=image_bytes,
                     system_prompt=full_system_prompt,
                     user_task=user_task,
                     thinking_mode=thinking_mode,
                     max_megapixels=1.8,
-                    max_tokens_cap=2048 if thinking_mode else 1024,
+                    max_tokens_cap=4096 if thinking_mode else 2048,
                 )
+                suspected_en = detect_suspected_english_codeswitch(md_out, lang)
+                if suspected_en:
+                    logger.warning(
+                        "Possível code-switching para inglês detectado na transcrição Markdown: %s",
+                        suspected_en,
+                    )
+                return md_out
         finally:
             gc.collect()
 
@@ -1661,30 +1826,32 @@ class LocalAIEngine:
 
         from src.engines.pdf_structural import PDFStructuralEngine
 
-        doc = PDFStructuralEngine.open_document_as_pdf(str(input_file))
-        total_pages = len(doc)
-
-        # Seleciona páginas alvo (1-indexed)
-        if pages is not None:
-            target_pages = [p for p in pages if 1 <= p <= total_pages]
-        else:
-            target_pages = list(range(1, total_pages + 1))
-
-        if not target_pages:
-            try:
-                doc.close()
-            finally:
-                MemoryGovernor.enforce_clean_cycle()
-            return ""
-
         transcribed_sections: list[str] = []
         lang_name, _ = get_document_language_spec(lang)
-        user_task = (
-            (custom_prompt or "").strip()
-            or f"Transcribe the full content of this document page with maximum accuracy in {lang_name} using clean Markdown."
-        )
+        if is_portuguese_lang(lang):
+            user_task = (
+                (custom_prompt or "").strip()
+                or "Transcreva o conteúdo completo desta página do documento com máxima precisão em Português do Brasil (pt-BR) usando Markdown limpo, preservando a ordem visual exata do topo ao rodapé."
+            )
+        else:
+            user_task = (
+                (custom_prompt or "").strip()
+                or f"Transcribe the full content of this document page with maximum accuracy in {lang_name} using clean Markdown."
+            )
 
+        doc = PDFStructuralEngine.open_document_as_pdf(str(input_file))
         try:
+            total_pages = len(doc)
+
+            # Seleciona páginas alvo (1-indexed)
+            if pages is not None:
+                target_pages = [p for p in pages if 1 <= p <= total_pages]
+            else:
+                target_pages = list(range(1, total_pages + 1))
+
+            if not target_pages:
+                return ""
+
             with VLMSession(
                 model_path=model_path,
                 mmproj_path=mmproj_path,
@@ -1708,12 +1875,10 @@ class LocalAIEngine:
                                 f"Transcrevendo página {page_num}/{total_pages} com VLM local...",
                             )
 
-                    # Renderização segura da página em até 150 DPI (protegido contra páginas gigantes)
-                    from src.engines.ocr.preprocess import clamp_safe_dpi
-
+                    # Renderização segura da página em até 150 DPI (protegido contra MediaBox gigante)
                     page = doc.load_page(page_num - 1)
-                    safe_dpi = clamp_safe_dpi(page.rect, 150)
-                    pix = page.get_pixmap(dpi=safe_dpi, colorspace=fitz.csRGB, alpha=False)
+                    zoom_mat = PDFStructuralEngine._safe_zoom_matrix(page, 150.0 / 72.0)
+                    pix = page.get_pixmap(matrix=zoom_mat, colorspace=fitz.csRGB, alpha=False)
                     page_png_bytes = pix.tobytes("png")
                     del pix
 
@@ -1724,9 +1889,16 @@ class LocalAIEngine:
                         user_task=user_task,
                         thinking_mode=thinking_mode,
                         max_megapixels=1.8,
-                        max_tokens_cap=2048 if thinking_mode else 1536,
+                        max_tokens_cap=4096 if thinking_mode else 2048,
                     )
                     del page_png_bytes
+                    suspected_en = detect_suspected_english_codeswitch(page_text, lang)
+                    if suspected_en:
+                        logger.warning(
+                            "Página %d: possível code-switching para inglês detectado na transcrição: %s",
+                            page_num,
+                            suspected_en,
+                        )
                     transcribed_sections.append(f"## Página {page_num}\n\n{page_text}")
                     MemoryGovernor.check_and_reclaim()
                     if (idx + 1) % BATCH_SIZE == 0:

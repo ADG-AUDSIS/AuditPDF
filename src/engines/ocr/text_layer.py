@@ -471,19 +471,27 @@ def write_invisible_text_layer(
             elif ny0 > y1 + box_h * 0.5:
                 break
 
-        if has_abutting_next:
-            right_margin = min(box_w * 0.20, needed_margin)
-        else:
-            right_margin = min(0.5, max(0.0, box_w * 0.01))
-
         osd_rot = int(getattr(word, "osd_rotation_deg", 0) or 0) % 360
         skew_angle = float(getattr(word, "skew_angle_deg", 0.0) or 0.0)
-        eff_rot = -skew_angle - float(osd_rot)
+        eff_rot = float(osd_rot) - skew_angle
 
-        if osd_rot in (90, 270):
+        if osd_rot == 0 and has_abutting_next:
+            right_margin = min(box_w * 0.20, needed_margin)
+        elif osd_rot == 0:
+            right_margin = min(0.5, max(0.0, box_w * 0.01))
+        else:
+            right_margin = min(0.5, max(0.0, (box_h if osd_rot in (90, 270) else box_w) * 0.01))
+
+        if osd_rot == 90:
+            # Em OSD 90° CW, leitura esquerda->direita da página retificada corresponde a (0, -1) no PDF original
             target_w = max(0.5, box_h - right_margin)
             font_sz = max(1.0, box_w / total_h_ratio)
-            origin = fitz.Point(x0 + asc * font_sz if osd_rot == 270 else x1 - asc * font_sz, y0 if osd_rot == 90 else y1)
+            origin = fitz.Point(x0 + asc * font_sz, y1)
+        elif osd_rot == 270:
+            # Em OSD 270° CW, leitura esquerda->direita da página retificada corresponde a (0, +1) no PDF original
+            target_w = max(0.5, box_h - right_margin)
+            font_sz = max(1.0, box_w / total_h_ratio)
+            origin = fitz.Point(x1 - asc * font_sz, y0)
         elif osd_rot == 180:
             target_w = max(0.5, box_w - right_margin)
             font_sz = fontsize

@@ -137,7 +137,7 @@ class LocalAIProvider(BaseAIProvider):
                 user_task=user_task,
                 thinking_mode=effective_thinking,
                 max_megapixels=1.8,
-                max_tokens_cap=2048,
+                max_tokens_cap=4096 if effective_thinking else 2048,
             )
 
         return self._run_with_session(_invoke)

@@ -684,9 +684,11 @@ def _align_orphan_block(
         toks_per_line = [ln.split() for ln in raw_lines]
         char_lens = [float(max(1, len(ln))) for ln in raw_lines]
         alloc = [1] * n_raw
-        med_line_chars = float(np.median(char_lens)) if n_raw >= 2 else 0.0
+        total_chars = sum(char_lens)
+        avg_chars_per_band = total_chars / float(max(1, len(visual_rects)))
+        band_char_floor = max(20.0, min(55.0, avg_chars_per_band * 0.85))
 
-        # Expande apenas linhas lógicas longas que de fato comportam quebra em múltiplas faixas físicas
+        # Expande linhas lógicas longas que comportam quebra em múltiplas faixas físicas
         while sum(alloc) < len(visual_rects):
             best_i = -1
             best_density = 0.0
@@ -695,8 +697,7 @@ def _align_orphan_block(
                 if n_toks < alloc[idx] + 1:
                     continue
                 density = char_lens[idx] / float(alloc[idx])
-                min_needed = max(22.0, med_line_chars * 1.45) if (n_raw >= 2 and med_line_chars >= 18.0) else 22.0
-                if density >= min_needed and n_toks >= (alloc[idx] + 1) * 2 and density > best_density:
+                if density >= band_char_floor and n_toks >= (alloc[idx] + 1) * 2 and density > best_density:
                     best_density = density
                     best_i = idx
             if best_i < 0:
@@ -1684,13 +1685,13 @@ def align_full_page_vlm_with_anchors(
         sx0: int,
         sx1: int,
         align_right: bool = False,
-    ) -> None:
+    ) -> bool:
         if not strip_text.strip() or sx1 <= sx0 + 4:
-            return
+            return False
         iy0 = max(0, int(round(ref_y0)) - 6)
         iy1 = min(h_img, int(round(ref_y1)) + 6)
         if iy1 <= iy0 + 4:
-            return
+            return False
         if page_bgr is not None:
             strip_bgr = page_bgr[iy0:iy1, sx0:sx1].copy()
             strip_mask = anchor_mask[iy0:iy1, sx0:sx1]
@@ -1701,7 +1702,7 @@ def align_full_page_vlm_with_anchors(
                 ve, ch, cw, _ = _extract_visual_bands_with_mask(strip_bgr, strip_bbox)
                 if ve and ch > 0 and cw > 0:
                     _emit_gap_block(strip_text, strip_bbox, strip_bgr)
-                    return
+                    return True
         # Fallback limpo na mesma faixa vertical quando não há tinta detectável no recorte inline
         line_h = max(10.0, ref_y1 - ref_y0)
         est_w = min(float(sx1 - sx0), max(line_h * 1.5, float(len(strip_text)) * line_h * 0.55))
@@ -1712,6 +1713,7 @@ def align_full_page_vlm_with_anchors(
         else:
             box = _create_bbox(float(sx0), float(ref_y0), float(sx0) + est_w, float(ref_y1))
         _emit_gap_block(strip_text, box, None)
+        return True
 
     def _infer_column_x_bounds(
         a1: Optional[OcrBlock],
@@ -1761,10 +1763,10 @@ def align_full_page_vlm_with_anchors(
                 v_ov = min(prev_ref.y1, next_ref.y1) - max(prev_ref.y0, next_ref.y0)
                 if v_ov > 0.3 * min(prev_ref.height, next_ref.height) and next_ref.x0 > prev_ref.x1:
                     sx1 = min(sx1, int(round(next_ref.x0)) - 2)
-            _place_inline_strip(inline_text, prev_ref.y0, prev_ref.y1, sx0, sx1, align_right=False)
-            tok_start = inline_end
-            if tok_start >= tok_end:
-                return
+            if _place_inline_strip(inline_text, prev_ref.y0, prev_ref.y1, sx0, sx1, align_right=False):
+                tok_start = inline_end
+                if tok_start >= tok_end:
+                    return
 
         # 2. Trata sufixo inline na mesma linha VLM que o início de next_anchor
         if next_anchor is not None and tok_end < n_vlm and vlm_tokens[tok_end - 1][2] == vlm_tokens[tok_end][2]:
@@ -1781,10 +1783,10 @@ def align_full_page_vlm_with_anchors(
                 v_ov = min(prev_ref.y1, next_ref.y1) - max(prev_ref.y0, next_ref.y0)
                 if v_ov > 0.3 * min(prev_ref.height, next_ref.height) and prev_ref.x1 < next_ref.x0:
                     sx0 = max(sx0, int(round(prev_ref.x1)) + 2)
-            _place_inline_strip(inline_text, next_ref.y0, next_ref.y1, sx0, sx1, align_right=True)
-            tok_end = inline_start
-            if tok_start >= tok_end:
-                return
+            if _place_inline_strip(inline_text, next_ref.y0, next_ref.y1, sx0, sx1, align_right=True):
+                tok_end = inline_start
+                if tok_start >= tok_end:
+                    return
 
         gap_text = _reconstruct_vlm_slice_text(vlm_tokens, tok_start, tok_end).strip()
         if not gap_text:

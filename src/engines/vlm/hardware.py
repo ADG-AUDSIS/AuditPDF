@@ -25,6 +25,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import os
+import re
 import sys
 import threading
 from pathlib import Path
@@ -38,13 +39,13 @@ _GGML_DEV_TYPE_CPU = 0
 _GGML_DEV_TYPE_GPU = 1
 _GGML_DEV_TYPE_IGPU = 2
 _LLAMA_SPLIT_MODE_NONE = 0
-_LLAMA_DEVICE_PATCH_LOCK = threading.Lock()
+_LLAMA_DEVICE_PATCH_LOCK = threading.RLock()
 
 _BACKEND_ALIAS_MAP: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("vulkan", ("vulkan",)),
     ("cuda", ("cuda",)),
-    ("rocm", ("rocm", "hip", "hipblas")),
-    ("metal", ("metal",)),
+    ("rocm", ("rocm", "hipblas", "hip")),
+    ("metal", ("metal", "mtl")),
     ("sycl", ("sycl",)),
     ("opencl", ("opencl",)),
 )
@@ -65,8 +66,12 @@ def _detect_backend_from_text(text: str, default: str = "gpu") -> str:
     """Inferência de nome canônico de backend a partir de identificador de dispositivo/DLL/sysinfo."""
     low = (text or "").lower()
     for canonical, tokens in _BACKEND_ALIAS_MAP:
-        if any(tok in low for tok in tokens):
-            return canonical
+        for tok in tokens:
+            if tok in ("hip", "mtl"):
+                if re.search(rf"(?<![a-z]){tok}(?:[0-9]|(?![a-z]))", low):
+                    return canonical
+            elif tok in low:
+                return canonical
     return default
 
 
