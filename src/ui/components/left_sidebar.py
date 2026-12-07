@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Optional
 
 import psutil
-from PySide6.QtCore import Qt, Signal, QSize
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -36,8 +36,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from src.config.constants import resolve_tesseract_cmd, get_available_vlm_models
+from src.config.constants import get_available_vlm_models, resolve_tesseract_cmd
 from src.ui.components.icon_provider import IconProvider
+from src.ui.theme import PALETA, get_token
 
 logger = logging.getLogger("AuditPDF.LeftSidebar")
 
@@ -239,9 +240,8 @@ class LeftSidebar(QFrame):
 
     def eventFilter(self, watched, event) -> bool:
         from PySide6.QtCore import QEvent
-        if event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
-            if watched is self.btn_library:
-                self._position_badge(self.btn_library, self.lbl_lib_badge)
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Show) and watched is self.btn_library:
+            self._position_badge(self.btn_library, self.lbl_lib_badge)
         return super().eventFilter(watched, event)
 
     def set_library_count(self, count: int) -> None:
@@ -334,15 +334,14 @@ class LeftSidebar(QFrame):
         if theme_name is None:
             from src.config.settings import settings
             theme_name = getattr(settings, "theme", "light")
-        is_dark = str(theme_name or "").strip().lower() == "dark"
-        inactive_color = "#94a3b8" if is_dark else "#5b6678"
+        inactive_color = get_token("@text-muted@", theme_name)
         for name, meta in self._view_meta.items():
             btn: QPushButton = meta["btn"]
             icon_name: str = meta["icon"]
             is_active = (name == active_view)
 
             # Ícone laranja quando selecionado, cor neutra quando inativo
-            color = "#fc814a" if is_active else inactive_color
+            color = PALETA["laranja"] if is_active else inactive_color
             btn_icon = IconProvider.get_icon(icon_name, color=color, size=17)
             if not btn_icon.isNull():
                 btn.setIcon(btn_icon)

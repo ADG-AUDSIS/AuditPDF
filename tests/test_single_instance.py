@@ -20,7 +20,7 @@ Verifica aquisição de lock, detecção de instâncias secundárias e comunica�
 """
 from PySide6.QtWidgets import QApplication
 
-from src.core.single_instance import SingleInstanceGuard, MAX_IPC_PAYLOAD_BYTES
+from src.core.single_instance import MAX_IPC_PAYLOAD_BYTES, SingleInstanceGuard
 
 
 def test_single_instance_acquire_and_release(tmp_path, qapp):
@@ -43,6 +43,7 @@ def test_single_instance_acquire_and_release(tmp_path, qapp):
 
 def test_single_instance_ipc_message(tmp_path, qapp):
     import time
+
     from PySide6.QtNetwork import QLocalSocket
 
     lock_file = tmp_path / "test_app_ipc.lock"
@@ -87,7 +88,7 @@ def test_single_instance_ipc_message(tmp_path, qapp):
             QApplication.processEvents()
             time.sleep(0.01)
         client2.disconnectFromServer()
-        if len(received_messages) > 1:
-            assert len(received_messages[-1].encode("utf-8")) <= MAX_IPC_PAYLOAD_BYTES
+        assert len(received_messages) == 1
+        assert all(len(m.encode("utf-8")) <= MAX_IPC_PAYLOAD_BYTES for m in received_messages)
     finally:
         guard1.release()

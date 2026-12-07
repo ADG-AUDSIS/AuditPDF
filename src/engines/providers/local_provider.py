@@ -20,11 +20,11 @@ Garante execução estritamente local sem sockets de rede e sem telemetria.
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
 import logging
-from typing import List, Dict, Any, Optional, Tuple
+from typing import Any, Optional
 
-from src.engines.providers.base import BaseAIProvider
-from src.engines.local_ai_engine import format_gpu_backend_label
 from src.config.constants import get_model_display_name, resolve_model_path
+from src.engines.local_ai_engine import format_gpu_backend_label
+from src.engines.providers.base import BaseAIProvider
 
 logger = logging.getLogger("AuditPDF.LocalProvider")
 
@@ -85,7 +85,7 @@ class LocalAIProvider(BaseAIProvider):
         name = get_model_display_name(self.model_path)
         return f"IA Local Offline ({name})"
 
-    def test_connection(self) -> Tuple[bool, str]:
+    def test_connection(self) -> tuple[bool, str]:
         import src.engines.local_ai_engine as _lae
         avail = _lae.VLMSession.check_availability(
             model_path=resolve_model_path(self.model_path),
@@ -111,15 +111,8 @@ class LocalAIProvider(BaseAIProvider):
         thinking_mode: Optional[bool] = None,
         lang: str = "por",
     ) -> str:
-        from src.engines.local_ai_engine import encode_image_to_data_uri
-        from src.engines.vlm.parsers import (
-            _extract_choice_text,
-            _should_enforce_thinking_closure,
-            get_document_language_spec,
-            strip_forbidden_doc_tags,
-            strip_markdown_fences,
-            strip_thinking_content,
-        )
+        from src.engines.local_ai_engine import run_vlm_page_markdown
+        from src.engines.vlm.parsers import get_document_language_spec
 
         lang_name, _ = get_document_language_spec(lang)
         effective_rules = rules_prompt.strip() if rules_prompt else ""
@@ -137,35 +130,20 @@ class LocalAIProvider(BaseAIProvider):
         effective_thinking = self.thinking_mode if thinking_mode is None else bool(thinking_mode)
 
         def _invoke(vlm: Any) -> str:
-            data_uri, _, _ = encode_image_to_data_uri(image_bytes, max_megapixels=1.8)
-            messages = [
-                {"role": "system", "content": system_prompt},
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": user_task},
-                        {"type": "image_url", "image_url": {"url": data_uri}},
-                    ],
-                },
-            ]
-            temp = 0.6 if effective_thinking else 0.0
-            resp = vlm.create_chat_completion(
-                messages=messages,
-                max_tokens=2048,
-                temperature=temp,
+            return run_vlm_page_markdown(
+                vlm_session=vlm,
+                image_bytes=image_bytes,
+                system_prompt=system_prompt,
+                user_task=user_task,
                 thinking_mode=effective_thinking,
+                max_megapixels=1.8,
+                max_tokens_cap=4096 if effective_thinking else 2048,
             )
-            raw, finish_reason = _extract_choice_text(resp)
-            enforce_think = _should_enforce_thinking_closure(
-                raw, effective_thinking, finish_reason
-            )
-            cleaned = strip_thinking_content(raw, thinking_mode=enforce_think)
-            return strip_forbidden_doc_tags(strip_markdown_fences(cleaned)).strip()
 
         return self._run_with_session(_invoke)
 
-    def locate_regions(self, image_bytes: bytes) -> List[Dict[str, Any]]:
-        def _invoke(vlm: Any) -> List[Dict[str, Any]]:
+    def locate_regions(self, image_bytes: bytes) -> list[dict[str, Any]]:
+        def _invoke(vlm: Any) -> list[dict[str, Any]]:
             regs = vlm.locate_regions(image_bytes)
             return [
                 {

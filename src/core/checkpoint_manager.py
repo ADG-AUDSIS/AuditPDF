@@ -19,15 +19,15 @@ Gerenciamento de checkpoints incrementais atômicos para tolerância a falhas (R
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 Permite retomada transparente após quedas de energia, cancelamentos ou reinicialização.
 """
-import re
 import json
-import shutil
 import logging
+import re
+import shutil
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional, Dict, Any, List
-from datetime import datetime, timezone
+from typing import Any, Optional
 
-from src.config.constants import TEMP_DIR, CHECKPOINT_PATH
+from src.config.constants import CHECKPOINT_PATH, TEMP_DIR
 from src.utils.atomic_io import write_json_atomic
 
 logger = logging.getLogger("AuditPDF.Checkpoint")
@@ -58,17 +58,23 @@ class CheckpointManager:
         input_hash: str,
         output_path: str,
         total_pages: int,
-        completed_pages: List[int],
+        completed_pages: list[int],
         partial_pdf_path: str,
-        options: Optional[Dict[str, Any]] = None,
+        options: Optional[dict[str, Any]] = None,
         tool: str = "ocr",
-        inserted_pages: Optional[List[int]] = None,
-        markdown_pages: Optional[List[str]] = None,
+        inserted_pages: Optional[list[int]] = None,
+        markdown_pages: Optional[list[str]] = None,
     ) -> bool:
         """Grava estado atômico de job com lista real de páginas processadas."""
         try:
             job_dir = cls.get_job_dir(input_hash)
             state_file = job_dir / "state.json"
+
+            safe_options = {
+                k: v
+                for k, v in (options or {}).items()
+                if not any(s in str(k).lower() for s in ("api_key", "password", "token", "secret"))
+            }
 
             data = {
                 "version": "2.0",
@@ -82,8 +88,8 @@ class CheckpointManager:
                 "markdown_pages": list(markdown_pages) if markdown_pages is not None else [],
                 "last_completed_page": max(completed_pages) if completed_pages else 0,
                 "partial_pdf_path": str(partial_pdf_path),
-                "options": options or {},
-                "updated_at_utc": datetime.now(timezone.utc).isoformat(),
+                "options": safe_options,
+                "updated_at_utc": datetime.now(UTC).isoformat(),
             }
 
             write_json_atomic(state_file, data)
@@ -98,7 +104,7 @@ class CheckpointManager:
     @classmethod
     def find_resumable_job(
         cls, input_path: str, input_hash: str
-    ) -> Optional[Dict[str, Any]]:
+    ) -> Optional[dict[str, Any]]:
         """Busca se há um processamento pendente/interrompido para o mesmo documento."""
         if not input_hash:
             return None
@@ -112,7 +118,7 @@ class CheckpointManager:
             return None
 
         try:
-            with open(state_file, "r", encoding="utf-8") as f:
+            with open(state_file, encoding="utf-8") as f:
                 data = json.load(f)
 
             if not isinstance(data, dict):
@@ -123,9 +129,8 @@ class CheckpointManager:
                 return None
 
             saved_input = str(data.get("input_path") or "")
-            if input_path and saved_input:
-                if Path(saved_input).name != Path(input_path).name:
-                    return None
+            if input_path and saved_input and Path(saved_input).name != Path(input_path).name:
+                return None
 
             raw_partial = data.get("partial_pdf_path")
             if not isinstance(raw_partial, str) or not raw_partial.strip():
@@ -138,9 +143,15 @@ class CheckpointManager:
 
             completed = data.get("completed_pages")
             total = data.get("total_pages", 0)
-            if not isinstance(completed, list) or not isinstance(total, int):
+            if (
+                not isinstance(completed, list)
+                or isinstance(total, bool)
+                or not isinstance(total, int)
+                or total <= 0
+                or not all(isinstance(p, int) and not isinstance(p, bool) and p > 0 for p in completed)
+            ):
                 return None
-            if not completed or (total > 0 and len(completed) >= total):
+            if not completed or len(completed) >= total:
                 return None
 
             return data
@@ -183,7 +194,7 @@ class CheckpointManager:
             "last_completed_page": last_completed_page,
             "batch_size": batch_size,
             "output_partial_file": str(output_partial_file),
-            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+            "timestamp_utc": datetime.now(UTC).isoformat(),
         }
         try:
             write_json_atomic(CHECKPOINT_PATH, data)
@@ -193,12 +204,12 @@ class CheckpointManager:
             return False
 
     @staticmethod
-    def load_checkpoint() -> Optional[Dict[str, Any]]:
+    def load_checkpoint() -> Optional[dict[str, Any]]:
         """Compatibilidade v1: Lê checkpoint legado."""
         if not CHECKPOINT_PATH.exists():
             return None
         try:
-            with open(CHECKPOINT_PATH, "r", encoding="utf-8") as f:
+            with open(CHECKPOINT_PATH, encoding="utf-8") as f:
                 return json.load(f)
         except Exception:
             return None
@@ -209,5 +220,5 @@ class CheckpointManager:
         try:
             if CHECKPOINT_PATH.exists():
                 CHECKPOINT_PATH.unlink()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(f"Não foi possível remover checkpoint legado: {exc}")

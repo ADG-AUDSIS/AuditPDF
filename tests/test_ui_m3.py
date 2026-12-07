@@ -22,22 +22,22 @@ Testes automatizados do Marco 3 (Milestone 3):
 - R6: Redimensionamento e Centralização do Menu de Configurações Locais
 """
 import pytest
-from PySide6.QtWidgets import QScrollArea, QRadioButton
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtWidgets import QRadioButton, QScrollArea
 
+from main import load_stylesheet
+from src.config.settings import settings
+from src.core.job_controller import JobController
 from src.db.schema import initialize_database
 from src.db.seed import seed_database
-from src.config.settings import settings
-from main import load_stylesheet
-from src.ui.theme import load_application_fonts
-from src.ui.components.progress_modal import ProgressModal
-from src.ui.drawers.drawer_manager import DrawerManager
-from src.ui.drawers.drawer_library import DrawerLibrary, LibraryItemCard
-from src.ui.drawers.tool_options import OCROptionsWidget, AIOptionsWidget
 from src.ui.components.center_workspace import CenterWorkspace
+from src.ui.components.progress_modal import ProgressModal
 from src.ui.components.settings_workspace import SettingsWorkspace
+from src.ui.drawers.drawer_library import DrawerLibrary, LibraryItemCard
+from src.ui.drawers.drawer_manager import DrawerManager
+from src.ui.drawers.tool_options import AIOptionsWidget, OCROptionsWidget
 from src.ui.main_window import MainWindow
-from src.core.job_controller import JobController
+from src.ui.theme import load_application_fonts
 
 
 @pytest.fixture(autouse=True)
@@ -523,7 +523,8 @@ def test_dark_mode_stylesheet_tokens_and_nested_widgets(qapp):
     Biblioteca e Botões/Segmentos das gavetas).
     """
     import re
-    from src.ui.theme import get_theme_stylesheet, apply_theme
+
+    from src.ui.theme import apply_theme, get_theme_stylesheet
 
     orig_theme = settings.theme
     try:
@@ -581,6 +582,7 @@ def test_markdown_viewer_preserves_line_breaks_and_spacing(qapp):
     converte tags <br> e aplica espaçamento entre linhas e margens escaláveis com o zoom.
     """
     from PySide6.QtGui import QTextBlockFormat
+
     from src.ui.components.markdown_viewer import MarkdownDocumentViewer
 
     raw_md = (
@@ -651,8 +653,9 @@ def test_page_grid_virtualization_and_a4_scaled_pixmap_cache(qapp, monkeypatch):
     2. A4DocumentViewer reutiliza _scaled_pixmap_cache no mesmo zoom durante MouseMove e respeita page_size_pt.
     """
     from PySide6.QtGui import QImage, QPixmap
-    from src.ui.components.page_grid import PageGridWorkspace
+
     from src.ui.components.a4_viewer import A4DocumentViewer
+    from src.ui.components.page_grid import PageGridWorkspace
 
     grid = PageGridWorkspace()
     try:
@@ -698,6 +701,7 @@ def test_page_grid_virtualization_and_a4_scaled_pixmap_cache(qapp, monkeypatch):
 def test_main_window_global_search_debounce_on_large_pdf(qapp, tmp_path, monkeypatch):
     """Valida que documentos com >20 páginas usam o timer de debounce de 200ms na busca global."""
     import pymupdf as fitz
+
     from src.engines.pdf_structural import PDFStructuralEngine
 
     pdf_path = tmp_path / "doc_25p.pdf"
@@ -727,6 +731,7 @@ def test_main_window_global_search_debounce_on_large_pdf(qapp, tmp_path, monkeyp
 
         # Aguarda disparo real do QTimer de debounce e conclui worker assíncrono em >20 páginas
         from PySide6.QtTest import QTest
+
         from src.core.thread_pool import CentralThreadPool
 
         QTest.qWait(260)

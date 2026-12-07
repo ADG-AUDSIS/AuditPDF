@@ -21,6 +21,7 @@ AuditPDF - CGM-Rio.
 import hashlib
 from pathlib import Path
 
+
 def compute_file_sha256(file_path: str, chunk_size: int = 65536) -> str:
     """Calcula o hash SHA-256 de um arquivo em streaming sem carregá-lo todo em RAM."""
     if chunk_size <= 0:

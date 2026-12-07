@@ -31,7 +31,7 @@ def test_atomic_io_write(tmp_path):
 
     assert target.is_file()
     import json
-    with open(target, "r", encoding="utf-8") as f:
+    with open(target, encoding="utf-8") as f:
         loaded = json.load(f)
     assert loaded["test"] == 123
 
@@ -73,6 +73,7 @@ def test_hybrid_pipeline_resume_no_duplicate_pages_and_preserves_markdown(tmp_pa
     Garante que páginas não selecionadas não são duplicadas e o .md preserva todas as folhas.
     """
     import pymupdf as fitz
+
     from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrWord
     from src.engines.ocr.pipeline import HybridOcrPipeline, PageResult
     from src.utils.hasher import compute_file_sha256
@@ -169,6 +170,7 @@ def test_checkpoint_resume_injects_real_searchable_text_layer(tmp_path, monkeypa
     """
     import pymupdf as fitz
     from PIL import Image, ImageDraw
+
     from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrWord
     from src.engines.ocr.pipeline import HybridOcrPipeline
     from src.utils.hasher import compute_file_sha256

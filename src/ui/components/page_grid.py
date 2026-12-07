@@ -21,16 +21,14 @@ Utiliza ícones vetoriais SVG e reflui colunas dinamicamente conforme a largura 
 """
 import logging
 from collections import OrderedDict
-from typing import Callable, Dict, Optional, Set, Union
-from PySide6.QtWidgets import (
-    QWidget, QScrollArea, QGridLayout, QLabel, QPushButton,
-    QVBoxLayout, QHBoxLayout, QFrame
-)
-from PySide6.QtCore import Qt, Signal, QSize, QTimer
-from PySide6.QtGui import QPixmap, QImage, QMouseEvent
+from typing import Callable, Optional, Union
 
-from src.config.settings import settings
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QImage, QMouseEvent, QPixmap
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+
 from src.ui.components.icon_provider import IconProvider
+from src.ui.theme import get_token
 
 logger = logging.getLogger("AuditPDF.PageGrid")
 
@@ -80,7 +78,7 @@ class PageThumbnailCard(QFrame):
         self.btn_view = QPushButton()
         self.btn_view.setProperty("class", "ThumbActionBtn")
         self.btn_view.setFixedSize(26, 26)
-        view_icon_color = "#f1f5f9" if getattr(settings, "theme", "light") == "dark" else "#293241"
+        view_icon_color = get_token("@text-primary@")
         self.btn_view.setIcon(IconProvider.get_icon("maximize-2", color=view_icon_color, size=13))
         self.btn_view.setIconSize(QSize(13, 13))
         self.btn_view.setToolTip("Ampliar folha no visualizador central (duplo clique)")
@@ -92,8 +90,7 @@ class PageThumbnailCard(QFrame):
 
     def update_theme_icons(self, theme_name: str = "light") -> None:
         """Atualiza o ícone de ampliação da miniatura conforme o tema ativo."""
-        is_dark = str(theme_name or "").strip().lower() == "dark"
-        view_icon_color = "#f1f5f9" if is_dark else "#293241"
+        view_icon_color = get_token("@text-primary@", theme_name)
         self.btn_view.setIcon(IconProvider.get_icon("maximize-2", color=view_icon_color, size=13))
 
     def set_pixmap(self, pixmap: Union[QPixmap, QImage]) -> None:
@@ -143,10 +140,10 @@ class PageGridWorkspace(QScrollArea):
         self.grid_layout.setAlignment(Qt.AlignTop | Qt.AlignLeft)
 
         self.setWidget(self.container)
-        self.cards: Dict[int, PageThumbnailCard] = {}
+        self.cards: dict[int, PageThumbnailCard] = {}
         self._current_cols: int = 4
-        self._texture_cache: "OrderedDict[int, QImage]" = OrderedDict()
-        self._resident_pages: Set[int] = set()
+        self._texture_cache: OrderedDict[int, QImage] = OrderedDict()
+        self._resident_pages: set[int] = set()
         self._thumbnail_loader: Optional[Callable[[int], Optional[Union[QPixmap, QImage]]]] = None
         self._scroll_debounce_timer = QTimer(self)
         self._scroll_debounce_timer.setSingleShot(True)
@@ -208,7 +205,7 @@ class PageGridWorkspace(QScrollArea):
             self._reflow_grid(new_cols)
         self._update_visible_textures()
 
-    def _visible_page_window(self) -> Set[int]:
+    def _visible_page_window(self) -> set[int]:
         """Retorna o conjunto de páginas na janela visível do scroll (± 3 linhas de buffer)."""
         total = len(self.cards)
         if total == 0:
@@ -282,7 +279,7 @@ class PageGridWorkspace(QScrollArea):
     def populate_pages(
         self,
         total_pages: int,
-        thumbnails: Optional[Dict[int, Union[QPixmap, QImage]]] = None,
+        thumbnails: Optional[dict[int, Union[QPixmap, QImage]]] = None,
     ) -> None:
         """Popula o grid com os cards de páginas (incremental via QTimer para docs muito longos)."""
         self.clear()
@@ -327,10 +324,10 @@ class PageGridWorkspace(QScrollArea):
             batch_end = min(total_pages, next_start + self._MAX_RESIDENT_TEXTURES - 1)
             _create_batch(next_start, batch_end)
             if batch_end < total_pages:
-                QTimer.singleShot(0, lambda ns=batch_end + 1: _schedule_next(ns))
+                QTimer.singleShot(0, self, lambda ns=batch_end + 1: _schedule_next(ns))
 
         if initial_end < total_pages:
-            QTimer.singleShot(0, lambda: _schedule_next(initial_end + 1))
+            QTimer.singleShot(0, self, lambda: _schedule_next(initial_end + 1))
 
     def update_thumbnail(self, page_number: int, pixmap: Union[QPixmap, QImage]) -> None:
         """Atualiza a imagem de miniatura de uma folha específica (aceita QPixmap ou QImage)."""

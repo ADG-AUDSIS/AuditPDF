@@ -19,26 +19,27 @@ Processador em Lote Resiliente para as 3 Ferramentas do AuditPDF (BatchProcessor
 Permite executar OCR, Transcrição e AuditNER sobre pastas inteiras.
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
+import logging
+import os
 import re
 import time
-import logging
 import traceback
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Callable
+from typing import Any, Callable, Optional
 
 from src.config.constants import BATCH_SIZE, SUPPORTED_IMAGE_EXTENSIONS
 from src.core.memory_governor import MemoryGovernor
-from src.engines.pdf_structural import PDFStructuralEngine, PdfAccessStatus
-from src.engines.ocr_engine import OCREngine
 from src.engines.audit_ner import AuditNER
 from src.engines.local_ai_engine import LocalAIEngine
+from src.engines.ocr_engine import OCREngine
+from src.engines.pdf_structural import PdfAccessStatus, PDFStructuralEngine
 from src.utils.atomic_io import write_text_atomic
 from src.utils.formatters import format_duration
 
 logger = logging.getLogger("AuditPDF.BatchProcessor")
 
 
-def natural_sort_key(s: str) -> List[Any]:
+def natural_sort_key(s: str) -> list[Any]:
     """Chave para ordenação natural alfanumérica (ex: doc2 antes de doc10)."""
     return [int(text) if text.isdigit() else text.lower() for text in re.split(r"(\d+)", str(s))]
 
@@ -47,7 +48,7 @@ def scan_pdf_folder(
     folder_path: str,
     include_subfolders: bool = True,
     include_images: bool = True,
-) -> List[Path]:
+) -> list[Path]:
     """Varre a pasta em busca de arquivos PDF e imagens suportadas com ordenação natural."""
     p = Path(folder_path)
     if not p.is_dir():
@@ -57,20 +58,32 @@ def scan_pdf_folder(
     if include_images:
         allowed_exts.update(SUPPORTED_IMAGE_EXTENSIONS)
 
-    iterator = p.rglob("*") if include_subfolders else p.glob("*")
-    found: List[Path] = []
-    try:
-        for f in iterator:
-            if not f.is_file():
-                continue
-            if f.name.startswith("~$") or f.name.startswith("."):
-                continue
-            if any(part.startswith(".") for part in f.relative_to(p).parts):
-                continue
-            if f.suffix.lower() in allowed_exts:
-                found.append(f)
-    except Exception as e:
-        logger.error(f"Erro ao varrer pasta {folder_path}: {e}")
+    found: list[Path] = []
+    if include_subfolders:
+        def _on_walk_error(exc: OSError) -> None:
+            logger.warning(f"Subpasta ignorada por erro de permissão/acesso em {folder_path}: {exc}")
+
+        for dirpath, dirnames, filenames in os.walk(p, onerror=_on_walk_error):
+            # Ignora pastas ocultas sem abortar o restante da árvore
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            cur_dir = Path(dirpath)
+            for fname in filenames:
+                if fname.startswith("~$") or fname.startswith("."):
+                    continue
+                cand = cur_dir / fname
+                if cand.suffix.lower() in allowed_exts and cand.is_file():
+                    found.append(cand)
+    else:
+        try:
+            for f in p.glob("*"):
+                if not f.is_file():
+                    continue
+                if f.name.startswith("~$") or f.name.startswith("."):
+                    continue
+                if f.suffix.lower() in allowed_exts:
+                    found.append(f)
+        except Exception as e:
+            logger.error(f"Erro ao varrer pasta {folder_path}: {e}")
 
     found.sort(key=lambda x: (natural_sort_key(x.name), natural_sort_key(str(x.relative_to(p)))))
     return found
@@ -139,9 +152,14 @@ class BatchProcessor:
         destination_mode: str = "same_folder",  # "same_folder" ou "custom_folder"
         custom_folder: Optional[str] = None,
         root_folder: Optional[Path] = None,
+        disambiguate_ext: bool = False,
     ) -> Path:
         """Resolve o caminho de saída com base na ferramenta e preferência do usuário."""
         stem = input_file.stem
+        if disambiguate_ext and input_file.suffix:
+            ext_tag = re.sub(r"[^a-zA-Z0-9]+", "", input_file.suffix.lstrip(".")).lower()
+            if ext_tag:
+                stem = f"{stem}_{ext_tag}"
         if tool_id == "ocr":
             out_name = f"{stem}_pesquisavel.pdf"
         elif tool_id == "local-ai":
@@ -167,14 +185,52 @@ class BatchProcessor:
         return out_dir / out_name
 
     @classmethod
+    def resolve_batch_output_filepaths(
+        cls,
+        input_files: list[Path],
+        tool_id: str,
+        destination_mode: str = "same_folder",
+        custom_folder: Optional[str] = None,
+        root_folder: Optional[Path] = None,
+    ) -> dict[Path, Path]:
+        """Resolve caminhos de saída para todo o lote evitando sobrescrita quando PDF e imagem compartilham o mesmo stem."""
+        key_counts: dict[tuple[str, str], int] = {}
+        for f in input_files:
+            k = (str(f.parent.resolve()).lower(), f.stem.lower())
+            key_counts[k] = key_counts.get(k, 0) + 1
+
+        resolved: dict[Path, Path] = {}
+        used_targets: set[str] = set()
+        for f in input_files:
+            k = (str(f.parent.resolve()).lower(), f.stem.lower())
+            needs_disambig = key_counts.get(k, 0) > 1
+            out_p = cls.resolve_output_filepath(
+                input_file=f,
+                tool_id=tool_id,
+                destination_mode=destination_mode,
+                custom_folder=custom_folder,
+                root_folder=root_folder,
+                disambiguate_ext=needs_disambig,
+            )
+            norm_out = str(out_p).lower()
+            suffix_idx = 2
+            while norm_out in used_targets:
+                out_p = out_p.with_name(f"{out_p.stem}_{suffix_idx}{out_p.suffix}")
+                norm_out = str(out_p).lower()
+                suffix_idx += 1
+            used_targets.add(norm_out)
+            resolved[f] = out_p
+        return resolved
+
+    @classmethod
     def process_single_file(
         cls,
         file_path: Path,
         tool_id: str,
         output_file: Path,
-        options: Optional[Dict[str, Any]] = None,
+        options: Optional[dict[str, Any]] = None,
         is_cancelled_fn: Optional[Callable[[], bool]] = None,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Executa a ferramenta selecionada sobre um arquivo individual.
         Retorna dicionário de status: status (OK, SKIPPED, ERROR, PASSWORD), duration_ms, details.
@@ -216,23 +272,28 @@ class BatchProcessor:
             }
 
         if is_cancelled_fn and is_cancelled_fn():
+            dur = int((time.monotonic() - start_t) * 1000)
+            msg = "Operação cancelada pelo usuário."
+            cls._log_batch_audit(file_path, tool_id, "CANCELLED", dur, msg)
             return {
                 "file_path": str(file_path),
                 "status": "CANCELLED",
-                "details": "Operação cancelada pelo usuário.",
-                "duration_ms": 0,
+                "details": msg,
+                "duration_ms": dur,
             }
 
         # 2. Execução da ferramenta correspondente
         batch_worker = _BatchWorkerAdapter(is_cancelled_fn)
+        resolved_api_key = str(opts.get("api_key") or "")
         try:
             if tool_id == "ocr":
                 from src.config.settings import settings
                 is_locked = bool(getattr(settings, "strict_offline_lock", True))
+                effective_mode = opts.get("mode", getattr(settings, "ocr_mode", "hybrid"))
                 vlm_adapter = None
-                if (not is_locked) and opts.get("ai_engine") == "api" and opts.get("mode") != "fast":
-                    from src.engines.ocr.external_vlm_adapter import ExternalAPIOCRAdapter
+                if (not is_locked) and opts.get("ai_engine") == "api" and effective_mode != "fast":
                     from src.config.secrets import get_api_key
+                    from src.engines.ocr.external_vlm_adapter import ExternalAPIOCRAdapter
                     p_type = opts.get("api_provider") or getattr(settings, "api_provider_type", "gemini")
                     m_name = opts.get("api_model")
                     b_url = (
@@ -241,6 +302,7 @@ class BatchProcessor:
                         or (settings.api_base_url if p_type == getattr(settings, "api_provider_type", "gemini") else None)
                     )
                     k_val = opts.get("api_key") or (get_api_key(f"api_key_{p_type}") if p_type else None) or ""
+                    resolved_api_key = str(k_val)
                     vlm_adapter = ExternalAPIOCRAdapter(
                         provider_type=p_type,
                         model_name=m_name,
@@ -250,8 +312,11 @@ class BatchProcessor:
                 OCREngine.generate_searchable_pdf(
                     input_path=str(file_path),
                     output_path=str(output_file),
-                    mode=opts.get("mode", "hybrid"),
-                    lang=opts.get("lang", "por"),
+                    mode=effective_mode,
+                    lang=opts.get("lang", getattr(settings, "ocr_language", "por")),
+                    auto_deskew=opts.get("auto_deskew", getattr(settings, "auto_deskew_default", True)),
+                    remove_blank=opts.get("remove_blank", opts.get("remove_blank_pages", getattr(settings, "remove_blank_pages_default", False))),
+                    thinking_mode=opts.get("thinking_mode", getattr(settings, "thinking_mode_default", True)),
                     pdfa=opts.get("pdfa", True),
                     acceleration=opts.get("acceleration") or getattr(settings, "vlm_acceleration", "auto"),
                     vlm=vlm_adapter,
@@ -262,14 +327,16 @@ class BatchProcessor:
                 is_locked = bool(getattr(settings, "strict_offline_lock", True))
                 is_api = (not is_locked) and (opts.get("ai_engine") == "api")
                 if is_api:
+                    import pymupdf as fitz
+
                     from src.config.secrets import get_api_key
                     from src.db.repository import compile_prompt_rules_text
                     from src.engines.providers.api_provider import ExternalAPIProvider
-                    import pymupdf as fitz
 
                     p_type = opts.get("api_provider") or settings.api_provider_type or "gemini"
                     m_name = opts.get("api_model") or settings.api_model_name or "gemini-2.5-flash"
                     key = opts.get("api_key") or get_api_key(f"api_key_{p_type}") or ""
+                    resolved_api_key = str(key)
                     base_url = (
                         opts.get("base_url")
                         or opts.get("api_base_url")
@@ -280,32 +347,41 @@ class BatchProcessor:
                         model=m_name,
                         api_key=key,
                         provider_type=p_type,
+                        timeout_seconds=opts.get("api_timeout_seconds", getattr(settings, "api_timeout_seconds", 60)),
                     )
+                    from src.core.chunk_streamer import ChunkStreamer
                     from src.engines.ocr.preprocess import clamp_safe_dpi
 
                     rules_prompt = compile_prompt_rules_text(opts.get("active_rules"), bullet_with_title=True)
                     sections = []
                     with PDFStructuralEngine.open_document_as_pdf(str(file_path)) as doc:
-                        for page_idx in range(len(doc)):
-                            if is_cancelled_fn and is_cancelled_fn():
-                                return {"file_path": str(file_path), "status": "CANCELLED", "details": "Cancelado", "duration_ms": 0}
-                            pg = doc[page_idx]
-                            safe_dpi = clamp_safe_dpi(pg.rect, 150)
-                            pix = pg.get_pixmap(dpi=safe_dpi, colorspace=fitz.csRGB, alpha=False)
-                            txt = prov.transcribe_page(
-                                pix.tobytes("png"),
-                                rules_prompt=rules_prompt,
-                                language=opts.get("lang", getattr(settings, "ocr_language", "por")),
-                            )
-                            sections.append(f"## Folha {page_idx + 1}\n\n{txt}\n")
-                            if (page_idx + 1) % BATCH_SIZE == 0:
-                                MemoryGovernor.enforce_clean_cycle()
+                        total_doc_pages = len(doc)
+                        for chunk in ChunkStreamer.get_chunks(total_doc_pages, batch_size=BATCH_SIZE):
+                            for page_idx in chunk.page_indices:
+                                page_num = page_idx + 1
+                                if is_cancelled_fn and is_cancelled_fn():
+                                    dur = int((time.monotonic() - start_t) * 1000)
+                                    cls._log_batch_audit(file_path, tool_id, "CANCELLED", dur, "Cancelado")
+                                    return {"file_path": str(file_path), "status": "CANCELLED", "details": "Cancelado", "duration_ms": dur}
+                                pg = doc[page_idx]
+                                safe_dpi = clamp_safe_dpi(pg.rect, 150)
+                                pix = pg.get_pixmap(dpi=safe_dpi, colorspace=fitz.csRGB, alpha=False)
+                                img_bytes = pix.tobytes("png")
+                                del pix
+                                txt = prov.transcribe_page(
+                                    img_bytes,
+                                    rules_prompt=rules_prompt,
+                                    thinking_mode=opts.get("thinking_mode", getattr(settings, "thinking_mode_default", True)),
+                                    lang=opts.get("lang", getattr(settings, "ocr_language", "por")),
+                                )
+                                sections.append(f"## Folha {page_num}\n\n{txt}\n")
+                                MemoryGovernor.check_and_reclaim()
                     write_text_atomic(Path(output_file), "\n---\n\n".join(sections), encoding="utf-8")
                 else:
                     LocalAIEngine.transcribe_document(
                         input_path=str(file_path),
                         output_md_path=str(output_file),
-                        thinking_mode=opts.get("thinking_mode", True),
+                        thinking_mode=opts.get("thinking_mode", getattr(settings, "thinking_mode_default", True)),
                         lang=opts.get("lang", getattr(settings, "ocr_language", "por")),
                         acceleration=opts.get("acceleration") or getattr(settings, "vlm_acceleration", "auto"),
                         active_rules=opts.get("active_rules"),
@@ -324,7 +400,9 @@ class BatchProcessor:
                     worker=batch_worker,
                 )
                 if is_cancelled_fn and is_cancelled_fn():
-                    return {"file_path": str(file_path), "status": "CANCELLED", "details": "Cancelado", "duration_ms": 0}
+                    dur = int((time.monotonic() - start_t) * 1000)
+                    cls._log_batch_audit(file_path, tool_id, "CANCELLED", dur, "Cancelado")
+                    return {"file_path": str(file_path), "status": "CANCELLED", "details": "Cancelado", "duration_ms": dur}
                 AuditNER.export_entities_to_excel(entities, str(output_file))
             else:
                 dur = int((time.monotonic() - start_t) * 1000)
@@ -338,7 +416,9 @@ class BatchProcessor:
                 }
 
             if is_cancelled_fn and is_cancelled_fn():
-                return {"file_path": str(file_path), "status": "CANCELLED", "details": "Cancelado", "duration_ms": 0}
+                dur = int((time.monotonic() - start_t) * 1000)
+                cls._log_batch_audit(file_path, tool_id, "CANCELLED", dur, "Cancelado")
+                return {"file_path": str(file_path), "status": "CANCELLED", "details": "Cancelado", "duration_ms": dur}
 
             duration_ms = int((time.monotonic() - start_t) * 1000)
             pages_count = int(details.get("page_count", 0) or 0) if isinstance(details, dict) else 0
@@ -360,8 +440,9 @@ class BatchProcessor:
             try:
                 from src.engines.providers.api_provider import sanitize_error_message
             except Exception:
-                sanitize_error_message = lambda msg, secret="": str(msg or "")
-            raw_secret = str(opts.get("api_key") or "")
+                def sanitize_error_message(msg, secret=""):
+                    return str(msg or "")
+            raw_secret = resolved_api_key or str(opts.get("api_key") or "")
             safe_tb = sanitize_error_message(traceback.format_exc(), raw_secret)
             safe_err = sanitize_error_message(str(e), raw_secret)
             logger.error("Falha ao processar arquivo no lote (%s): %s\n%s", file_path.name, safe_err, safe_tb)

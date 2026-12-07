@@ -22,11 +22,12 @@ import logging
 import threading
 import time
 import traceback
-from typing import Callable, Any, Optional, Set
-from PySide6.QtCore import QObject, Signal, QRunnable, QThreadPool
+from typing import Any, Callable, Optional
 
-from src.core.thread_pool import CentralThreadPool
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
+
 from src.core.memory_governor import MemoryGovernor
+from src.core.thread_pool import CentralThreadPool
 
 logger = logging.getLogger("AuditPDF.JobController")
 
@@ -135,6 +136,7 @@ class JobWorker(QRunnable):
     def emit_finished(self, success: bool, output_msg: str = "") -> None:
         """Emite o sinal de conclusão garantindo disparo único."""
         if not self._finished_emitted:
+            self.is_running = False
             self._finished_emitted = True
             self._finished_args = (success, output_msg)
             self.signals.finished.emit(success, output_msg)
@@ -145,37 +147,46 @@ class JobWorker(QRunnable):
         self._paused_total_sec = 0.0
         self._pause_started_at = None
         self.start_time = time.monotonic()
+        pending_finish: Optional[tuple[bool, str]] = None
+        pending_error: Optional[tuple[str, str]] = None
         try:
             if self.is_cancelled:
-                self.emit_finished(False, "Operação cancelada pelo usuário.")
-                return
-            result = self.task_fn(self, *self.args, **self.kwargs)
-            if not self._finished_emitted:
-                out_str = str(result) if isinstance(result, str) else ""
-                self.emit_finished(not self.is_cancelled and not self._error_emitted, out_str)
+                pending_finish = (False, "Operação cancelada pelo usuário.")
+            else:
+                result = self.task_fn(self, *self.args, **self.kwargs)
+                if not self._finished_emitted:
+                    out_str = str(result) if isinstance(result, str) else ""
+                    pending_finish = (not self.is_cancelled and not self._error_emitted, out_str)
         except Exception as e:
             try:
                 from src.engines.providers.api_provider import sanitize_error_message
             except Exception:
-                sanitize_error_message = lambda msg, secret="": str(msg or "")
+                def sanitize_error_message(msg, secret=""):
+                    return str(msg or "")
             safe_tb = sanitize_error_message(traceback.format_exc())
             safe_err = sanitize_error_message(str(e))
             logger.error("Erro não interceptado durante execução do worker: %s\n%s", safe_err, safe_tb)
-            self.emit_error("Erro de Processamento", safe_err)
-            self.emit_finished(False, safe_err)
+            pending_error = ("Erro de Processamento", safe_err)
+            pending_finish = (False, safe_err)
         finally:
-            self.is_running = False
             try:
                 from src.db.connection import close_connection
                 close_connection()
             except Exception:
                 pass
-            JobController._release_worker(self)
+            self.is_running = False
+            if pending_error is not None:
+                self.emit_error(*pending_error)
+            if pending_finish is not None and not self._finished_emitted:
+                self.emit_finished(*pending_finish)
+            from PySide6.QtCore import QCoreApplication
+            if QCoreApplication.instance() is None:
+                JobController._release_worker(self)
 
 class JobController:
     """Orquestrador mestre para submissão e monitoramento thread-safe de tarefas."""
     _current_worker: Optional[JobWorker] = None
-    _active_workers: Set[JobWorker] = set()
+    _active_workers: set[JobWorker] = set()
     _lock = threading.Lock()
 
     @classmethod
@@ -194,7 +205,8 @@ class JobController:
         def _release(_ok: bool, _msg: str, w: JobWorker = worker) -> None:
             cls._release_worker(w)
 
-        worker.signals.finished.connect(_release)
+        from PySide6.QtCore import Qt
+        worker.signals.finished.connect(_release, Qt.ConnectionType.QueuedConnection)
 
     @classmethod
     def _release_worker(cls, worker: JobWorker) -> None:
@@ -213,7 +225,8 @@ class JobController:
                 already_tracked = worker in cls._active_workers
                 if not already_tracked:
                     cls._active_workers.add(worker)
-                cls._current_worker = worker
+                if not worker.is_background_probe:
+                    cls._current_worker = worker
                 should_start = True
             else:
                 already_tracked = True
@@ -221,7 +234,8 @@ class JobController:
             if not already_tracked:
                 def _release(_ok: bool, _msg: str, w: JobWorker = worker) -> None:
                     cls._release_worker(w)
-                worker.signals.finished.connect(_release)
+                from PySide6.QtCore import Qt
+                worker.signals.finished.connect(_release, Qt.ConnectionType.QueuedConnection)
             cls.get_pool().start(worker)
 
     @classmethod
@@ -239,10 +253,14 @@ class JobController:
             if (
                 cls._current_worker is not None
                 and cls._current_worker.is_running
+                and not cls._current_worker._finished_emitted
                 and not cls._current_worker.is_background_probe
             ):
                 return True
-            return any(w.is_running and not w.is_background_probe for w in cls._active_workers)
+            return any(
+                w.is_running and not w._finished_emitted and not w.is_background_probe
+                for w in cls._active_workers
+            )
 
     @classmethod
     def cancel_current_task(cls) -> None:
@@ -294,7 +312,7 @@ def run_in_background_responsive(
     Executa uma operação bloqueante (ex.: sondagem HTTP/teste de conexão) em thread
     do QThreadPool mantendo o loop de eventos da UI 100% responsivo (sem congelar a janela).
     """
-    from PySide6.QtCore import QCoreApplication, QEventLoop, Qt
+    from PySide6.QtCore import QCoreApplication, QEventLoop, Qt, QTimer
     from PySide6.QtWidgets import QApplication
 
     if QCoreApplication.instance() is None:
@@ -312,24 +330,11 @@ def run_in_background_responsive(
             holder["done"] = True
 
     saved_states = []
-    for w in (disable_widgets or []):
-        if w is not None:
-            try:
-                saved_states.append((w, w.isEnabled()))
-                w.setEnabled(False)
-            except RuntimeError:
-                pass
-
     app = QApplication.instance()
-    if app is not None:
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-
-    worker = JobWorker(_task)
-    JobController._track_worker(worker)
+    cursor_set = False
     parent_destroyed = False
-
-    def _on_finished(_ok: bool, _msg: str) -> None:
-        loop.quit()
+    worker = JobWorker(_task)
+    worker.is_background_probe = True
 
     def _on_parent_destroyed() -> None:
         nonlocal parent_destroyed
@@ -337,18 +342,33 @@ def run_in_background_responsive(
         worker.cancel()
         loop.quit()
 
-    worker.signals.finished.connect(_on_finished)
-    if parent is not None and hasattr(parent, "destroyed"):
-        try:
-            parent.destroyed.connect(_on_parent_destroyed)
-        except Exception:
-            pass
-
     try:
+        for w in (disable_widgets or []):
+            if w is not None:
+                try:
+                    saved_states.append((w, w.isEnabled()))
+                    w.setEnabled(False)
+                except RuntimeError:
+                    pass
+
+        if app is not None:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            cursor_set = True
+
+        JobController._track_worker(worker)
+        # Conecta diretamente ao slot C++ QEventLoop.quit com QueuedConnection (evita race antes de loop.exec)
+        worker.signals.finished.connect(loop.quit, Qt.ConnectionType.QueuedConnection)
+        if parent is not None and hasattr(parent, "destroyed"):
+            try:
+                parent.destroyed.connect(_on_parent_destroyed)
+            except Exception:
+                pass
+
         with JobController._lock:
             worker._started = True
         JobController.get_pool().start(worker)
         if not worker._finished_emitted and not holder["done"]:
+            QTimer.singleShot(0, loop, lambda: loop.quit() if (holder["done"] or worker._finished_emitted) else None)
             loop.exec()
     finally:
         if parent is not None and hasattr(parent, "destroyed"):
@@ -356,7 +376,7 @@ def run_in_background_responsive(
                 parent.destroyed.disconnect(_on_parent_destroyed)
             except Exception:
                 pass
-        if app is not None:
+        if cursor_set and app is not None:
             try:
                 QApplication.restoreOverrideCursor()
             except Exception:

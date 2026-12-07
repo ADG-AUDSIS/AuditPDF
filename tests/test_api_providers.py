@@ -20,17 +20,18 @@ Cobre: Google Gemini, OpenAI (GPT), Anthropic (Claude), Ollama e integrações c
 """
 import json
 import os
-import pytest
-import numpy as np
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
-from src.engines.providers.api_provider import ExternalAPIProvider
-from src.config.settings import settings
-from src.ui.drawers.tool_options import AIOptionsWidget, OCROptionsWidget
-from src.engines.ocr.external_vlm_adapter import ExternalAPIOCRAdapter
+import numpy as np
+import pytest
+
 from src.config import secrets
-from src.config.secrets import set_api_key, get_api_key, delete_api_key
+from src.config.secrets import delete_api_key, get_api_key, set_api_key
+from src.config.settings import settings
 from src.db.schema import initialize_database
+from src.engines.ocr.external_vlm_adapter import ExternalAPIOCRAdapter
+from src.engines.providers.api_provider import ExternalAPIProvider
+from src.ui.drawers.tool_options import AIOptionsWidget, OCROptionsWidget
 
 
 @pytest.fixture
@@ -439,12 +440,12 @@ def test_sync_from_settings_and_batch_modal_api_option(qapp, tmp_path, isolated_
 
 def test_prompt_rules_compilation_no_key_error(qapp):
     """
-    Valida a compilação de regras institucionais ativas sem KeyError 'instruction'.
+    Valida a compilação real de regras institucionais via compile_prompt_rules_text sem KeyError 'instruction'.
     O banco SQLite armazena 'system_prompt' (e 'description'), nunca 'instruction'.
     """
+    from src.db.repository import compile_prompt_rules_text, get_all_prompt_rules
     from src.db.schema import initialize_database
     from src.db.seed import seed_database
-    from src.db.repository import get_all_prompt_rules
 
     initialize_database()
     seed_database()
@@ -453,15 +454,12 @@ def test_prompt_rules_compilation_no_key_error(qapp):
     assert len(rules_all) > 0
 
     active_rule_codes = [r["code"] for r in rules_all]
+    compiled = compile_prompt_rules_text(active_rule_codes)
+    assert isinstance(compiled, str) and len(compiled.strip()) > 0
+    assert len(compiled.strip().splitlines()) == len(rules_all)
 
-    # Extração resiliente implementada na MainWindow
-    active_rules_list = [
-        r.get("system_prompt") or r.get("description") or r.get("instruction", "")
-        for r in rules_all
-        if r.get("code") in active_rule_codes
-    ]
-    assert len(active_rules_list) == len(rules_all)
-    assert all(isinstance(rule_str, str) and len(rule_str) > 0 for rule_str in active_rules_list)
+    compiled_active = compile_prompt_rules_text(None)
+    assert isinstance(compiled_active, str) and len(compiled_active.strip()) > 0
 
     # Verifica códigos institucionais padrão
     codes = {r["code"] for r in rules_all}
@@ -475,17 +473,19 @@ def test_external_ai_transcription_task_success_and_audit_log(qapp, tmp_path, is
     garantindo gravação na trilha de auditoria (RNF06) com status='SUCCESS'
     e geração do arquivo Markdown final.
     """
-    import pymupdf as fitz
     import time
-    from unittest.mock import patch, MagicMock
+    from unittest.mock import MagicMock, patch
+
+    import pymupdf as fitz
     from PySide6.QtWidgets import QMessageBox
-    from src.ui.main_window import MainWindow
-    from src.ui.components.progress_modal import ProgressModal
-    from src.ui.components.external_ai_consent import ExternalAIConsentModal
+
+    from src.core.job_controller import JobController
+    from src.db.repository import get_recent_audit_logs
     from src.db.schema import initialize_database
     from src.db.seed import seed_database
-    from src.db.repository import get_recent_audit_logs
-    from src.core.job_controller import JobController
+    from src.ui.components.external_ai_consent import ExternalAIConsentModal
+    from src.ui.components.progress_modal import ProgressModal
+    from src.ui.main_window import MainWindow
 
     initialize_database()
     seed_database()
@@ -552,7 +552,7 @@ def test_external_ai_transcription_task_success_and_audit_log(qapp, tmp_path, is
 
         qapp.processEvents()
         logs = get_recent_audit_logs(limit=5)
-        api_logs = [l for l in logs if l["action"] == "EXTERNAL_AI_TRANSCRIPTION"]
+        api_logs = [log for log in logs if log["action"] == "EXTERNAL_AI_TRANSCRIPTION"]
         assert len(api_logs) > 0
         latest_log = api_logs[0]
         assert latest_log["status"] == "SUCCESS"
@@ -576,17 +576,19 @@ def test_external_ai_transcription_failure_and_audit_log_error(qapp, tmp_path, i
     Valida resiliência a falhas de rede/API externa, garantindo registro na trilha
     de auditoria com status='ERROR', emissão do sinal de erro e término sem crash.
     """
-    import pymupdf as fitz
     import time
     from unittest.mock import patch
+
+    import pymupdf as fitz
     from PySide6.QtWidgets import QMessageBox
-    from src.ui.main_window import MainWindow
-    from src.ui.components.progress_modal import ProgressModal
-    from src.ui.components.external_ai_consent import ExternalAIConsentModal
+
+    from src.core.job_controller import JobController
+    from src.db.repository import get_recent_audit_logs
     from src.db.schema import initialize_database
     from src.db.seed import seed_database
-    from src.db.repository import get_recent_audit_logs
-    from src.core.job_controller import JobController
+    from src.ui.components.external_ai_consent import ExternalAIConsentModal
+    from src.ui.components.progress_modal import ProgressModal
+    from src.ui.main_window import MainWindow
 
     initialize_database()
     seed_database()
@@ -630,7 +632,7 @@ def test_external_ai_transcription_failure_and_audit_log_error(qapp, tmp_path, i
 
         qapp.processEvents()
         logs = get_recent_audit_logs(limit=5)
-        api_logs = [l for l in logs if l["action"] == "EXTERNAL_AI_TRANSCRIPTION"]
+        api_logs = [log for log in logs if log["action"] == "EXTERNAL_AI_TRANSCRIPTION"]
         assert len(api_logs) > 0
         latest_log = api_logs[0]
         assert latest_log["status"] == "ERROR"
@@ -649,22 +651,24 @@ def test_runner_selection_fallback_when_ai_engine_omitted(qapp, tmp_path, isolat
     2. BatchProcessor.process_single_file
     3. AIOptionsWidget.reset_options
     """
-    import pymupdf as fitz
     import time
-    from unittest.mock import patch, MagicMock
     from pathlib import Path
+    from unittest.mock import MagicMock, patch
+
+    import pymupdf as fitz
     from PySide6.QtWidgets import QMessageBox
-    from src.ui.main_window import MainWindow
-    from src.ui.components.progress_modal import ProgressModal
-    from src.ui.components.external_ai_consent import ExternalAIConsentModal
-    from src.ui.drawers.tool_options import AIOptionsWidget
+
     from src.core.batch_processor import BatchProcessor
-    from src.engines.providers.api_provider import ExternalAPIProvider
-    from src.engines.local_ai_engine import LocalAIEngine
+    from src.core.job_controller import JobController
+    from src.db.repository import get_recent_audit_logs
     from src.db.schema import initialize_database
     from src.db.seed import seed_database
-    from src.db.repository import get_recent_audit_logs
-    from src.core.job_controller import JobController
+    from src.engines.local_ai_engine import LocalAIEngine
+    from src.engines.providers.api_provider import ExternalAPIProvider
+    from src.ui.components.external_ai_consent import ExternalAIConsentModal
+    from src.ui.components.progress_modal import ProgressModal
+    from src.ui.drawers.tool_options import AIOptionsWidget
+    from src.ui.main_window import MainWindow
 
     initialize_database()
     seed_database()
@@ -731,7 +735,7 @@ def test_runner_selection_fallback_when_ai_engine_omitted(qapp, tmp_path, isolat
                 })
 
             logs = get_recent_audit_logs(limit=3)
-            api_logs = [l for l in logs if l["action"] == "EXTERNAL_AI_TRANSCRIPTION"]
+            api_logs = [log for log in logs if log["action"] == "EXTERNAL_AI_TRANSCRIPTION"]
             assert len(api_logs) > 0
             assert api_logs[0]["status"] == "SUCCESS"
         finally:
@@ -991,8 +995,9 @@ def test_gemini_auto_detect_and_fallback_on_deprecated_model(unlocked_offline_mo
 def test_settings_workspace_detect_models_button(qapp, isolated_secrets, unlocked_offline_mode):
     """Valida que SettingsWorkspace._detect_api_models popula o combo e salva em settings."""
     from PySide6.QtWidgets import QMessageBox
-    from src.ui.components.settings_workspace import SettingsWorkspace
+
     from src.ui.components.external_ai_consent import ExternalAIConsentModal
+    from src.ui.components.settings_workspace import SettingsWorkspace
 
     initialize_database()
     orig_model = settings.api_model_name
@@ -1265,6 +1270,7 @@ def test_secrets_isolated_per_provider_and_consent_tracks_targets(
 ):
     """Valida isolamento de chaves por provedor e rastreamento de consentimento por destino."""
     from PySide6.QtWidgets import QDialog
+
     from src.ui.components import external_ai_consent
 
     set_api_key("only-gemini-secret", "api_key_gemini")
@@ -1309,3 +1315,85 @@ def test_secrets_isolated_per_provider_and_consent_tracks_targets(
     assert prompted_urls[0][0].startswith("https://generativelanguage.googleapis.com")
     assert prompted_urls[1][0].startswith("https://generativelanguage.googleapis.com")
     assert prompted_urls[2][0].startswith("https://api.openai.com")
+
+
+def test_gemini_filters_thought_parts_and_uses_app_version_user_agent(unlocked_offline_mode):
+    """Gemini 2.5 ignora parts com thought=True e envia User-Agent com APP_VERSION."""
+    from src.config.constants import APP_VERSION
+
+    provider = ExternalAPIProvider(
+        base_url="https://generativelanguage.googleapis.com",
+        model="gemini-2.5-flash",
+        api_key="test-key",
+        provider_type="gemini",
+    )
+    fake_resp = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {"text": "Raciocínio interno sigiloso", "thought": True},
+                        {"text": "Transcrição oficial."},
+                    ]
+                }
+            }
+        ]
+    }
+    mock_resp = MagicMock()
+    mock_resp.read.return_value = json.dumps(fake_resp).encode("utf-8")
+    mock_resp.__enter__.return_value = mock_resp
+    mock_urlopen = MagicMock(return_value=mock_resp)
+
+    with patch("urllib.request.urlopen", mock_urlopen):
+        out = provider.transcribe_page(b"fake_png")
+
+    assert out == "Transcrição oficial."
+    req = mock_urlopen.call_args[0][0]
+    assert req.headers.get("User-agent") == f"AuditPDF-Desktop/{APP_VERSION}"
+
+
+def test_api_provider_failover_passes_effective_bool_thinking_mode(unlocked_offline_mode):
+    """Failover em transcribe_page repassa eff_thinking (bool) e não Optional[bool]=None."""
+    provider = ExternalAPIProvider(
+        base_url="https://generativelanguage.googleapis.com",
+        model="gemini-old",
+        api_key="test-key",
+        provider_type="gemini",
+    )
+    provider.detected_models = ["gemini-2.5-flash"]
+    seen_thinking = []
+
+    def fake_dispatch(b64_img, prompt_text, system_instruction, mime_type="image/png", thinking_mode=False):
+        seen_thinking.append(thinking_mode)
+        if len(seen_thinking) == 1:
+            raise RuntimeError("HTTP 404 model not found")
+        return "ok-failover"
+
+    with patch.object(provider, "_dispatch_transcribe", side_effect=fake_dispatch):
+        out = provider.transcribe_page(b"fake_png", thinking_mode=None)
+
+    assert out == "ok-failover"
+    assert seen_thinking == [False, False]
+    assert all(isinstance(v, bool) for v in seen_thinking)
+
+
+def test_openai_vision_tokens_recognize_qwen35_models(unlocked_offline_mode):
+    """Endpoints OpenAI-compatíveis/Ollama com Qwen3.5-4B devem receber prioridade multimodal."""
+    provider = ExternalAPIProvider(
+        base_url="http://localhost:11434/v1",
+        model="auto",
+        api_key="",
+        provider_type="ollama",
+    )
+    ranked = provider._parse_models_response(
+        {
+            "data": [
+                {"id": "llama3.1:8b"},
+                {"id": "qwen3.5:4b"},
+                {"id": "Qwen3.5-4B"},
+            ]
+        }
+    )
+    assert "qwen3.5:4b" in ranked[:2]
+    assert "Qwen3.5-4B" in ranked[:2]
+    assert ranked[-1] == "llama3.1:8b"

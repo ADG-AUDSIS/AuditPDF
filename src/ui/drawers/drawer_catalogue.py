@@ -20,17 +20,16 @@ AuditPDF - CGM-Rio.
 Design alinhado ao protótipo Bento Modular com SectionHeadline, busca instantânea e Resumo da Sessão.
 """
 import logging
-from typing import Dict, Any, List, Optional
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QScrollArea, QFrame, QSizePolicy
-)
+from typing import Any, Optional
+
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from src.config.constants import TOOLS_CATALOG
 from src.config.settings import settings
 from src.ui.components.icon_provider import IconProvider
 from src.ui.components.section_headline import SectionHeadline
+from src.ui.theme import PALETA, get_theme_tokens
 
 logger = logging.getLogger("AuditPDF.DrawerCatalogue")
 
@@ -39,18 +38,7 @@ class ToolItemWidget(QFrame):
     """Card individual clicável de ação especializada no catálogo Bento."""
     clicked = Signal(str)  # tool_id
 
-    _LIGHT_ICON_COLORS = {
-        "ocr": "#fc814a",
-        "local-ai": "#3d5a80",
-        "auditner": "#d97706",
-    }
-    _DARK_ICON_COLORS = {
-        "ocr": "#fc814a",
-        "local-ai": "#7da2d4",
-        "auditner": "#fbbf24",
-    }
-
-    def __init__(self, tool_data: Dict[str, Any], is_recommended: bool = False, parent: Optional[QWidget] = None):
+    def __init__(self, tool_data: dict[str, Any], is_recommended: bool = False, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.tool_id = tool_data["id"]
         self._tool_data = tool_data
@@ -105,9 +93,13 @@ class ToolItemWidget(QFrame):
 
     def update_theme_icons(self, theme_name: str = "light") -> None:
         """Atualiza cor do ícone da ferramenta conforme o tema ativo."""
-        is_dark = str(theme_name or "").strip().lower() == "dark"
-        palette = self._DARK_ICON_COLORS if is_dark else self._LIGHT_ICON_COLORS
-        icon_color = palette.get(self.tool_id, "#7da2d4" if is_dark else "#3d5a80")
+        tokens = get_theme_tokens(theme_name)
+        palette = {
+            "ocr": PALETA["laranja"],
+            "local-ai": tokens["@accent-info@"],
+            "auditner": tokens["@auditner-icon@"],
+        }
+        icon_color = palette.get(self.tool_id, tokens["@accent-info@"])
         icon_name = self._tool_data.get("icon", "sliders")
         self.icon_box.setPixmap(IconProvider.get_pixmap(icon_name, color=icon_color, size=16))
 
@@ -122,7 +114,7 @@ class DrawerCatalogue(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self.tool_widgets: List[ToolItemWidget] = []
+        self.tool_widgets: list[ToolItemWidget] = []
         self._init_ui()
         self.refresh_session_metrics()
 
@@ -189,7 +181,7 @@ class DrawerCatalogue(QWidget):
         title_row.setSpacing(5)
 
         title_icon = QLabel(self.summary_box)
-        title_icon.setPixmap(IconProvider.get_pixmap("clock", color="#fc814a", size=13))
+        title_icon.setPixmap(IconProvider.get_pixmap("clock", color=PALETA["laranja"], size=13))
         title_row.addWidget(title_icon)
 
         title_lbl = QLabel("RESUMO DA SESSÃO ATUAL", self.summary_box)

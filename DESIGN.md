@@ -36,7 +36,6 @@ tokens:
       text_primary: "#f1f5f9"
       text_secondary: "#aab9cf"
       text_muted: "#94a3b8"
-      rail_bg: "#1e222b"
   typography:
     body: '"Barlow Semi Condensed", "Segoe UI", sans-serif'
     display: '"Hepta Slab", "Georgia", serif'
@@ -91,7 +90,7 @@ Todos os valores de cor residem exclusivamente em [`src/ui/theme.py`](src/ui/the
 | Token | HEX | Aplicação |
 |---|---|---|
 | `white` | `#ffffff` | Superfície de cartões, painéis e folhas |
-| `bg_app` | `#f4f6f9` | Fundo geral da janela no tema claro (`#f8fafc` em `@bg-app@`) |
+| `bg_app` | `#f4f6f9` | Fundo geral da janela no tema claro (`@bg-app@`) |
 | `bg_sunken` | `#eaeef4` | Trilhos, áreas rebaixadas e fundos em repouso |
 | `border` | `#d9e0ea` | Bordas padrão de cartões e divisórias |
 | `border_strong` | `#aab9cf` | Bordas de campos e áreas interativas |
@@ -108,15 +107,15 @@ Todos os valores de cor residem exclusivamente em [`src/ui/theme.py`](src/ui/the
 
 | Papel Semântico | Tema Claro (`DESIGN_TOKENS`) | Tema Escuro (`DARK_DESIGN_TOKENS`) |
 |---|---|---|
-| Fundo da aplicação (`@bg_app@` / `@bg-app@`) | `#f4f6f9` / `#f8fafc` | `#13161c` |
-| Superfície (`@bg-surface@` / `$surface`) | `#ffffff` | `#1c202a` |
+| Fundo da aplicação (`@bg-app@`) | `#f4f6f9` | `#13161c` |
+| Superfície (`@bg-surface@`) | `#ffffff` | `#1c202a` |
 | Superfície elevada (`@bg-elevated@`) | `#f1f5f9` | `#242936` |
-| Fundo rebaixado (`@bg_sunken@`) | `#eaeef4` | `#0f1117` |
+| Fundo rebaixado (`@bg-sunken@`) | `#eaeef4` | `#0f1117` |
 | Texto principal (`@text-primary@` / `@grafite@`) | `#293241` | `#f1f5f9` |
 | Texto secundário (`@text-secondary@`) | `#3d5a80` | `#aab9cf` |
 | Texto atenuado (`@text-muted@`) | `#64748b` | `#94a3b8` |
 | Ação primária (`@primary@`) | `#3d5a80` | `#4a6fa5` |
-| Destaque institucional (`@orange@` / `$laranja`) | `#fc814a` | `#fc814a` |
+| Destaque institucional (`@orange@` / `@laranja@`) | `#fc814a` | `#fc814a` |
 | Borda padrão (`@border@` / `@border-subtle@`) | `#d9e0ea` / `#aab9cf` | `#2c3340` |
 | Borda de controle / forte (`@border-strong@`) | `#aab9cf` | `#475569` |
 | Crítico / Erro (`@danger@` / `@danger-text@`) | `#b42318` / `#b91c1c` | `#b42318` / `#f87171` |
@@ -153,7 +152,7 @@ A janela principal (`MainWindow` em [`src/ui/main_window.py`](src/ui/main_window
 +---------------+-------------------------------------------+-------------------+
 | LeftSidebar   | CenterWorkspace (QStackedWidget)          | DrawerManager     |
 | (230 px)      |                                           | (380 px)          |
-| - Início      | 0. EmptyStage (DropzoneCard/DropzoneBox)  | - Catálogo (4)    |
+| - Início      | 0. EmptyStage (DropzoneCard/DropzoneBox)  | - Catálogo (3)    |
 | - Biblioteca  | 1. ViewerStage (Toolbar + A4 / Grid / MD) | - Detalhes        |
 | - Config.     | 2. SettingsWorkspace (5 cartões)          | - Biblioteca      |
 | - Ajuda       |                                           |                   |
@@ -170,16 +169,16 @@ A janela principal (`MainWindow` em [`src/ui/main_window.py`](src/ui/main_window
 | **Barra Superior** | `AppTopBar` ([`top_bar.py`](src/ui/components/top_bar.py)) | Marca `BrandMark`, campo de busca global (`Ctrl+K` / `Ctrl+F`) que filtra ferramentas e pesquisa texto no documento, pílula dinâmica (`100% Offline` vs. `IA Externa`), barra de RAM do pipeline (`/ 2 GB`) e botão primário *Abrir Processo* (`Ctrl+O`). |
 | **Navegação Esquerda** | `LeftSidebar` ([`left_sidebar.py`](src/ui/components/left_sidebar.py)) | Largura fixa `230 px`. Alterna visões (*Início*, *Biblioteca* com contador, *Configurações Locais* e *Ajuda* via `HelpModal`). No rodapé, exibe o cartão *Verificação dos Motores* (Tesseract 5 OCR, VLM Local e Memória Livre). |
 | **Área Central** | `CenterWorkspace` ([`center_workspace.py`](src/ui/components/center_workspace.py)) | Alterna via `QStackedWidget` entre: **(0)** `DropzoneCard`/`DropzoneBox` para arrastar arquivos ou selecionar pastas; **(1)** `ViewerStage` com barra do leitor (`30×30 px` paginação/zoom, alternância de grade e fechar) e pilha interna entre `A4DocumentViewer` (com destaques de busca e entidades), `PageGridWorkspace` (miniaturas 72 DPI virtualizadas) e `MarkdownDocumentViewer`; **(2)** `SettingsWorkspace` com 5 cartões de configuração. |
-| **Gaveta Direita** | `DrawerManager` ([`drawer_manager.py`](src/ui/drawers/drawer_manager.py)) | Largura fixa `380 px` com transição de opacidade (`160 ms`, `OutCubic`). Alterna entre `DrawerCatalogue` (catálogo das 4 ferramentas + resumo da sessão), `DrawerDetails` (botão voltar, formulário de [`tool_options.py`](src/ui/drawers/tool_options.py), rodapé de execução) e `DrawerLibrary`. |
+| **Gaveta Direita** | `DrawerManager` ([`drawer_manager.py`](src/ui/drawers/drawer_manager.py)) | Largura fixa `380 px` com transição de opacidade (`160 ms`, `OutCubic`). Alterna entre `DrawerCatalogue` (catálogo das 3 ferramentas + resumo da sessão), `DrawerDetails` (botão voltar, formulário de [`tool_options.py`](src/ui/drawers/tool_options.py), rodapé de execução) e `DrawerLibrary`. |
 | **Rodapé** | `InstitutionalFooter` ([`footer.py`](src/ui/components/footer.py)) | Faixa inferior com identificação institucional e indicação de operação local. |
-| **Modais e Feedback** | [`progress_modal.py`](src/ui/components/progress_modal.py), [`batch_modal.py`](src/ui/components/batch_modal.py), [`external_ai_consent.py`](src/ui/components/external_ai_consent.py), [`toast.py`](src/ui/components/toast.py) | Telemetria de tarefas com cancelamento seguro, processamento de pastas em lote, termo de consentimento antes de envios externos e notificações flutuantes. |
+| **Modais e Feedback** | [`progress_modal.py`](src/ui/components/progress_modal.py), [`batch_modal.py`](src/ui/components/batch_modal.py), [`external_ai_consent.py`](src/ui/components/external_ai_consent.py), [`audit_log_dialog.py`](src/ui/components/audit_log_dialog.py), [`help_modal.py`](src/ui/components/help_modal.py), [`toast.py`](src/ui/components/toast.py) | Telemetria de tarefas com cancelamento seguro, processamento de pastas em lote, termo de consentimento antes de envios externos, visualização rolável da trilha de auditoria SQLite, ajuda e notificações flutuantes. |
 
 ---
 
 ## 5. Motor de Temas, QSS e Ícones
 
 1. **Carregamento e Resolução de Tokens (`src/ui/theme.py`):**
-   - `get_theme_stylesheet(theme_name)` lê [`resources/styles/theme.qss`](resources/styles/theme.qss) e substitui os marcadores `@token@` e `$token` pelo dicionário `DESIGN_TOKENS` (`"light"`) ou `DARK_DESIGN_TOKENS` (`"dark"`), além de resolver `@icons-dir@` para caminhos POSIX compatíveis com Qt QSS.
+   - `get_theme_stylesheet(theme_name)` lê [`resources/styles/theme.qss`](resources/styles/theme.qss) e substitui os marcadores `@token@` pelo dicionário `DESIGN_TOKENS` (`"light"`) ou `DARK_DESIGN_TOKENS` (`"dark"`), além de resolver `@icons-dir@` para caminhos POSIX compatíveis com Qt QSS.
    - `apply_theme(theme_name)` aplica o stylesheet resultante globalmente na instância `QApplication` ativa.
 2. **Ícones Vetoriais e Marca (`src/ui/components/icon_provider.py`):**
    - Ícones SVG de [`resources/icons/`](resources/icons/) são renderizados via `QSvgRenderer` por `IconProvider` com suporte a HiDPI (`devicePixelRatio`), recoloração dinâmica de `currentColor` e cache em memória por `(nome, cor, tamanho, dpr)`.
@@ -192,7 +191,7 @@ A janela principal (`MainWindow` em [`src/ui/main_window.py`](src/ui/main_window
 ### Fazer (Do's)
 - Declarar novas cores ou variações de tema em `DESIGN_TOKENS` e `DARK_DESIGN_TOKENS` dentro de [`src/ui/theme.py`](src/ui/theme.py) antes de referenciá-las em [`resources/styles/theme.qss`](resources/styles/theme.qss).
 - Atualizar os ícones dependentes de tema (`update_theme_colors` / `update_theme_icons`) ao suportar novos botões no tema escuro.
-- Preservar os atalhos de teclado globais de `MainWindow._setup_shortcuts()` (`Ctrl+O`, `Ctrl+P`, `Ctrl+I`, `Ctrl+K`, `Ctrl+F`, `F3`/`Shift+F3`, `Ctrl++`/`Ctrl+-`/`Ctrl+0`, `Esc`).
+- Preservar os atalhos de teclado globais de `MainWindow._setup_shortcuts()` (`Ctrl+O`, `Ctrl+P`, `Ctrl+I`, `Ctrl+K`, `Ctrl+F`, `F3`/`Shift+F3`, `Ctrl++`/`Ctrl+=`/`Ctrl+-`/`Ctrl+0`, `Ctrl+Z`, `Esc`).
 - Executar modificações de UI exclusivamente na thread principal do Qt, recebendo progresso de workers via `Signal` / `Slot`.
 
 ### Evitar (Don'ts)

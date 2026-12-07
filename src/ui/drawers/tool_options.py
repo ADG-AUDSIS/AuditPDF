@@ -20,20 +20,36 @@ Escopo oficial: OCR Híbrido, AuditNER & LGPD e Transcrição com IA.
 AuditPDF - CGM-Rio.
 """
 from pathlib import Path
-from typing import Dict, Any, List, Tuple, Optional
+from typing import Any, Optional
+
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox, QCheckBox,
-    QTextEdit, QRadioButton, QFrame, QLineEdit, QPushButton, QFileDialog,
-    QButtonGroup, QMessageBox, QSizePolicy
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPushButton,
+    QRadioButton,
+    QSizePolicy,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtCore import Qt, QSize, Signal
 
 from src.config.constants import (
     get_available_vlm_models,
     get_model_display_name,
 )
-from src.config.settings import settings
 from src.config.secrets import get_api_key
+from src.config.settings import settings
+from src.db.repository import get_all_prompt_rules, toggle_prompt_rule
 from src.engines.providers.api_provider import (
     DEFAULT_ENDPOINTS,
     DEFAULT_MODELS,
@@ -43,14 +59,21 @@ from src.engines.providers.api_provider import (
 )
 from src.ui.components.external_ai_consent import ExternalAIConsentModal
 from src.ui.components.icon_provider import IconProvider
-from src.db.repository import get_all_prompt_rules, toggle_prompt_rule
+from src.ui.theme import get_token
+from src.utils.formatters import PII_ENTITY_TYPES, mask_pii_value
 
 
 class SegmentedButtonGroup(QFrame):
     """Controle segmentado estilo Bento conforme Image 1 e protótipo."""
     selection_changed = Signal(str)
 
-    def __init__(self, options: List[Tuple[str, str]], active_key: str = "", parent: Optional[QWidget] = None):
+    def __init__(
+        self,
+        options: list[tuple[str, str]],
+        active_key: str = "",
+        parent: Optional[QWidget] = None,
+        tooltips: Optional[dict[str, str]] = None,
+    ):
         super().__init__(parent)
         self.setObjectName("SegmentedControl")
         self.setProperty("class", "segmented-control")
@@ -58,15 +81,18 @@ class SegmentedButtonGroup(QFrame):
         layout.setContentsMargins(3, 3, 3, 3)
         layout.setSpacing(3)
 
-        self._buttons: Dict[str, QPushButton] = {}
+        self._buttons: dict[str, QPushButton] = {}
         self._button_group = QButtonGroup(self)
         self._button_group.setExclusive(True)
+        tip_map = tooltips or {}
 
         for label, key in options:
             btn = QPushButton(label, self)
             btn.setProperty("class", "segment-btn")
             btn.setCheckable(True)
             btn.setCursor(Qt.PointingHandCursor)
+            if key in tip_map and tip_map[key]:
+                btn.setToolTip(tip_map[key])
             self._button_group.addButton(btn)
             self._buttons[key] = btn
             btn.clicked.connect(lambda chk=False, k=key: self._on_btn_clicked(k))
@@ -164,7 +190,7 @@ def parse_page_selection(
 
 class BaseToolOptionsWidget(QWidget):
     """Classe base para os formulários de opções de cada ferramenta."""
-    def get_options(self) -> Dict[str, Any]:
+    def get_options(self) -> dict[str, Any]:
         return {}
 
     def reset_options(self) -> None:
@@ -179,12 +205,12 @@ class BaseToolOptionsWidget(QWidget):
         self,
         combo_model: QComboBox,
         selected_model: str,
-        detected_models: Optional[List[str]] = None,
+        detected_models: Optional[list[str]] = None,
     ) -> None:
         """Popula combo editável de modelos externos preservando seleção atual."""
         combo_model.blockSignals(True)
         combo_model.clear()
-        seen: List[str] = []
+        seen: list[str] = []
         for m in ([selected_model] + list(detected_models or [])):
             clean_m = (m or "").strip()
             if clean_m and clean_m not in seen:
@@ -203,7 +229,7 @@ class BaseToolOptionsWidget(QWidget):
         api_layout: QVBoxLayout,
         label_html: str,
         saved_prov: str,
-    ) -> Tuple[QComboBox, QLineEdit, QPushButton]:
+    ) -> tuple[QComboBox, QLineEdit, QPushButton]:
         """Cria linha com combo editável de modelos + botão de auto-detecção via API."""
         row = QHBoxLayout()
         row.setSpacing(4)
@@ -285,7 +311,7 @@ class BaseToolOptionsWidget(QWidget):
             prov, best, detected = res_tuple
             if best and detected:
                 self._populate_model_combo(combo_model, best, detected)
-                skipped_list = [k for k in prov.skipped_models.keys() if k.lower() != best.lower()]
+                skipped_list = [k for k in prov.skipped_models if k.lower() != best.lower()]
                 if skipped_list:
                     skipped_names = ", ".join(skipped_list[:4])
                     QMessageBox.information(
@@ -295,7 +321,7 @@ class BaseToolOptionsWidget(QWidget):
                         f"Ignorados por quota/alta demanda: {skipped_names}",
                     )
             elif detected:
-                skipped_lower = {k.lower() for k in prov.skipped_models.keys()}
+                skipped_lower = {k.lower() for k in prov.skipped_models}
                 non_skipped = [m for m in detected if m.lower() not in skipped_lower]
                 fallback_model = (
                     (non_skipped[0] if non_skipped else None)
@@ -323,11 +349,11 @@ class BaseToolOptionsWidget(QWidget):
         self,
         parent_layout: QVBoxLayout,
         object_name: str,
-        margins: Tuple[int, int, int, int],
+        margins: tuple[int, int, int, int],
         provider_label: str,
         model_label: str,
         privacy_html: str,
-    ) -> Tuple[QWidget, QComboBox, QComboBox, QLineEdit, QPushButton, QLineEdit, QLabel]:
+    ) -> tuple[QWidget, QComboBox, QComboBox, QLineEdit, QPushButton, QLineEdit, QLabel]:
         """Constrói o container compartilhado de provedor, modelo remoto, chave e aviso."""
         box = QWidget(self)
         box.setObjectName(object_name)
@@ -422,22 +448,40 @@ class BaseToolOptionsWidget(QWidget):
         txt_key.setText(get_api_key(f"api_key_{saved_prov}") or "")
         toggle_cb()
 
+    @staticmethod
+    def _classify_vlm_family(model_id: str) -> str:
+        low = str(model_id or "").strip().lower()
+        if "nuextract" in low:
+            return "nuextract"
+        if "qwen" in low:
+            return "qwen"
+        return "other"
+
     def _init_vlm_model_and_status(
         self,
         layout: QVBoxLayout,
         include_fallback_note: bool = True,
         default_thinking: bool = False,
+        tool_context: str = "ocr",
     ) -> None:
         """
-        Inicializa o seletor de modelo GGUF descoberto em models/ e o checkbox de Thinking Mode.
+        Inicializa o seletor de modelo GGUF descoberto em models/, dica contextual
+        de recomendação por ferramenta e o checkbox de Thinking Mode.
         """
         self._vlm_include_fallback_note = include_fallback_note
         self._default_thinking = bool(default_thinking)
+        self._vlm_tool_context = tool_context
 
         layout.addWidget(QLabel("<b>Modelo de IA Local:</b>"))
         self.combo_model = QComboBox()
         self.combo_model.setMinimumContentsLength(12)
         self.combo_model.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.combo_model.setToolTip(
+            "Recomendação de uso:\n"
+            "• Qwen3.5-4B: recomendado para OCR Inteligente (mais rápido e direto em blocos e carimbos).\n"
+            "• NuExtract3: recomendado para Transcrição com IA e Modo de Raciocínio (Thinking Mode).\n"
+            "Qualquer modelo pode ser utilizado em ambas as ferramentas."
+        )
         available_models = get_available_vlm_models()
         if available_models:
             for label_txt, rel_path in available_models:
@@ -463,14 +507,99 @@ class BaseToolOptionsWidget(QWidget):
 
         self.chk_thinking = QCheckBox("Modo de Raciocínio Profundo (Thinking Mode — temp=0.6)")
         self.chk_thinking.setToolTip(
-            "Habilita raciocínio deliberado passo a passo (thinking_mode=True, temperature=0.6). "
-            "No OCR é desativado por padrão para máxima velocidade; ative apenas em manuscritos muito ilegíveis "
-            "ou na ferramenta Transcrição com IA."
+            "Habilita raciocínio passo a passo antes da resposta (thinking_mode=True, temperature=0.6).\n"
+            "• Funciona melhor no modelo NuExtract3, especialmente em manuscritos e documentos complexos na Transcrição com IA.\n"
+            "• Em modelos Qwen3.5 ou em documentos apenas digitados, recomenda-se manter desmarcado para maior velocidade e evitar cortes em páginas longas."
         )
-        self.chk_thinking.setChecked(self._default_thinking)
+        initial_model_ref = str(self.combo_model.currentData() or self.combo_model.currentText() or "")
+        initial_thinking = self._default_thinking
+        if self._vlm_tool_context == "local-ai" and self._classify_vlm_family(initial_model_ref) == "qwen":
+            initial_thinking = False
+        self.chk_thinking.setChecked(initial_thinking)
         layout.addWidget(self.chk_thinking)
 
+        self.lbl_model_hint = QLabel("", self)
+        self.lbl_model_hint.setObjectName("VlmModelHintLabel")
+        self.lbl_model_hint.setProperty("class", "ModelRecommendationHint")
+        self.lbl_model_hint.setProperty("hintTone", "info")
+        self.lbl_model_hint.setWordWrap(True)
+        layout.addWidget(self.lbl_model_hint)
+
+        self._update_vlm_model_hint()
         self.combo_model.currentIndexChanged.connect(self._on_vlm_model_changed)
+        self.chk_thinking.toggled.connect(lambda _checked: self._update_vlm_model_hint())
+
+    def _update_vlm_model_hint(self) -> None:
+        """Atualiza a orientação discreta abaixo do seletor conforme modelo, ferramenta e Thinking Mode."""
+        if not hasattr(self, "lbl_model_hint"):
+            return
+        model_ref = str(self.combo_model.currentData() or self.combo_model.currentText() or "")
+        has_model = bool(self.combo_model.currentData())
+        family = self._classify_vlm_family(model_ref) if has_model else "none"
+        thinking_on = bool(hasattr(self, "chk_thinking") and self.chk_thinking.isChecked())
+        ctx = getattr(self, "_vlm_tool_context", "ocr")
+
+        tone = "info"
+        if not has_model:
+            text = (
+                "Nenhum modelo VLM encontrado em models/. "
+                "Recomendados: Qwen3.5-4B (OCR) e NuExtract3 (Transcrição com IA)."
+            )
+        elif ctx == "local-ai":
+            if family == "nuextract":
+                tone = "ok"
+                text = (
+                    "Recomendado para Transcrição com IA — o NuExtract3 oferece o melhor "
+                    "desempenho com Modo de Raciocínio (Thinking Mode), especialmente em manuscritos."
+                )
+            elif family == "qwen":
+                if thinking_on:
+                    tone = "warn"
+                    text = (
+                        "Aviso: no Qwen3.5, o Modo de Raciocínio pode consumir muitos tokens e cortar "
+                        "páginas longas. Recomenda-se desmarcá-lo neste modelo ou usar o NuExtract3."
+                    )
+                else:
+                    tone = "info"
+                    text = (
+                        "Qwen3.5 selecionado (Modo de Raciocínio desmarcado automaticamente). "
+                        "Funciona bem em textos diretos; para manuscritos e Thinking Mode, prefira o NuExtract3."
+                    )
+            else:
+                text = (
+                    "Dica: NuExtract3 é recomendado para Transcrição com IA (e Thinking Mode); "
+                    "Qwen3.5-4B é recomendado para OCR. Qualquer modelo pode ser usado em ambas."
+                )
+        else:  # ocr
+            if family == "qwen":
+                if thinking_on:
+                    tone = "warn"
+                    text = (
+                        "Aviso: no Qwen3.5, recomenda-se manter o Modo de Raciocínio desmarcado para "
+                        "OCR mais ágil e completo. Para Thinking Mode, prefira o NuExtract3."
+                    )
+                else:
+                    tone = "ok"
+                    text = (
+                        "Recomendado para OCR Inteligente: o Qwen3.5 é ágil e preciso na leitura "
+                        "de blocos, carimbos e trechos degradados."
+                    )
+            elif family == "nuextract":
+                tone = "info"
+                text = (
+                    "Compatível com OCR. Dica: o Qwen3.5-4B é recomendado para OCR, enquanto o "
+                    "NuExtract3 se destaca na Transcrição com IA e no Thinking Mode."
+                )
+            else:
+                text = (
+                    "Dica: Qwen3.5-4B é recomendado para OCR e NuExtract3 para Transcrição com IA "
+                    "(Thinking Mode). Qualquer modelo pode ser usado em ambas."
+                )
+
+        self.lbl_model_hint.setText(text)
+        self.lbl_model_hint.setProperty("hintTone", tone)
+        self.lbl_model_hint.style().unpolish(self.lbl_model_hint)
+        self.lbl_model_hint.style().polish(self.lbl_model_hint)
 
     def _on_vlm_model_changed(self, index: int) -> None:
         model_rel = self.combo_model.currentData() or ""
@@ -478,6 +607,17 @@ class BaseToolOptionsWidget(QWidget):
             settings.selected_model_path = str(model_rel)
             settings.vlm_model_variant = get_model_display_name(model_rel)
             settings.save()
+        if getattr(self, "_vlm_tool_context", "ocr") == "local-ai" and hasattr(self, "chk_thinking"):
+            family = self._classify_vlm_family(str(model_rel or self.combo_model.currentText() or ""))
+            if family == "qwen":
+                self.chk_thinking.blockSignals(True)
+                self.chk_thinking.setChecked(False)
+                self.chk_thinking.blockSignals(False)
+            elif family == "nuextract":
+                self.chk_thinking.blockSignals(True)
+                self.chk_thinking.setChecked(bool(getattr(settings, "thinking_mode_default", True)))
+                self.chk_thinking.blockSignals(False)
+        self._update_vlm_model_hint()
 
     def _sync_vlm_model_combo(self) -> None:
         """Sincroniza o seletor de modelo VLM local com a pasta models/ e settings."""
@@ -508,6 +648,7 @@ class BaseToolOptionsWidget(QWidget):
             self.combo_model.setCurrentIndex(selected_idx)
         finally:
             self.combo_model.blockSignals(False)
+        self._update_vlm_model_hint()
 
     def _init_page_selector(
         self,
@@ -581,7 +722,7 @@ class BaseToolOptionsWidget(QWidget):
         self.btn_browse_output = QPushButton("")
         self.btn_browse_output.setObjectName("BtnBrowseOutput")
         self.btn_browse_output.setProperty("class", "btn-icon-folder")
-        self.btn_browse_output.setIcon(IconProvider.get_icon("folder-open", color="#3d5a80", size=16))
+        self.btn_browse_output.setIcon(IconProvider.get_icon("folder-open", color=get_token("@text-secondary@"), size=16))
         self.btn_browse_output.setIconSize(QSize(16, 16))
         self.btn_browse_output.setFixedSize(36, 36)
         self.btn_browse_output.setCursor(Qt.PointingHandCursor)
@@ -656,7 +797,12 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         local_layout = QVBoxLayout(self.ocr_local_box)
         local_layout.setContentsMargins(0, 0, 0, 0)
         local_layout.setSpacing(6)
-        self._init_vlm_model_and_status(local_layout, include_fallback_note=True, default_thinking=False)
+        self._init_vlm_model_and_status(
+            local_layout,
+            include_fallback_note=True,
+            default_thinking=False,
+            tool_context="ocr",
+        )
         layout.addWidget(self.ocr_local_box)
 
         # Container API Externa: Provedor + Modelo
@@ -694,7 +840,24 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         self.seg_mode = SegmentedButtonGroup(
             [("Híbrido (IA)", "hybrid"), ("Rápido", "fast"), ("Precisão", "accurate")],
             active_key="hybrid",
-            parent=self
+            parent=self,
+            tooltips={
+                "hybrid": (
+                    "Híbrido (Tesseract + IA Visual / VLM) — Recomendado.\n"
+                    "Lê rapidamente textos impressos com o Tesseract 5 e aciona o modelo de IA "
+                    "apenas em trechos difíceis, manuscritos, carimbos ou áreas degradadas."
+                ),
+                "fast": (
+                    "Rápido (Somente Tesseract 5 — sem IA).\n"
+                    "Máxima velocidade e baixo uso de memória RAM. Ideal para documentos digitados "
+                    "ou digitalizações nítidas, sem trechos manuscritos."
+                ),
+                "accurate": (
+                    "Precisão (IA Visual / VLM prioritária).\n"
+                    "Direciona mais regiões da página para leitura pela IA visual. "
+                    "Oferece maior fidelidade em scans degradados ou manuscritos, porém é mais lento."
+                ),
+            },
         )
         layout.addWidget(self.seg_mode)
         self.seg_mode.selection_changed.connect(self._on_mode_changed)
@@ -756,11 +919,17 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         adv_layout.addWidget(self.combo_accel)
 
         self.ocr_advanced_box.setVisible(False)
-        self.btn_ocr_advanced.toggled.connect(self.ocr_advanced_box.setVisible)
+        self.btn_ocr_advanced.toggled.connect(self._on_ocr_advanced_toggled)
         layout.addWidget(self.ocr_advanced_box)
 
         # 5. Seletor de Destino
         self._init_output_selector(layout, ".pdf", "Arquivo PDF (*.pdf)", "_pesquisavel")
+
+    def _on_ocr_advanced_toggled(self, checked: bool) -> None:
+        self.ocr_advanced_box.setVisible(bool(checked))
+        self.btn_ocr_advanced.setText(
+            "▾ Opções Avançadas (OCR / PDF/A)" if checked else "▸ Opções Avançadas (OCR / PDF/A)"
+        )
 
     def _on_ocr_engine_toggled(self) -> None:
         is_locked = bool(getattr(settings, "strict_offline_lock", True))
@@ -804,10 +973,10 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         if hasattr(self, "chk_thinking"):
             self.chk_thinking.setEnabled(not is_fast)
 
-    def get_options(self) -> Dict[str, Any]:
+    def get_options(self) -> dict[str, Any]:
         mode_val = self.seg_mode.get_active() or "hybrid"
         lang_val = self.combo_lang.currentData() or ("eng" if self.combo_lang.currentIndex() == 1 else "por")
-        if hasattr(self, "combo_accel") and self.combo_accel.isVisible():
+        if hasattr(self, "combo_accel"):
             accel_val = self.combo_accel.currentData() or ("cpu" if self.combo_accel.currentIndex() == 1 else ("gpu" if self.combo_accel.currentIndex() == 2 else "auto"))
         else:
             accel_val = (getattr(settings, "vlm_acceleration", "auto") or "auto").strip().lower()
@@ -873,20 +1042,30 @@ class OCROptionsWidget(BaseToolOptionsWidget):
         self.chk_blank.setChecked(bool(getattr(settings, "remove_blank_pages_default", False)))
         self.chk_pdfa.setChecked(True)
         self.chk_export_md.setChecked(False)
+        if hasattr(self, "txt_ocr_api_key"):
+            self.txt_ocr_api_key.clear()
         self.output_path_edit.clear()
         self._on_mode_changed("hybrid")
 
 
 # 2. AuditNER
 class NEROptionsWidget(BaseToolOptionsWidget):
-    """Opções de extração de entidades processuais e fiscais."""
+    """Opções de extração, revisão interativa, tarjamento manual e exportação do AuditNER."""
+
+    manual_mode_toggled = Signal(bool)
+    undo_requested = Signal()
+    entity_focus_requested = Signal(str)
+    entity_remove_requested = Signal(str)
+    export_redacted_pdf_requested = Signal(str)
+    export_excel_requested = Signal(str)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
 
-        layout.addWidget(QLabel("<b>Entidades a Mapear:</b>"))
+        layout.addWidget(QLabel("<b>Entidades a Mapear (Etapa 1):</b>"))
         self.chk_cpf = QCheckBox("CPFs (Padrão Receita Federal)")
         self.chk_cpf.setChecked(True)
         layout.addWidget(self.chk_cpf)
@@ -911,23 +1090,170 @@ class NEROptionsWidget(BaseToolOptionsWidget):
         self.chk_lgpd_extra.setChecked(False)
         layout.addWidget(self.chk_lgpd_extra)
 
-        layout.addWidget(QLabel("<b>Validação e Saída:</b>"))
-        self.chk_strict_mod11 = QCheckBox("Exigir dígito verificador Módulo 11 estrito")
+        self.chk_strict_mod11 = QCheckBox("Validar CPFs e CNPJs na regra da Receita (ignorar simulados/erros de OCR)")
         self.chk_strict_mod11.setToolTip(
-            "Quando desmarcado, também destaca CPFs/CNPJs simulados ou com erro de dígito no OCR."
+            "Desmarcado (padrão recomendado para LGPD): inclui também CPFs/CNPJs simulados ou com erro de leitura "
+            "do OCR, evitando que dados sensíveis fiquem sem tarja.\n\n"
+            "Marcado: aplica a validação matemática oficial dos dígitos verificadores da Receita Federal (Módulo 11) "
+            "e ignora sequências inválidas ou fictícias."
         )
         self.chk_strict_mod11.setChecked(False)
         layout.addWidget(self.chk_strict_mod11)
 
-        self.chk_export_xlsx = QCheckBox("Exportar relatório de entidades em Excel (.xlsx)")
-        self.chk_export_xlsx.setChecked(False)
-        layout.addWidget(self.chk_export_xlsx)
+        # Revisão Interativa e Tarjamento Manual
+        layout.addWidget(QLabel("<b>Revisão e Tarjamento Manual:</b>"))
+        review_btn_row = QHBoxLayout()
+        review_btn_row.setContentsMargins(0, 0, 0, 0)
+        review_btn_row.setSpacing(6)
 
-        self.chk_redact_pdf = QCheckBox("Gerar cópia do PDF com Tarjamento Digital LGPD")
-        self.chk_redact_pdf.setChecked(False)
-        layout.addWidget(self.chk_redact_pdf)
+        self.btn_manual_redact = QPushButton("Desenhar Tarja Manual")
+        self.btn_manual_redact.setObjectName("BtnManualRedact")
+        self.btn_manual_redact.setCheckable(True)
+        self.btn_manual_redact.setCursor(Qt.PointingHandCursor)
+        self.btn_manual_redact.setToolTip(
+            "Ativa o desenho livre de retângulos de tarjamento diretamente sobre a folha (inclusive em imagens/escaneados)."
+        )
+        self.btn_manual_redact.toggled.connect(self.manual_mode_toggled.emit)
+        review_btn_row.addWidget(self.btn_manual_redact, stretch=1)
 
-    def get_options(self) -> Dict[str, Any]:
+        self.btn_undo_redact = QPushButton("Desfazer")
+        self.btn_undo_redact.setObjectName("BtnUndoRedact")
+        self.btn_undo_redact.setCursor(Qt.PointingHandCursor)
+        self.btn_undo_redact.setToolTip("Desfazer última alteração na revisão (Ctrl+Z)")
+        self.btn_undo_redact.setEnabled(False)
+        self.btn_undo_redact.clicked.connect(self.undo_requested.emit)
+        review_btn_row.addWidget(self.btn_undo_redact)
+        layout.addLayout(review_btn_row)
+
+        self.lbl_review_summary = QLabel("Nenhuma marcação nesta folha • 0 no documento")
+        self.lbl_review_summary.setProperty("class", "ToolCardDesc")
+        self.lbl_review_summary.setWordWrap(True)
+        layout.addWidget(self.lbl_review_summary)
+
+        self.list_page_entities = QListWidget(self)
+        self.list_page_entities.setObjectName("NerEntitiesList")
+        self.list_page_entities.setMaximumHeight(165)
+        self.list_page_entities.setMinimumHeight(64)
+        self.list_page_entities.itemClicked.connect(self._on_entity_item_clicked)
+        layout.addWidget(self.list_page_entities)
+
+        # Etapa 2: Exportação pós-revisão
+        layout.addWidget(QLabel("<b>Exportar Após Revisão (Etapa 2):</b>"))
+        self._init_output_selector(
+            layout,
+            ".pdf",
+            "Arquivo PDF (*.pdf)",
+            "_tarjado_lgpd",
+            label_text="<b>Local de Salvamento (Saída):</b>",
+        )
+
+        export_row = QVBoxLayout()
+        export_row.setContentsMargins(0, 2, 0, 0)
+        export_row.setSpacing(6)
+
+        self.btn_generate_redacted_pdf = QPushButton("Gerar PDF Tarjado (LGPD)")
+        self.btn_generate_redacted_pdf.setObjectName("BtnGenerateRedactedPdf")
+        self.btn_generate_redacted_pdf.setProperty("class", "btn-apply-config")
+        self.btn_generate_redacted_pdf.setCursor(Qt.PointingHandCursor)
+        self.btn_generate_redacted_pdf.setMinimumHeight(34)
+        self.btn_generate_redacted_pdf.setEnabled(False)
+        self.btn_generate_redacted_pdf.clicked.connect(
+            lambda: self.export_redacted_pdf_requested.emit(self.output_path_edit.text().strip())
+        )
+        export_row.addWidget(self.btn_generate_redacted_pdf)
+
+        self.btn_export_excel = QPushButton("Exportar Relatório Excel (.xlsx)")
+        self.btn_export_excel.setObjectName("BtnExportNerExcel")
+        self.btn_export_excel.setProperty("class", "BtnDropzoneSecondary")
+        self.btn_export_excel.setCursor(Qt.PointingHandCursor)
+        self.btn_export_excel.setMinimumHeight(32)
+        self.btn_export_excel.setEnabled(False)
+        self.btn_export_excel.clicked.connect(
+            lambda: self.export_excel_requested.emit(self.output_path_edit.text().strip())
+        )
+        export_row.addWidget(self.btn_export_excel)
+
+        layout.addLayout(export_row)
+
+    def _on_entity_item_clicked(self, item: QListWidgetItem) -> None:
+        entity_id = item.data(Qt.UserRole)
+        if entity_id:
+            self.entity_focus_requested.emit(str(entity_id))
+
+    def set_manual_mode_checked(self, enabled: bool) -> None:
+        self.btn_manual_redact.blockSignals(True)
+        self.btn_manual_redact.setChecked(bool(enabled))
+        self.btn_manual_redact.blockSignals(False)
+
+    def update_review_state(
+        self,
+        page_entities: list[Any],
+        total_doc_count: int,
+        can_undo: bool = False,
+        selected_id: Optional[str] = None,
+    ) -> None:
+        """Atualiza resumo, lista rápida dos blocos da página atual e botões de exportação."""
+        page_count_ents = len(page_entities)
+        if page_count_ents == 0:
+            page_txt = "Nenhuma marcação nesta folha"
+        elif page_count_ents == 1:
+            page_txt = "1 marcação nesta folha"
+        else:
+            page_txt = f"{page_count_ents} marcações nesta folha"
+        self.lbl_review_summary.setText(f"{page_txt} • {total_doc_count} no documento")
+        self.btn_undo_redact.setEnabled(bool(can_undo))
+        has_any = total_doc_count > 0
+        self.btn_generate_redacted_pdf.setEnabled(has_any)
+        self.btn_export_excel.setEnabled(has_any)
+
+        self.list_page_entities.blockSignals(True)
+        self.list_page_entities.clear()
+        for ent in page_entities:
+            eid = str(getattr(ent, "entity_id", "") or "")
+            etype = str(getattr(ent, "entity_type", "") or "").strip().upper()
+            is_manual = bool(getattr(ent, "is_manual", False)) or etype == "TARJA_MANUAL"
+            raw_or_norm = str(getattr(ent, "normalized_value", "") or getattr(ent, "raw_value", "") or "")
+            if is_manual:
+                display_val = "Tarja Manual"
+                type_badge = "MANUAL"
+            elif etype in PII_ENTITY_TYPES:
+                display_val = mask_pii_value(etype, raw_or_norm)
+                type_badge = etype
+            else:
+                display_val = raw_or_norm
+                type_badge = etype
+            if len(display_val) > 26:
+                display_val = display_val[:23] + "..."
+
+            item = QListWidgetItem(self.list_page_entities)
+            item.setData(Qt.UserRole, eid)
+            item.setSizeHint(QSize(0, 28))
+
+            row_w = QWidget(self.list_page_entities)
+            row_l = QHBoxLayout(row_w)
+            row_l.setContentsMargins(6, 2, 4, 2)
+            row_l.setSpacing(6)
+
+            lbl = QLabel(f"[{type_badge}] {display_val}", row_w)
+            lbl.setTextFormat(Qt.TextFormat.PlainText)
+            lbl.setProperty("class", "NerEntityRowLabel")
+            row_l.addWidget(lbl, stretch=1)
+
+            btn_del = QPushButton("×", row_w)
+            btn_del.setProperty("class", "BtnEntityRowRemove")
+            btn_del.setFixedSize(20, 20)
+            btn_del.setCursor(Qt.PointingHandCursor)
+            btn_del.setToolTip("Remover este bloco")
+            btn_del.clicked.connect(lambda _chk=False, target_id=eid: self.entity_remove_requested.emit(target_id))
+            row_l.addWidget(btn_del)
+
+            self.list_page_entities.addItem(item)
+            self.list_page_entities.setItemWidget(item, row_w)
+            if selected_id and eid == selected_id:
+                self.list_page_entities.setCurrentItem(item)
+        self.list_page_entities.blockSignals(False)
+
+    def get_options(self) -> dict[str, Any]:
         return {
             "scan_cpf": self.chk_cpf.isChecked(),
             "scan_cnpj": self.chk_cnpj.isChecked(),
@@ -936,8 +1262,9 @@ class NEROptionsWidget(BaseToolOptionsWidget):
             "scan_processo": self.chk_processo.isChecked(),
             "scan_lgpd_extra": self.chk_lgpd_extra.isChecked(),
             "strict_mod11": self.chk_strict_mod11.isChecked(),
-            "export_xlsx": self.chk_export_xlsx.isChecked(),
-            "redact_pdf": self.chk_redact_pdf.isChecked(),
+            "export_xlsx": False,
+            "redact_pdf": False,
+            "output_path": self.output_path_edit.text().strip(),
         }
 
     def reset_options(self) -> None:
@@ -948,8 +1275,8 @@ class NEROptionsWidget(BaseToolOptionsWidget):
         self.chk_processo.setChecked(False)
         self.chk_lgpd_extra.setChecked(False)
         self.chk_strict_mod11.setChecked(False)
-        self.chk_export_xlsx.setChecked(False)
-        self.chk_redact_pdf.setChecked(False)
+        self.set_manual_mode_checked(False)
+        self.output_path_edit.clear()
 
 
 # 4. IA (Local e API Externa)
@@ -992,7 +1319,12 @@ class AIOptionsWidget(BaseToolOptionsWidget):
         local_layout = QVBoxLayout(self.local_box)
         local_layout.setContentsMargins(0, 0, 0, 0)
         local_layout.setSpacing(6)
-        self._init_vlm_model_and_status(local_layout, include_fallback_note=False, default_thinking=True)
+        self._init_vlm_model_and_status(
+            local_layout,
+            include_fallback_note=False,
+            default_thinking=bool(getattr(settings, "thinking_mode_default", True)),
+            tool_context="local-ai",
+        )
         layout.addWidget(self.local_box)
 
         # Container 2: API Externa (Provedores Gemini, GPT, Claude)
@@ -1095,7 +1427,7 @@ class AIOptionsWidget(BaseToolOptionsWidget):
             getattr(self, "txt_tool_api_key", None),
         )
 
-    def get_options(self) -> Dict[str, Any]:
+    def get_options(self) -> dict[str, Any]:
         active_codes = [c for c, chk in self.rule_checkboxes.items() if chk.isChecked()]
         scope_val = self.combo_page_scope.currentData() or "all"
         model_val = self.combo_model.currentData() or settings.selected_model_path
@@ -1142,6 +1474,7 @@ class AIOptionsWidget(BaseToolOptionsWidget):
         self._on_vlm_model_changed(0)
         if hasattr(self, "chk_thinking"):
             self.chk_thinking.setChecked(False)
+        self._update_vlm_model_hint()
         self.combo_page_scope.setCurrentIndex(0)
         self.pages_input.clear()
         if hasattr(self, "combo_lang"):

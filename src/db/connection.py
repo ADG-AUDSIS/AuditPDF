@@ -18,30 +18,33 @@
 Gerenciamento de conexões com o banco SQLite local em modo WAL de alta performance.
 AuditPDF - CGM-Rio.
 """
+import logging
 import sqlite3
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Generator
-from contextlib import contextmanager
 
 from src.config.constants import DB_PATH
+
+logger = logging.getLogger("AuditPDF.DB")
 
 _thread_local = threading.local()
 _schema_lock = threading.Lock()
 _conn_lock = threading.Lock()
-_all_connections: set[sqlite3.Connection] = set()
+_all_connections: dict[sqlite3.Connection, int] = {}
 _initialized_db_paths = set()
 
 def configure_pragmas(conn: sqlite3.Connection) -> None:
     """Configura PRAGMAs de alto rendimento para concorrência e integridade sem locks."""
     cache_kb = -32000 if threading.current_thread() is threading.main_thread() else -4000
     cursor = conn.cursor()
+    cursor.execute("PRAGMA busy_timeout = 30000;")  # Define timeout antes do journal_mode WAL
     cursor.execute("PRAGMA journal_mode = WAL;")
     cursor.execute("PRAGMA synchronous = NORMAL;")
     cursor.execute("PRAGMA foreign_keys = ON;")
     cursor.execute("PRAGMA temp_store = MEMORY;")
     cursor.execute(f"PRAGMA cache_size = {cache_kb};")
-    cursor.execute("PRAGMA busy_timeout = 30000;") # 30 segundos antes de timeout
     cursor.close()
 
 def _ensure_schema_initialized(conn: sqlite3.Connection, db_path_str: str, force: bool = False) -> None:
@@ -87,7 +90,7 @@ def get_connection() -> sqlite3.Connection:
                 pass
             raise
         with _conn_lock:
-            _all_connections.add(conn)
+            _all_connections[conn] = threading.get_ident()
         _thread_local.connection = conn
         _thread_local.db_path = db_str
         _thread_local.tx_depth = 0
@@ -118,7 +121,10 @@ def get_db_cursor() -> Generator[sqlite3.Cursor, None, None]:
             except Exception:
                 pass
         else:
-            conn.rollback()
+            try:
+                conn.rollback()
+            except Exception:
+                pass
         raise
     finally:
         _thread_local.tx_depth = depth
@@ -130,26 +136,37 @@ def close_connection() -> None:
     conn = getattr(_thread_local, "connection", None)
     if conn is not None:
         with _conn_lock:
-            _all_connections.discard(conn)
+            _all_connections.pop(conn, None)
         try:
             conn.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(f"Falha ao fechar conexão SQLite da thread: {exc}")
         _thread_local.connection = None
         _thread_local.db_path = None
         _thread_local.tx_depth = 0
 
 
 def close_all_connections() -> None:
-    """Encerra todas as conexões SQLite rastreadas (ex.: ao encerrar a aplicação)."""
+    """Encerra conexões SQLite da thread atual e descarta referências órfãs de threads já finalizadas."""
+    cur_tid = threading.get_ident()
+    alive_tids = {t.ident for t in threading.enumerate() if t.ident is not None}
     with _conn_lock:
-        conns = list(_all_connections)
-        _all_connections.clear()
-    for conn in conns:
+        items = list(_all_connections.items())
+        for conn, tid in items:
+            if tid == cur_tid or tid not in alive_tids:
+                _all_connections.pop(conn, None)
+
+    for conn, tid in items:
+        if tid != cur_tid:
+            if tid not in alive_tids:
+                logger.debug("Descartada referência órfã de conexão SQLite da thread encerrada %s.", tid)
+            else:
+                logger.debug("Conexão SQLite pertencente à thread %s mantida para fechamento na própria thread.", tid)
+            continue
         try:
             conn.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(f"Falha ao fechar conexão SQLite: {exc}")
     _thread_local.connection = None
     _thread_local.db_path = None
     _thread_local.tx_depth = 0

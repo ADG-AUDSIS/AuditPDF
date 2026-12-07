@@ -20,8 +20,8 @@ Garante processamento streaming para processos de 100 a 5.000 páginas (SAD v1.0
 AuditPDF - CGM-Rio.
 """
 import logging
-from typing import Generator, List, Optional
 from dataclasses import dataclass
+from typing import Generator, Optional
 
 from src.config.constants import BATCH_SIZE
 from src.core.memory_governor import MemoryGovernor
@@ -34,7 +34,7 @@ class PageChunk:
     total_chunks: int
     start_page: int         # 1-based (ex: 1)
     end_page: int           # 1-based (ex: 50)
-    page_indices: List[int] # 0-based para o motor PyMuPDF
+    page_indices: list[int] # 0-based para o motor PyMuPDF
 
 class ChunkStreamer:
     """Divide a lista de páginas de um processo em lotes sequenciais de 50 páginas."""
@@ -43,7 +43,7 @@ class ChunkStreamer:
     def get_chunks(
         total_pages: int,
         batch_size: int = BATCH_SIZE,
-        selected_pages: Optional[List[int]] = None, # 1-based se fornecido
+        selected_pages: Optional[list[int]] = None, # 1-based se fornecido
     ) -> Generator[PageChunk, None, None]:
         """
         Gera lotes sequenciais PageChunk.

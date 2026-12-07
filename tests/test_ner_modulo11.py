@@ -19,9 +19,11 @@ Testes unitários para o validador do algoritmo Módulo 11 da Receita Federal (A
 resolução de bounding boxes múltiplos, entidades LGPD e tarjamento digital.
 Garante precisão matemática estrita (SAD v1.0 / RF08).
 """
-import pymupdf as fitz
 import openpyxl
+import pymupdf as fitz
+
 from src.engines.audit_ner import AuditNER
+
 
 class TestNERModulo11:
     """Validação matemática de CPFs e CNPJs."""
@@ -105,7 +107,9 @@ class TestNERModulo11:
         assert redacted_pdf.is_file()
         with fitz.open(str(redacted_pdf)) as r_doc:
             r_text = r_doc[0].get_text()
+            # CPF parcial (CGU/Transparência): 3 primeiros e 2 últimos dígitos ocultos; 6 centrais preservados
             assert "123.456.789-00" not in r_text
+            assert "456.789" in r_text
             assert "maria@rio.rj.gov.br" not in r_text
 
     def test_glued_tokens_and_context_anchored_pessoa_lgpd(self, tmp_path):
@@ -132,9 +136,9 @@ class TestNERModulo11:
 
     def test_save_pages_metadata_and_ner_entities_executemany(self, tmp_path):
         """Valida gravação em lote via executemany de metadados de páginas e entidades ner_entities."""
-        from src.db.schema import initialize_database
         from src.db.connection import get_db_cursor
-        from src.db.repository import create_session, save_pages_metadata, save_ner_entities
+        from src.db.repository import create_session, save_ner_entities, save_pages_metadata
+        from src.db.schema import initialize_database
         from src.engines.audit_ner import NEREntity
 
         initialize_database()
@@ -159,9 +163,121 @@ class TestNERModulo11:
                 (sid,),
             )
             rows = cur.fetchall()
-        # PII é mascarado por padrão no SQLite (LGPD); entidades contábeis permanecem íntegras
+        # PII é mascarado por padrão no SQLite (LGPD); CPF usa padrão ***.456.789-**
         assert [(r["entity_type"], r["normalized_value"]) for r in rows] == [
-            ("CPF", "123.***.***-09"),
+            ("CPF", "***.456.789-**"),
             ("VALOR_BRL", "R$ 500,00"),
         ]
-        assert rows[0]["raw_value"] == "123.***.***-09"
+        assert rows[0]["raw_value"] == "***.456.789-**"
+
+
+def test_auditner_ocr_fallback_uses_settings_ocr_language_and_atomic_replace(tmp_path, monkeypatch):
+    """AuditNER usa settings.ocr_language no OCR de fallback e replace_file_atomic no tarjamento."""
+    import pymupdf as fitz
+
+    from src.config.settings import settings
+    from src.engines.audit_ner import AuditNER, NEREntity
+
+    orig_lang = settings.ocr_language
+    seen_langs = []
+
+    def fake_extract(rgb, lang="por"):
+        seen_langs.append(lang)
+        return []
+
+    monkeypatch.setattr("src.engines.ocr.tesseract_layout.extract_tesseract_layout", fake_extract)
+    doc = fitz.open()
+    page = doc.new_page(width=400, height=600)
+    try:
+        settings.ocr_language = "eng"
+        AuditNER._extract_ocr_text_and_words(page, dpi=150)
+        assert seen_langs == ["eng"]
+    finally:
+        settings.ocr_language = orig_lang
+        doc.close()
+
+    # Valida tarjamento usando replace_file_atomic sem arquivos temporários sobrando
+    in_pdf = tmp_path / "ner_in.pdf"
+    out_pdf = tmp_path / "ner_redacted.pdf"
+    d2 = fitz.open()
+    p2 = d2.new_page(width=400, height=600)
+    p2.insert_text((40, 80), "CPF: 123.456.789-09")
+    d2.save(str(in_pdf))
+    d2.close()
+
+    ent = NEREntity(
+        entity_type="CPF",
+        raw_value="123.456.789-09",
+        normalized_value="12345678909",
+        page_number=1,
+        bbox=(40.0, 68.0, 180.0, 90.0),
+        is_valid_mod11=True,
+    )
+    res_path = AuditNER.apply_redactions_to_pdf(str(in_pdf), str(out_pdf), [ent])
+    assert res_path == str(out_pdf)
+    assert out_pdf.is_file()
+    assert not list(tmp_path.glob(".tmp_redact_*"))
+
+
+def test_partial_cpf_redaction_native_formatted_and_unformatted(tmp_path):
+    """Garante que o tarjamento parcial do CPF oculta os 3 primeiros e 2 últimos dígitos mantendo os 6 centrais."""
+    in_pdf = tmp_path / "cpf_parcial_nativo.pdf"
+    out_pdf = tmp_path / "cpf_parcial_out.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((50, 100), "Titular A: 123.456.789-09")
+    page.insert_text((50, 140), "Titular B: 98765432100")
+    doc.save(str(in_pdf))
+    doc.close()
+
+    ents = AuditNER.scan_document(str(in_pdf), allowed_types={"CPF"}, strict_mod11=False)
+    assert len(ents) == 2
+
+    AuditNER.apply_redactions_to_pdf(str(in_pdf), str(out_pdf), ents, partial_cpf=True)
+    with fitz.open(str(out_pdf)) as r_doc:
+        txt = r_doc[0].get_text()
+        assert "123.456.789-09" not in txt
+        assert "98765432100" not in txt
+        assert "456.789" in txt
+        assert "654321" in txt
+
+
+def test_tarja_manual_excel_and_pdf_redaction(tmp_path):
+    """Tarja manual é aplicada no PDF e exportada no Excel como TARJA_MANUAL sem vazar PII bruto."""
+    from src.engines.audit_ner import NEREntity
+
+    in_pdf = tmp_path / "manual_in.pdf"
+    out_pdf = tmp_path / "manual_out.pdf"
+    out_xlsx = tmp_path / "manual_out.xlsx"
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((50, 100), "Dado confidencial secreto XYZ")
+    page.insert_text((50, 140), "Texto público mantido")
+    doc.save(str(in_pdf))
+    doc.close()
+
+    manual_ent = NEREntity(
+        entity_type="TARJA_MANUAL",
+        raw_value="Dado confidencial secreto XYZ",
+        normalized_value="Região tarjada manualmente",
+        is_valid_mod11=True,
+        page_number=1,
+        bbox=(45.0, 85.0, 260.0, 110.0),
+        is_manual=True,
+    )
+    AuditNER.apply_redactions_to_pdf(
+        str(in_pdf), str(out_pdf), [manual_ent], redact_types={"TARJA_MANUAL"}
+    )
+    with fitz.open(str(out_pdf)) as r_doc:
+        txt = r_doc[0].get_text()
+        assert "secreto XYZ" not in txt
+        assert "Texto público mantido" in txt
+
+    AuditNER.export_entities_to_excel([manual_ent], str(out_xlsx))
+    wb = openpyxl.load_workbook(str(out_xlsx))
+    ws = wb.active
+    assert ws.cell(row=2, column=2).value == "TARJA_MANUAL"
+    assert ws.cell(row=2, column=3).value == "Região tarjada manualmente"
+    assert ws.cell(row=2, column=4).value == "Região tarjada manualmente"
+    assert "secreto XYZ" not in str(ws.cell(row=2, column=3).value)
+    wb.close()

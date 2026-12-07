@@ -19,12 +19,12 @@ Utilitário de Escrita Atômica Resiliente a Falhas de Energia e Desligamentos A
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 Garante flush + fsync em arquivo temporário antes de os.replace atômico.
 """
-import os
 import json
-import time
-import threading
-import uuid
 import logging
+import os
+import threading
+import time
+import uuid
 import zlib
 from pathlib import Path
 from typing import Any
@@ -85,3 +85,22 @@ def write_json_atomic(file_path: Path, data: Any, indent: int = 2) -> None:
     """Serializa objeto em JSON e grava atomicamente com indentação."""
     json_text = json.dumps(data, indent=indent, ensure_ascii=False)
     write_text_atomic(file_path, json_text, encoding="utf-8")
+
+
+def replace_file_atomic(tmp_path: Path, target_path: Path) -> None:
+    """Executa fsync no arquivo temporário e substituição atômica em target_path."""
+    src = Path(tmp_path)
+    dst = Path(target_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with open(src, "r+b") as f:
+        f.flush()
+        os.fsync(f.fileno())
+    with _get_path_lock(dst):
+        for attempt in range(5):
+            try:
+                os.replace(str(src), str(dst))
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.01 * (attempt + 1))

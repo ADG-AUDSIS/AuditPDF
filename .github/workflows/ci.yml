@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 AUDSIS-ADG-SUBAC-Controladoria Geral do Município | Prefeitura da Cidade do Rio de Janeiro
+
 name: CI — Testes Multiplataforma (Windows e Linux)
 
 on:
@@ -5,6 +8,9 @@ on:
     branches: ["main"]
   pull_request:
     branches: ["main"]
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -40,12 +46,15 @@ jobs:
           choco install tesseract --no-progress -y
           $tessData = "C:\Program Files\Tesseract-OCR\tessdata"
           New-Item -ItemType Directory -Path $tessData -Force | Out-Null
-          Invoke-WebRequest -Uri "https://github.com/tesseract-ocr/tessdata_fast/raw/main/por.traineddata" -OutFile (Join-Path $tessData "por.traineddata")
+          Invoke-WebRequest -Uri "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/por.traineddata" -OutFile (Join-Path $tessData "por.traineddata")
 
       - name: Instalar dependências Python
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]" jinja2 diskcache
+          python -m pip install -e ".[dev]"
+
+      - name: Verificação estática (Ruff)
+        run: python -m ruff check src tests main.py
 
       - name: Executar suíte rápida de testes
         env:

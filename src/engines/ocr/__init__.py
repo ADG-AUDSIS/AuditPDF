@@ -32,7 +32,6 @@ from src.engines.ocr.models import (
     VlmProtocol,
     VlmRegion,
 )
-from src.engines.ocr.pipeline import HybridOcrPipeline
 
 __all__ = [
     "OcrMode",
@@ -46,3 +45,11 @@ __all__ = [
     "VlmProtocol",
     "HybridOcrPipeline",
 ]
+
+
+def __getattr__(name: str):
+    if name == "HybridOcrPipeline":
+        from src.engines.ocr.pipeline import HybridOcrPipeline
+
+        return HybridOcrPipeline
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

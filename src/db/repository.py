@@ -18,13 +18,15 @@
 Repositório de acesso a dados (CRUD) e trilha de auditoria imutável (RNF06).
 AuditPDF - CGM-Rio.
 """
-from datetime import datetime, timezone
-from typing import List, Dict, Any, Optional, Sequence
+from datetime import UTC, datetime
+from typing import Any, Optional, Sequence
+
 from src.db.connection import get_db_cursor
+
 
 def utc_now_iso() -> str:
     """Retorna timestamp UTC no padrão ISO-8601."""
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 # --- Sessões e Páginas ---
 
@@ -41,21 +43,21 @@ def create_session(file_path: str, original_hash: str, page_count: int, file_siz
         )
         return cursor.lastrowid # type: ignore
 
-def get_session(session_id: int) -> Optional[Dict[str, Any]]:
+def get_session(session_id: int) -> Optional[dict[str, Any]]:
     """Recupera detalhes de uma sessão por ID."""
     with get_db_cursor() as cursor:
         cursor.execute("SELECT * FROM sessions WHERE id = ?", (session_id,))
         row = cursor.fetchone()
         return dict(row) if row else None
 
-def get_recent_sessions(limit: int = 50) -> List[Dict[str, Any]]:
+def get_recent_sessions(limit: int = 50) -> list[dict[str, Any]]:
     """Consulta as sessões mais recentes da base de dados."""
     safe_limit = max(1, min(int(limit), 1000))
     with get_db_cursor() as cursor:
         cursor.execute("SELECT * FROM sessions ORDER BY id DESC LIMIT ?", (safe_limit,))
         return [dict(r) for r in cursor.fetchall()]
 
-def get_session_metrics() -> Dict[str, Any]:
+def get_session_metrics() -> dict[str, Any]:
     """Consulta contagem de sessões e somatório de páginas."""
     with get_db_cursor() as cursor:
         cursor.execute("SELECT COUNT(*), COALESCE(SUM(page_count), 0) FROM sessions")
@@ -67,7 +69,7 @@ def get_session_metrics() -> Dict[str, Any]:
             "total_pages": total_pages,
         }
 
-def save_pages_metadata(session_id: int, pages: List[Dict[str, Any]]) -> None:
+def save_pages_metadata(session_id: int, pages: list[dict[str, Any]]) -> None:
     """Persiste ou atualiza metadados estruturais das páginas preservando IDs e FKs vinculadas."""
     with get_db_cursor() as cursor:
         cursor.execute(
@@ -120,12 +122,13 @@ def save_pages_metadata(session_id: int, pages: List[Dict[str, Any]]) -> None:
             )
 
 
-def save_ner_entities(session_id: int, entities: List[Any], mask_pii: bool = True) -> None:
+def save_ner_entities(session_id: int, entities: list[Any], mask_pii: bool = True) -> None:
     """
     Persiste em lote (executemany) as entidades mapeadas pelo AuditNER vinculadas às páginas da sessão.
     Por padrão (mask_pii=True), aplica máscara LGPD em dados pessoais sensíveis antes de gravar no SQLite.
     """
     import math
+
     from src.utils.formatters import PII_ENTITY_TYPES, mask_pii_value
 
     with get_db_cursor() as cursor:
@@ -177,7 +180,7 @@ def save_ner_entities(session_id: int, entities: List[Any], mask_pii: bool = Tru
                 rows,
             )
 
-def get_session_pages(session_id: int) -> List[Dict[str, Any]]:
+def get_session_pages(session_id: int) -> list[dict[str, Any]]:
     """Retorna todas as páginas de uma sessão ordenadas."""
     with get_db_cursor() as cursor:
         cursor.execute("SELECT * FROM pages WHERE session_id = ? ORDER BY page_number ASC", (session_id,))
@@ -213,7 +216,8 @@ def record_audit_log(
     try:
         from src.engines.providers.api_provider import sanitize_error_message
     except Exception:
-        sanitize_error_message = lambda msg, secret="": str(msg or "")
+        def sanitize_error_message(msg, secret=""):
+            return str(msg or "")
 
     safe_details = sanitize_error_message(str(details or ""))
     safe_pages = max(0, int(pages_affected))
@@ -228,7 +232,7 @@ def record_audit_log(
             (job_id, action, file_name, file_hash, safe_pages, safe_duration, status, safe_details, utc_now_iso())
         )
 
-def get_recent_audit_logs(limit: int = 50) -> List[Dict[str, Any]]:
+def get_recent_audit_logs(limit: int = 50) -> list[dict[str, Any]]:
     """Consulta os registros mais recentes da trilha de auditoria."""
     safe_limit = max(1, min(int(limit), 1000))
     with get_db_cursor() as cursor:
@@ -237,7 +241,7 @@ def get_recent_audit_logs(limit: int = 50) -> List[Dict[str, Any]]:
 
 # --- Catálogo de Prompts e Regras ---
 
-def get_active_prompt_rules(builtin_only: bool = False) -> List[Dict[str, Any]]:
+def get_active_prompt_rules(builtin_only: bool = False) -> list[dict[str, Any]]:
     """Retorna as diretrizes de IA marcadas como ativas."""
     with get_db_cursor() as cursor:
         if builtin_only:
@@ -246,7 +250,7 @@ def get_active_prompt_rules(builtin_only: bool = False) -> List[Dict[str, Any]]:
             cursor.execute("SELECT * FROM prompt_rules WHERE is_active = 1 ORDER BY id ASC")
         return [dict(r) for r in cursor.fetchall()]
 
-def get_all_prompt_rules(builtin_only: bool = False) -> List[Dict[str, Any]]:
+def get_all_prompt_rules(builtin_only: bool = False) -> list[dict[str, Any]]:
     """Retorna as diretrizes cadastradas (por padrão todas; opcionalmente apenas as 8 oficiais)."""
     with get_db_cursor() as cursor:
         if builtin_only:
@@ -273,7 +277,7 @@ def compile_prompt_rules_text(
         allowed = set(active_rule_codes)
         rules = [r for r in get_all_prompt_rules(builtin_only=builtin_only) if r.get("code") in allowed]
 
-    lines: List[str] = []
+    lines: list[str] = []
     for r in rules:
         body = str(r.get("system_prompt") or r.get("description") or r.get("instruction") or "").strip()
         if not body:

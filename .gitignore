@@ -4,6 +4,10 @@ OCR-IA/
 Pack CGM/
 Stirling-PDF-3.1.0/
 docs/
+Qwen3-VL/
+Qwen3.5/
+Qwen3.5-4B/
+*.lnk
 
 # Modelos pesados de IA (GGUF, binários e checkpoints)
 models/**/*.gguf
@@ -43,8 +47,6 @@ parts/
 sdist/
 var/
 wheels/
-!resources/wheels/
-!resources/wheels/*.whl
 pip-wheel-metadata/
 *.egg-info/
 .installed.cfg

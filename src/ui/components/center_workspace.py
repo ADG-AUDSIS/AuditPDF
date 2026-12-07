@@ -19,11 +19,12 @@
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 Design System Institucional e Arquitetura Bento (100% Offline).
 """
+import html
 import logging
 from pathlib import Path
-from typing import List, Optional, Tuple, Union
+from typing import Optional, Union
 
-from PySide6.QtCore import Qt, Signal, QSize, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QFontMetrics, QImage, QPixmap
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -46,6 +47,7 @@ from src.ui.components.markdown_viewer import MarkdownDocumentViewer
 from src.ui.components.page_grid import PageGridWorkspace
 from src.ui.components.section_headline import SectionHeadline
 from src.ui.components.settings_workspace import SettingsWorkspace
+from src.ui.theme import PALETA, get_theme_tokens, get_token
 
 logger = logging.getLogger("AuditPDF.CenterWorkspace")
 
@@ -89,7 +91,7 @@ class DropzoneBox(QFrame):
 
         self.dropzone_icon_lbl = QLabel(icon_wrap)
         self.dropzone_icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon_color = "#aab9cf" if getattr(settings, "theme", "light") == "dark" else "#3d5a80"
+        icon_color = get_token("@summary-label@" if getattr(settings, "theme", "light") == "dark" else "@text-secondary@")
         self.dropzone_icon_lbl.setPixmap(IconProvider.get_pixmap("upload-arrow", color=icon_color, size=26))
         icon_layout.addWidget(self.dropzone_icon_lbl)
         layout.addWidget(icon_wrap, 0, Qt.AlignmentFlag.AlignCenter)
@@ -124,7 +126,7 @@ class DropzoneBox(QFrame):
         self.btn_select_files = QPushButton(" Selecionar Arquivos", actions_box)
         self.btn_select_files.setObjectName("BtnSelectFiles")
         self.btn_select_files.setProperty("class", "BtnDropzonePrimary")
-        self.btn_select_files.setIcon(IconProvider.get_icon("file-up", color="#293241", size=15))
+        self.btn_select_files.setIcon(IconProvider.get_icon("file-up", color=PALETA["grafite"], size=15))
         self.btn_select_files.setIconSize(QSize(15, 15))
         self.btn_select_files.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_select_files.clicked.connect(self._browse_file)
@@ -133,7 +135,7 @@ class DropzoneBox(QFrame):
         self.btn_select_folder = QPushButton(" Processar Pasta Inteira", actions_box)
         self.btn_select_folder.setObjectName("BtnSelectFolder")
         self.btn_select_folder.setProperty("class", "BtnDropzoneSecondary")
-        self.btn_select_folder.setIcon(IconProvider.get_icon("folder-plus", color="#3d5a80", size=15))
+        self.btn_select_folder.setIcon(IconProvider.get_icon("folder-plus", color=PALETA["azul"], size=15))
         self.btn_select_folder.setIconSize(QSize(15, 15))
         self.btn_select_folder.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_select_folder.clicked.connect(self._browse_folder)
@@ -339,6 +341,7 @@ class CenterWorkspace(QWidget):
         # Metadados do documento
         self.lbl_doc_title = QLabel("Nenhum arquivo carregado", self.viewer_toolbar)
         self.lbl_doc_title.setObjectName("DocTitle")
+        self.lbl_doc_title.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_doc_title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.lbl_doc_title.setFont(QFont("Barlow Semi Condensed", 11, QFont.Weight.Bold))
         tb_layout.addWidget(self.lbl_doc_title, stretch=1)
@@ -353,11 +356,11 @@ class CenterWorkspace(QWidget):
         self.badge_status.setProperty("class", "BadgeSuccess")
         tb_layout.addWidget(self.badge_status)
 
-        # Paginação (< e >)
+        fg_init = get_token("@text-primary@")
         self.btn_prev_page = QPushButton(self.viewer_toolbar)
         self.btn_prev_page.setProperty("class", "ViewerBtnIcon")
         self.btn_prev_page.setFixedSize(30, 30)
-        self.btn_prev_page.setIcon(IconProvider.get_icon("chevron-left", color="#293241", size=15))
+        self.btn_prev_page.setIcon(IconProvider.get_icon("chevron-left", color=fg_init, size=15))
         self.btn_prev_page.setIconSize(QSize(15, 15))
         self.btn_prev_page.setToolTip("Página Anterior")
         self.btn_prev_page.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -372,7 +375,7 @@ class CenterWorkspace(QWidget):
         self.btn_next_page = QPushButton(self.viewer_toolbar)
         self.btn_next_page.setProperty("class", "ViewerBtnIcon")
         self.btn_next_page.setFixedSize(30, 30)
-        self.btn_next_page.setIcon(IconProvider.get_icon("chevron-right", color="#293241", size=15))
+        self.btn_next_page.setIcon(IconProvider.get_icon("chevron-right", color=fg_init, size=15))
         self.btn_next_page.setIconSize(QSize(15, 15))
         self.btn_next_page.setToolTip("Próxima Página")
         self.btn_next_page.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -387,7 +390,7 @@ class CenterWorkspace(QWidget):
         self.btn_zoom_out = QPushButton(self.viewer_toolbar)
         self.btn_zoom_out.setProperty("class", "ViewerBtnIcon")
         self.btn_zoom_out.setFixedSize(30, 30)
-        self.btn_zoom_out.setIcon(IconProvider.get_icon("zoom-out", color="#293241", size=15))
+        self.btn_zoom_out.setIcon(IconProvider.get_icon("zoom-out", color=fg_init, size=15))
         self.btn_zoom_out.setIconSize(QSize(15, 15))
         self.btn_zoom_out.setToolTip("Diminuir Zoom (-)")
         self.btn_zoom_out.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -402,7 +405,7 @@ class CenterWorkspace(QWidget):
         self.btn_zoom_in = QPushButton(self.viewer_toolbar)
         self.btn_zoom_in.setProperty("class", "ViewerBtnIcon")
         self.btn_zoom_in.setFixedSize(30, 30)
-        self.btn_zoom_in.setIcon(IconProvider.get_icon("zoom-in", color="#293241", size=15))
+        self.btn_zoom_in.setIcon(IconProvider.get_icon("zoom-in", color=fg_init, size=15))
         self.btn_zoom_in.setIconSize(QSize(15, 15))
         self.btn_zoom_in.setToolTip("Aumentar Zoom (+)")
         self.btn_zoom_in.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -412,7 +415,7 @@ class CenterWorkspace(QWidget):
         self.btn_zoom_reset = QPushButton(self.viewer_toolbar)
         self.btn_zoom_reset.setProperty("class", "ViewerBtnIcon")
         self.btn_zoom_reset.setFixedSize(30, 30)
-        self.btn_zoom_reset.setIcon(IconProvider.get_icon("maximize-2", color="#293241", size=14))
+        self.btn_zoom_reset.setIcon(IconProvider.get_icon("maximize-2", color=fg_init, size=14))
         self.btn_zoom_reset.setIconSize(QSize(14, 14))
         self.btn_zoom_reset.setToolTip("Restaurar Zoom Padrão (100%)")
         self.btn_zoom_reset.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -426,7 +429,7 @@ class CenterWorkspace(QWidget):
         # Botão Ver Grid / Ver Folha A4
         self.btn_view_mode = QPushButton(" Ver Grid", self.viewer_toolbar)
         self.btn_view_mode.setObjectName("BtnViewMode")
-        self.btn_view_mode.setIcon(IconProvider.get_icon("grid", color="#3d5a80", size=15))
+        self.btn_view_mode.setIcon(IconProvider.get_icon("grid", color=get_token("@text-secondary@"), size=15))
         self.btn_view_mode.setIconSize(QSize(15, 15))
         self.btn_view_mode.setMinimumHeight(32)
         self.btn_view_mode.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -437,7 +440,7 @@ class CenterWorkspace(QWidget):
         self.btn_close_doc = QPushButton("", self.viewer_toolbar)
         self.btn_close_doc.setObjectName("BtnCloseDocument")
         self.btn_close_doc.setProperty("class", "ViewerBtnDanger")
-        self.btn_close_doc.setIcon(IconProvider.get_icon("x", color="#e53e3e", size=14))
+        self.btn_close_doc.setIcon(IconProvider.get_icon("x", color=get_token("@danger-icon@"), size=14))
         self.btn_close_doc.setIconSize(QSize(14, 14))
         self.btn_close_doc.setFixedSize(28, 28)
         self.btn_close_doc.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -476,10 +479,7 @@ class CenterWorkspace(QWidget):
         status_layout.setContentsMargins(14, 2, 14, 2)
         status_layout.setSpacing(10)
 
-        self.lbl_status_spec = QLabel(
-            "300 DPI • Dimensões: 210 x 297 mm (A4) • Camada de Texto: GlyphLessFont (render_mode=3)",
-            self.viewer_status_bar,
-        )
+        self.lbl_status_spec = QLabel("", self.viewer_status_bar)
         self.lbl_status_spec.setFont(QFont("Barlow Semi Condensed", 9))
         status_layout.addWidget(self.lbl_status_spec)
 
@@ -527,12 +527,10 @@ class CenterWorkspace(QWidget):
         self._update_pagination_buttons()
 
         self.btn_view_mode.setVisible(True)
-        self.lbl_status_spec.setText(
-            "300 DPI • Dimensões: 210 x 297 mm (A4) • Camada de Texto: GlyphLessFont (render_mode=3)"
-        )
+        self.lbl_status_spec.setText("")
         self.stage_content_stack.setCurrentIndex(0)  # Folha A4
         self.btn_view_mode.setText(" Ver Grid")
-        accent_color = "#aab9cf" if getattr(settings, "theme", "light") == "dark" else "#3d5a80"
+        accent_color = get_token("@text-secondary@")
         self.btn_view_mode.setIcon(IconProvider.get_icon("grid", color=accent_color, size=15))
         self._on_a4_zoom_changed(self.a4_viewer.get_zoom())
 
@@ -561,25 +559,67 @@ class CenterWorkspace(QWidget):
         self.stack.setCurrentIndex(1)  # ViewerStage
         QTimer.singleShot(0, self._update_elided_doc_title)
 
+    @staticmethod
+    def _format_page_spec(
+        page_size_pt: Optional[tuple[float, float]],
+        has_text_layer: bool,
+    ) -> str:
+        """Formata dimensões reais da folha em mm e estado real da camada de texto."""
+        parts: list[str] = []
+        if page_size_pt is not None and len(page_size_pt) == 2:
+            w_pt, h_pt = float(page_size_pt[0]), float(page_size_pt[1])
+            if w_pt > 0 and h_pt > 0:
+                w_mm = int(round(w_pt * 25.4 / 72.0))
+                h_mm = int(round(h_pt * 25.4 / 72.0))
+                std_formats = (
+                    ("A4", 210, 297),
+                    ("A3", 297, 420),
+                    ("A5", 148, 210),
+                    ("Letter", 216, 279),
+                    ("Ofício", 216, 356),
+                )
+                fmt_suffix = ""
+                for name, sw, sh in std_formats:
+                    if (abs(w_mm - sw) <= 3 and abs(h_mm - sh) <= 3) or (
+                        abs(w_mm - sh) <= 3 and abs(h_mm - sw) <= 3
+                    ):
+                        fmt_suffix = f" ({name})"
+                        break
+                parts.append(f"Dimensões: {w_mm} × {h_mm} mm{fmt_suffix}")
+        text_status = "Pesquisável" if has_text_layer else "Sem camada de texto"
+        parts.append(f"Camada de Texto: {text_status}")
+        return " • ".join(parts)
+
     def set_a4_page(
         self,
         pixmap: Union[QPixmap, QImage],
-        entities: Optional[List[NEREntity]] = None,
-        words: Optional[List[dict]] = None,
-        page_size_pt: Optional[Tuple[float, float]] = None,
+        entities: Optional[list[NEREntity]] = None,
+        words: Optional[list[dict]] = None,
+        page_size_pt: Optional[tuple[float, float]] = None,
     ) -> None:
-        """Renderiza a folha na prancha A4 e atualiza o badge de texto pesquisável."""
+        """Renderiza a folha na prancha A4 e atualiza o badge de texto pesquisável e dimensões reais."""
         try:
             self.a4_viewer.set_page_pixmap(pixmap, entities, words=words, page_size_pt=page_size_pt)
         except TypeError:
             self.a4_viewer.set_page_pixmap(pixmap, entities)
 
-        if words is not None and len(words) > 0:
+        has_text_layer = words is not None and len(words) > 0
+        if has_text_layer:
             self.badge_status.setText("Pesquisável")
             self.badge_status.setToolTip("Documento PDF com camada de texto pesquisável.")
         else:
             self.badge_status.setText("Pronto")
             self.badge_status.setToolTip("Página sem camada de texto selecionável.")
+
+        self.lbl_status_spec.setText(self._format_page_spec(page_size_pt, has_text_layer))
+
+    def set_a4_entities(
+        self,
+        entities: list[NEREntity],
+        selected_entity_id: Optional[str] = None,
+    ) -> None:
+        """Atualiza os blocos/tarjas exibidos na prancha A4 atual."""
+        self.a4_viewer.set_entities(entities, selected_entity_id=selected_entity_id)
 
     def set_search_match_status(self, current: int, total: int, visible: bool = True) -> None:
         """Atualiza o contador de ocorrências de busca."""
@@ -618,7 +658,7 @@ class CenterWorkspace(QWidget):
         fm = QFontMetrics(self.lbl_doc_title.font())
         elided = fm.elidedText(self._full_doc_title, Qt.TextElideMode.ElideMiddle, avail)
         self.lbl_doc_title.setText(elided)
-        self.lbl_doc_title.setToolTip(self._full_doc_title)
+        self.lbl_doc_title.setToolTip(html.escape(self._full_doc_title))
 
     def _on_a4_zoom_changed(self, zoom: float) -> None:
         pct_text = f"{int(zoom * 100)}%"
@@ -660,7 +700,7 @@ class CenterWorkspace(QWidget):
     def _toggle_view_mode(self) -> None:
         if not self.current_file_path or self.stage_content_stack.currentIndex() == 2:
             return
-        accent_color = "#aab9cf" if getattr(settings, "theme", "light") == "dark" else "#3d5a80"
+        accent_color = get_token("@text-secondary@")
         if self.stage_content_stack.currentIndex() == 0:
             self.stage_content_stack.setCurrentIndex(1)  # Grid
             self.btn_view_mode.setText(" Ver Folha A4")
@@ -675,15 +715,15 @@ class CenterWorkspace(QWidget):
         self._update_pagination_buttons()
         self.stage_content_stack.setCurrentIndex(0)
         self.btn_view_mode.setText(" Ver Grid")
-        accent_color = "#aab9cf" if getattr(settings, "theme", "light") == "dark" else "#3d5a80"
+        accent_color = get_token("@text-secondary@")
         self.btn_view_mode.setIcon(IconProvider.get_icon("grid", color=accent_color, size=15))
         self.page_changed.emit(self.current_page)
 
     def update_theme_icons(self, theme_name: str = "light") -> None:
         """Atualiza cores dos ícones do visualizador e dropzone para alto contraste no tema ativo."""
-        is_dark = (theme_name == "dark")
-        fg = "#f1f5f9" if is_dark else "#293241"
-        accent = "#aab9cf" if is_dark else "#3d5a80"
+        tokens = get_theme_tokens(theme_name)
+        fg = tokens["@text-primary@"]
+        accent = tokens["@text-secondary@"]
         if hasattr(self, "btn_prev_page"):
             self.btn_prev_page.setIcon(IconProvider.get_icon("chevron-left", color=fg, size=15))
             self.btn_next_page.setIcon(IconProvider.get_icon("chevron-right", color=fg, size=15))
@@ -693,6 +733,8 @@ class CenterWorkspace(QWidget):
         if hasattr(self, "btn_view_mode"):
             icon_name = "file-text" if self.stage_content_stack.currentIndex() == 1 else "grid"
             self.btn_view_mode.setIcon(IconProvider.get_icon(icon_name, color=accent, size=15))
+        if hasattr(self, "btn_close_doc"):
+            self.btn_close_doc.setIcon(IconProvider.get_icon("x", color=tokens["@danger-icon@"], size=14))
         if hasattr(self, "page_grid") and hasattr(self.page_grid, "update_theme_icons"):
             self.page_grid.update_theme_icons(theme_name)
         if hasattr(self, "settings_workspace") and hasattr(self.settings_workspace, "update_theme_icons"):

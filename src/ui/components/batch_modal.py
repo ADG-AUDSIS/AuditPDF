@@ -20,25 +20,42 @@ Suporta execução em lote para as 3 ferramentas do AuditPDF com seletor de past
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
 import html
-import os
 import logging
 from pathlib import Path
-from typing import List, Optional, Dict, Any
+from typing import Any, Optional
 
-from PySide6.QtWidgets import (
-    QDialog, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox,
-    QRadioButton, QButtonGroup, QLineEdit, QTableWidget, QTableWidgetItem,
-    QProgressBar, QFileDialog, QMessageBox, QFrame, QHeaderView
-)
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QButtonGroup,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QRadioButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 
-from src.core.batch_processor import BatchProcessor, scan_pdf_folder
-from src.core.job_controller import JobWorker, JobController, run_in_background_responsive
 from src.config.constants import TOOLS_CATALOG
-from src.config.settings import settings
 from src.config.secrets import get_api_key
+from src.config.settings import settings
+from src.core.batch_processor import BatchProcessor, scan_pdf_folder
+from src.core.job_controller import JobController, JobWorker, run_in_background_responsive
+from src.engines.providers.api_provider import sanitize_error_message
 from src.ui.components.external_ai_consent import ExternalAIConsentModal
+from src.ui.components.icon_provider import IconProvider
+from src.ui.theme import get_theme_tokens, get_token
 
 logger = logging.getLogger("AuditPDF.BatchModal")
 
@@ -49,9 +66,10 @@ class BatchModal(QDialog):
     def __init__(self, folder_path: str, parent=None):
         super().__init__(parent)
         self.folder_path = folder_path
-        self.pdf_files: List[Path] = []
+        self.pdf_files: list[Path] = []
         self.is_running = False
         self._was_cancelled = False
+        self._batch_error_msg: Optional[str] = None
         self.current_worker: Optional[JobWorker] = None
 
         self.setWindowTitle("Processamento de Pasta em Lote — AuditPDF")
@@ -77,11 +95,19 @@ class BatchModal(QDialog):
         top_box.setObjectName("BatchHeaderBox")
         top_layout = QVBoxLayout(top_box)
 
-        lbl_folder = QLabel(f"📁 <b>Pasta Selecionada:</b> {html.escape(str(self.folder_path))}", top_box)
-        lbl_folder.setStyleSheet("font-size: 13px;")
+        folder_row = QHBoxLayout()
+        folder_row.setContentsMargins(0, 0, 0, 0)
+        folder_row.setSpacing(6)
+        folder_icon = QLabel(top_box)
+        folder_icon.setPixmap(IconProvider.get_pixmap("folder-open", color=get_token("@accent-info@"), size=15))
+        lbl_folder = QLabel(f"<b>Pasta Selecionada:</b> {html.escape(str(self.folder_path))}", top_box)
+        lbl_folder.setObjectName("BatchFolderLabel")
+        folder_row.addWidget(folder_icon)
+        folder_row.addWidget(lbl_folder, 1)
+
         lbl_count = QLabel(f"Foram localizados <b>{len(self.pdf_files)} arquivos (PDF e imagens)</b> prontos para processamento.", top_box)
-        lbl_count.setStyleSheet("font-size: 12px;")
-        top_layout.addWidget(lbl_folder)
+        lbl_count.setObjectName("BatchCountLabel")
+        top_layout.addLayout(folder_row)
         top_layout.addWidget(lbl_count)
         layout.addWidget(top_box)
 
@@ -131,23 +157,32 @@ class BatchModal(QDialog):
         self.rb_dest_custom = QRadioButton("Salvar todos os resultados nesta pasta específica:", cfg_box)
         self.dest_group.addButton(self.rb_dest_same)
         self.dest_group.addButton(self.rb_dest_custom)
-        self.rb_dest_same.setChecked(True)
+
+        saved_dest_mode = getattr(settings, "output_destination_mode", "same_folder") or "same_folder"
+        saved_custom_dir = (getattr(settings, "custom_output_dir", "") or "").strip()
+        is_custom_default = (saved_dest_mode == "custom_folder" and bool(saved_custom_dir))
 
         cfg_layout.addWidget(self.rb_dest_same)
         cfg_layout.addWidget(self.rb_dest_custom)
 
         custom_row = QHBoxLayout()
-        self.txt_dest_custom = QLineEdit(cfg_box)
+        self.txt_dest_custom = QLineEdit(saved_custom_dir, cfg_box)
         self.txt_dest_custom.setPlaceholderText("Escolha a pasta de destino dos resultados...")
-        self.txt_dest_custom.setEnabled(False)
+        self.txt_dest_custom.setEnabled(is_custom_default)
         self.rb_dest_custom.toggled.connect(self.txt_dest_custom.setEnabled)
 
         btn_browse = QPushButton(" Escolher Pasta...", cfg_box)
+        btn_browse.setIcon(IconProvider.get_icon("folder-open", color=get_token("@text-primary@"), size=14))
         btn_browse.setCursor(Qt.PointingHandCursor)
-        btn_browse.setEnabled(False)
+        btn_browse.setEnabled(is_custom_default)
         self.btn_browse_dest = btn_browse
         self.rb_dest_custom.toggled.connect(btn_browse.setEnabled)
         btn_browse.clicked.connect(self._browse_custom_dest)
+
+        if is_custom_default:
+            self.rb_dest_custom.setChecked(True)
+        else:
+            self.rb_dest_same.setChecked(True)
 
         custom_row.addWidget(self.txt_dest_custom)
         custom_row.addWidget(btn_browse)
@@ -157,6 +192,7 @@ class BatchModal(QDialog):
 
         # Tabela de Arquivos do Lote
         self.table = QTableWidget(len(self.pdf_files), 3, self)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setHorizontalHeaderLabels(["Arquivo (PDF / Imagem)", "Status", "Detalhes / Saída"])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -181,11 +217,13 @@ class BatchModal(QDialog):
         # Botões Inferiores
         btn_box = QHBoxLayout()
         self.btn_cancel = QPushButton(" Fechar", self)
+        self.btn_cancel.setIcon(IconProvider.get_icon("x", color=get_token("@text-primary@"), size=13))
         self.btn_cancel.setCursor(Qt.PointingHandCursor)
         self.btn_cancel.clicked.connect(self._on_cancel_or_close)
 
-        self.btn_start = QPushButton(" ▶ Iniciar Processamento em Lote", self)
+        self.btn_start = QPushButton(" Iniciar Processamento em Lote", self)
         self.btn_start.setObjectName("BtnStartBatch")
+        self.btn_start.setIcon(IconProvider.get_icon("play", color=get_token("@on-primary@"), size=13))
         self.btn_start.setCursor(Qt.PointingHandCursor)
         self.btn_start.clicked.connect(self._start_batch_processing)
 
@@ -215,14 +253,38 @@ class BatchModal(QDialog):
         dest_mode = "custom_folder" if self.rb_dest_custom.isChecked() else "same_folder"
         custom_dir = self.txt_dest_custom.text().strip()
 
-        if dest_mode == "custom_folder" and not custom_dir:
-            QMessageBox.warning(self, "Aviso", "Por favor, selecione a pasta de destino unificada.")
-            return
+        if dest_mode == "custom_folder":
+            if not custom_dir:
+                QMessageBox.warning(self, "Aviso", "Por favor, selecione a pasta de destino unificada.")
+                return
+            try:
+                Path(custom_dir).mkdir(parents=True, exist_ok=True)
+            except OSError as exc_dir:
+                QMessageBox.warning(
+                    self,
+                    "Pasta de Destino Inválida",
+                    f"Não foi possível criar ou acessar a pasta de destino '{custom_dir}':\n{exc_dir}",
+                )
+                return
 
-        batch_options: Dict[str, Any] = {}
+        batch_options: dict[str, Any] = {}
         is_locked = bool(getattr(settings, "strict_offline_lock", True))
         if tool_id in ("ocr", "local-ai"):
-            if (not is_locked) and self.rb_batch_api.isChecked():
+            ocr_mode = (getattr(settings, "ocr_mode", "hybrid") or "hybrid").strip().lower()
+            common_opts = {
+                "mode": ocr_mode,
+                "lang": getattr(settings, "ocr_language", "por"),
+                "thinking_mode": getattr(settings, "thinking_mode_default", True),
+                "auto_deskew": getattr(settings, "auto_deskew_default", True),
+                "remove_blank": getattr(settings, "remove_blank_pages_default", False),
+                "api_timeout_seconds": getattr(settings, "api_timeout_seconds", 60),
+            }
+            uses_external_api = (
+                (not is_locked)
+                and self.rb_batch_api.isChecked()
+                and not (tool_id == "ocr" and ocr_mode == "fast")
+            )
+            if uses_external_api:
                 from src.engines.providers.api_provider import DEFAULT_ENDPOINTS
                 p_type = (getattr(settings, "api_provider_type", "gemini") or "gemini").lower()
                 m_name = getattr(settings, "api_model_name", "gemini-2.5-flash") or "gemini-2.5-flash"
@@ -245,8 +307,9 @@ class BatchModal(QDialog):
                 parent_win = self.parent()
                 top_bar = getattr(parent_win, "top_bar", None) if parent_win is not None else None
                 if top_bar is not None and hasattr(top_bar, "set_offline_mode"):
-                    top_bar.set_offline_mode(False)
+                    top_bar.set_offline_mode(False, provider_name=p_type.upper())
                 batch_options = {
+                    **common_opts,
                     "ai_engine": "api",
                     "api_provider": p_type,
                     "api_model": m_name,
@@ -254,10 +317,11 @@ class BatchModal(QDialog):
                     "api_key": api_key,
                 }
             else:
-                batch_options = {"ai_engine": "local"}
+                batch_options = {**common_opts, "ai_engine": "local"}
 
         self.is_running = True
         self._was_cancelled = False
+        self._batch_error_msg = None
         self.btn_start.setEnabled(False)
         self.btn_cancel.setEnabled(True)
         self.btn_cancel.setText(" Interromper Lote")
@@ -272,17 +336,18 @@ class BatchModal(QDialog):
         def batch_task(worker: JobWorker):
             total = len(self.pdf_files)
             root_dir = Path(self.folder_path)
+            resolved_outputs = BatchProcessor.resolve_batch_output_filepaths(
+                input_files=self.pdf_files,
+                tool_id=tool_id,
+                destination_mode=dest_mode,
+                custom_folder=custom_dir,
+                root_folder=root_dir,
+            )
             for idx, pdf_file in enumerate(self.pdf_files):
                 if worker.is_cancelled:
                     break
 
-                out_file = BatchProcessor.resolve_output_filepath(
-                    input_file=pdf_file,
-                    tool_id=tool_id,
-                    destination_mode=dest_mode,
-                    custom_folder=custom_dir,
-                    root_folder=root_dir,
-                )
+                out_file = resolved_outputs[pdf_file]
 
                 worker.signals.progress.emit(idx, total, f"Processando: {pdf_file.name}")
 
@@ -299,6 +364,7 @@ class BatchModal(QDialog):
         worker = JobWorker(batch_task)
         worker.signals.progress.connect(self._on_file_progress)
         worker.signals.result_ready.connect(self._on_file_result)
+        worker.signals.error.connect(self._on_batch_error)
         worker.signals.finished.connect(self._on_batch_finished)
 
         self.current_worker = worker
@@ -309,8 +375,10 @@ class BatchModal(QDialog):
         if current < self.table.rowCount():
             item = self.table.item(current, 1)
             if item:
-                item.setText("⏳ Processando...")
-                item.setForeground(QColor("#3d5a80"))
+                tokens = get_theme_tokens()
+                item.setText("Processando...")
+                item.setIcon(IconProvider.get_icon("clock", color=tokens["@status-running-text@"], size=13))
+                item.setForeground(QColor(tokens["@status-running-text@"]))
 
     def _on_file_result(self, payload: Any) -> None:
         if not isinstance(payload, dict):
@@ -324,35 +392,67 @@ class BatchModal(QDialog):
         details_item = self.table.item(idx, 2)
 
         if status_item and details_item:
+            tokens = get_theme_tokens()
             if status == "OK":
-                status_item.setText("✅ Concluído")
-                status_item.setForeground(QColor("#16a34a"))
+                color = tokens["@status-ok-text@"]
+                status_item.setText("Concluído")
+                status_item.setIcon(IconProvider.get_icon("check-circle", color=color, size=13))
+                status_item.setForeground(QColor(color))
                 details_item.setText(res.get("output_file", details))
             elif status == "PASSWORD":
-                status_item.setText("🔒 Senha")
-                status_item.setForeground(QColor("#ea580c"))
+                color = tokens["@orange-text@"]
+                status_item.setText("Senha")
+                status_item.setIcon(IconProvider.get_icon("shield-alert", color=color, size=13))
+                status_item.setForeground(QColor(color))
                 details_item.setText(details)
             elif status == "CORRUPTED":
-                status_item.setText("❌ Corrompido")
-                status_item.setForeground(QColor("#dc2626"))
+                color = tokens["@danger-text@"]
+                status_item.setText("Corrompido")
+                status_item.setIcon(IconProvider.get_icon("x", color=color, size=13))
+                status_item.setForeground(QColor(color))
+                details_item.setText(details)
+            elif status == "EMPTY":
+                color = tokens["@text-muted@"]
+                status_item.setText("Vazio")
+                status_item.setIcon(IconProvider.get_icon("file-text", color=color, size=13))
+                status_item.setForeground(QColor(color))
                 details_item.setText(details)
             elif status == "CANCELLED":
-                status_item.setText("⏹️ Cancelado")
-                status_item.setForeground(QColor("#64748b"))
+                color = tokens["@text-muted@"]
+                status_item.setText("Cancelado")
+                status_item.setIcon(IconProvider.get_icon("square", color=color, size=13))
+                status_item.setForeground(QColor(color))
                 details_item.setText(details)
             elif status == "SKIPPED":
-                status_item.setText("⏭️ Ignorado")
-                status_item.setForeground(QColor("#64748b"))
+                color = tokens["@text-muted@"]
+                status_item.setText("Ignorado")
+                status_item.setIcon(IconProvider.get_icon("file-text", color=color, size=13))
+                status_item.setForeground(QColor(color))
                 details_item.setText(details)
             else:
-                status_item.setText("⚠️ Erro")
-                status_item.setForeground(QColor("#dc2626"))
+                color = tokens["@danger-text@"]
+                status_item.setText("Erro")
+                status_item.setIcon(IconProvider.get_icon("shield-alert", color=color, size=13))
+                status_item.setForeground(QColor(color))
                 details_item.setText(details)
+
+    def _on_batch_error(self, title: str, details: str) -> None:
+        self._batch_error_msg = sanitize_error_message(details or title or "Erro inesperado no lote.")
+
+    def _restore_parent_network_status(self) -> None:
+        parent_win = self.parent()
+        if parent_win is not None and hasattr(parent_win, "_sync_network_status_ui"):
+            try:
+                parent_win._sync_network_status_ui()
+            except Exception:
+                pass
 
     def _on_batch_finished(self, success: bool, msg: str) -> None:
         self.is_running = False
+        self._restore_parent_network_status()
         cancelled = self._was_cancelled or (not success and self.current_worker is not None and self.current_worker.is_cancelled)
-        if not cancelled:
+        has_error = bool(self._batch_error_msg) or (not success and not cancelled)
+        if not cancelled and not has_error:
             self.progress_bar.setValue(len(self.pdf_files))
         self.btn_cancel.setEnabled(True)
         self.btn_cancel.setText(" Fechar")
@@ -365,7 +465,14 @@ class BatchModal(QDialog):
         self.txt_dest_custom.setEnabled(is_custom_dest)
         if hasattr(self, "btn_browse_dest"):
             self.btn_browse_dest.setEnabled(is_custom_dest)
-        if cancelled:
+        if has_error:
+            err_detail = self._batch_error_msg or sanitize_error_message(msg or "Falha inesperada durante o processamento.")
+            QMessageBox.critical(
+                self,
+                "Erro no Processamento em Lote",
+                f"O processamento em lote foi interrompido por um erro:\n{err_detail}",
+            )
+        elif cancelled:
             QMessageBox.information(
                 self,
                 "Lote Interrompido",
@@ -403,4 +510,5 @@ class BatchModal(QDialog):
             self._on_cancel_or_close()
             event.ignore()
             return
+        self._restore_parent_network_status()
         super().closeEvent(event)

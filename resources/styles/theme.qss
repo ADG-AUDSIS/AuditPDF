@@ -307,8 +307,8 @@ QLabel.ToolCardDesc, QLabel.ToolActionDesc {
     font-size: 11px;
 }
 QLabel.BadgeTagRec {
-    background-color: #f97316;
-    color: #ffffff;
+    background-color: @badge-rec-bg@;
+    color: @badge-rec-text@;
     font-family: @font_body@;
     font-size: 9px;
     font-weight: 700;
@@ -434,8 +434,8 @@ QPushButton#BtnDrawerCancel:pressed, QPushButton.btn-cancel-config:pressed {
 }
 QPushButton#BtnDrawerExecute, QPushButton.btn-apply-config {
     font-family: @font_body@;
-    color: #ffffff;
-    background-color: #fc814a;
+    color: @on-accent-dark@;
+    background-color: @laranja@;
     border: none;
     border-radius: 6px;
     padding: 7px 18px;
@@ -444,15 +444,30 @@ QPushButton#BtnDrawerExecute, QPushButton.btn-apply-config {
 }
 QPushButton#BtnDrawerExecute:hover, QPushButton.btn-apply-config:hover {
     background-color: @laranja-hover@;
-    color: #ffffff;
+    color: @on-accent-dark@;
 }
 QPushButton#BtnDrawerExecute:pressed, QPushButton.btn-apply-config:pressed {
     background-color: @laranja-pressed@;
-    color: #ffffff;
+    color: @on-accent-dark@;
 }
 QPushButton#BtnDrawerExecute:focus {
-    border: 2px solid @orange@;
-    padding: 7px 16px;
+    border: 2px solid @grafite@;
+    padding: 5px 16px;
+}
+QPushButton.BtnLinkMuted {
+    background: transparent;
+    border: none;
+    color: @text-muted@;
+    text-align: left;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 2px;
+}
+QPushButton.BtnLinkMuted:hover {
+    color: @text-primary@;
+}
+QPushButton.BtnLinkMuted:checked {
+    color: @accent-info@;
 }
 QPushButton#BtnDrawerExecute:disabled, QPushButton.btn-apply-config:disabled {
     background-color: @border@;
@@ -655,14 +670,14 @@ QFrame#ToastNotification[severity="error"] {
 }
 QLabel#ToastMessageLabel {
     font-family: @font_body@;
-    color: #ffffff;
+    color: @toast-text@;
     font-weight: 600;
     font-size: 13px;
 }
 QPushButton#ToastActionBtn {
     font-family: @font_body@;
     background-color: rgba(255, 255, 255, 0.16);
-    color: #ffffff;
+    color: @toast-text@;
     border: 1px solid rgba(255, 255, 255, 0.32);
     border-radius: 5px;
     padding: 4px 10px;
@@ -674,7 +689,7 @@ QPushButton#ToastActionBtn:hover {
     background-color: rgba(255, 255, 255, 0.28);
 }
 QPushButton#ToastActionBtn:focus {
-    border: 2px solid #ffffff;
+    border: 2px solid @toast-text@;
 }
 
 /* Dialogs, tabs, progress, menus e visualizadores de texto */
@@ -1289,11 +1304,11 @@ QPushButton#BtnSelectFolder, QPushButton.BtnDropzoneSecondary {
 }
 
 QPushButton#BtnSelectFolder:hover, QPushButton.BtnDropzoneSecondary:hover {
-    background-color: rgba(61, 90, 128, 0.08);
+    background-color: @primary-soft@;
 }
 
 QPushButton#BtnSelectFolder:pressed, QPushButton.BtnDropzoneSecondary:pressed {
-    background-color: rgba(61, 90, 128, 0.16);
+    background-color: @primary-border@;
 }
 
 /* Toolbar e Status Bar do Visualizador no CenterWorkspace */
@@ -1339,6 +1354,26 @@ QFrame#SettingsApiFormBox {
     padding: 8px;
 }
 
+QFrame#SettingsSamplingBox {
+    background-color: @bg-elevated@;
+    border: 1px solid @border-subtle@;
+    border-radius: 6px;
+    padding: 8px;
+}
+
+QLabel#SettingsSamplingTitle {
+    color: @text-primary@;
+    font-size: 12.5px;
+    font-weight: 700;
+    background: transparent;
+}
+
+QPushButton#BtnResetSampling {
+    font-size: 11.5px;
+    padding: 4px 10px;
+    min-height: 18px;
+}
+
 QLabel#ApiPrivacyWarning {
     background-color: @warning-soft@;
     color: @text-primary@;
@@ -1350,10 +1385,29 @@ QLabel#ApiPrivacyWarning {
 
 QPushButton#BtnSaveSettings, QPushButton#BtnStartBatch {
     background-color: @primary@;
-    color: #ffffff;
+    color: @on-primary@;
     font-weight: bold;
     border-radius: 6px;
     padding: 8px 16px;
+}
+
+QFrame#BatchHeaderBox, QFrame#BatchConfigBox {
+    background-color: @bg-elevated@;
+    border: 1px solid @border@;
+    border-radius: 8px;
+    padding: 8px;
+}
+
+QLabel#BatchFolderLabel {
+    font-size: 13px;
+    color: @text-primary@;
+    background: transparent;
+}
+
+QLabel#BatchCountLabel {
+    font-size: 12px;
+    color: @text-muted@;
+    background: transparent;
 }
 
 QPushButton#BtnSaveSettings:hover, QPushButton#BtnStartBatch:hover {
@@ -1416,7 +1470,7 @@ QPushButton.LibraryOpenBtn {
 QPushButton.LibraryOpenBtn:hover {
     background-color: @primary@;
     border-color: @primary@;
-    color: #ffffff;
+    color: @on-primary@;
 }
 
 /* Visualizador Markdown Integrado */
@@ -1432,7 +1486,7 @@ QTextBrowser#MarkdownTextBrowser {
     border-radius: 8px;
     padding: 20px 28px;
     selection-background-color: @primary@;
-    selection-color: #ffffff;
+    selection-color: @on-primary@;
 }
 
 /* Diálogo de Consentimento de IA Externa */
@@ -1471,6 +1525,116 @@ QLabel.SettingsCardTitle {
     font-size: 13.5px;
     font-weight: 700;
     background: transparent;
+}
+
+/* Modal da Trilha de Auditoria (AuditLogDialog) */
+QDialog#AuditLogDialog {
+    background-color: @bg-surface@;
+    color: @text-primary@;
+}
+QLabel#AuditLogTitle {
+    color: @navy@;
+    font-size: 15px;
+    font-weight: 700;
+    background: transparent;
+}
+QLabel#AuditLogCount, QLabel#AuditLogEmptyLabel {
+    color: @text-muted@;
+    font-size: 12px;
+    background: transparent;
+}
+QTableWidget#AuditLogTable {
+    background-color: @bg-surface@;
+    alternate-background-color: @bg-elevated@;
+    color: @text-primary@;
+    border: 1px solid @border@;
+    border-radius: 6px;
+    gridline-color: @border@;
+    font-size: 12px;
+}
+
+/* Revisão Interativa e Tarjamento Manual (AuditNER) */
+QPushButton#BtnManualRedact {
+    background-color: @bg-elevated@;
+    color: @text-primary@;
+    border: 1px solid @border-strong@;
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-weight: 600;
+    font-size: 12px;
+}
+QPushButton#BtnManualRedact:hover {
+    border-color: @primary@;
+    background-color: @primary-soft@;
+}
+QPushButton#BtnManualRedact:checked {
+    background-color: @orange@;
+    color: @on-accent-dark@;
+    border: 1px solid @orange@;
+    font-weight: 700;
+}
+QPushButton#BtnUndoRedact {
+    background-color: @bg-elevated@;
+    color: @text-primary@;
+    border: 1px solid @border@;
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 12px;
+}
+QPushButton#BtnUndoRedact:disabled {
+    color: @text-muted@;
+}
+QListWidget#NerEntitiesList {
+    background-color: @bg-sunken@;
+    color: @text-primary@;
+    border: 1px solid @border@;
+    border-radius: 6px;
+    padding: 2px;
+}
+QListWidget#NerEntitiesList::item {
+    border-radius: 4px;
+    margin: 1px 0;
+}
+QListWidget#NerEntitiesList::item:selected {
+    background-color: @primary-soft@;
+}
+QLabel.NerEntityRowLabel {
+    color: @text-primary@;
+    font-size: 11px;
+    background: transparent;
+}
+QPushButton.BtnEntityRowRemove {
+    background-color: transparent;
+    color: @danger-text@;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    font-weight: 700;
+    font-size: 13px;
+    padding: 0;
+}
+QPushButton.BtnEntityRowRemove:hover {
+    background-color: @danger-hover@;
+    border-color: @danger-border@;
+}
+
+/* Dica contextual discreta de recomendação de modelo VLM */
+QLabel.ModelRecommendationHint {
+    background-color: @bg-elevated@;
+    color: @text-secondary@;
+    border: 1px solid @border@;
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 11px;
+}
+QLabel.ModelRecommendationHint[hintTone="ok"] {
+    background-color: @success-soft@;
+    color: @text-primary@;
+    border: 1px solid @success-border@;
+}
+QLabel.ModelRecommendationHint[hintTone="warn"] {
+    background-color: @warning-soft@;
+    color: @text-primary@;
+    border: 1px solid @warning-border@;
 }
 
 

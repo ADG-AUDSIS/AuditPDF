@@ -15,83 +15,102 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 """
-Motor de IA Local Especialista Sob Demanda (Tier 2 — llama-cpp / Qwen2.5-VL / Qwen3-VL GGUF).
+Motor de IA Local Especialista Sob Demanda (Tier 2 — llama-cpp / NuExtract3 / Qwen3.5-4B GGUF).
 Opera 100% offline com alocação e desalocação dinâmica de RAM (SAD v1.0 / RF09 / RNF01 / RNF03).
 AuditPDF - CGM-Rio.
 """
-import os
-import gc
-import io
-import sys
 import ctypes
+import gc
 import inspect
-import base64
 import logging
+import os
+import sys  # noqa: F401
 import threading
 import warnings
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional, List, Dict, Any, Tuple, Union
+from typing import Any, Optional, Union
 
-import numpy as np
 import pymupdf as fitz
-from PIL import Image
 
 from src.config.constants import (
     BATCH_SIZE,
-    KNOWN_GPU_BACKENDS,
     SYSTEM_RAM_MAX_USAGE_RATIO,
-    VLM_MIN_FREE_RAM_MB,
-    VLM_OVERHEAD_RAM_MB,
     VLM_CTX,
-    VLM_MIN_REAL_MODEL_MB,
+    VLM_DEFAULT_MIN_P,
+    VLM_DEFAULT_PRESENCE_PENALTY,
+    VLM_DEFAULT_REPEAT_PENALTY,
+    VLM_DEFAULT_TEMPERATURE,
+    VLM_DEFAULT_THINKING_TEMPERATURE,
+    VLM_DEFAULT_TOP_K,
+    VLM_DEFAULT_TOP_P,
+    VLM_DEFAULT_TYPICAL_P,
+    VLM_GPU_FALLBACK_LAYER_ESTIMATE,
     VLM_GPU_KV_BASE_MB,
     VLM_GPU_KV_MIN_MB,
-    VLM_GPU_SAFETY_MARGIN_MB,
-    VLM_GPU_MMPROJ_OVERHEAD_RATIO,
-    VLM_GPU_MIN_USABLE_VRAM_MB,
-    VLM_GPU_FALLBACK_LAYER_ESTIMATE,
     VLM_GPU_MIN_PARTIAL_LAYERS,
-    VLM_GPU_STEP_DOWN_RATIOS,
-    resolve_model_path,
+    VLM_GPU_MIN_USABLE_VRAM_MB,
+    VLM_GPU_MMPROJ_OVERHEAD_RATIO,
+    VLM_GPU_SAFETY_MARGIN_MB,
+    VLM_MIN_FREE_RAM_MB,
+    VLM_MIN_REAL_MODEL_MB,
+    VLM_OVERHEAD_RAM_MB,
     resolve_mmproj_path,
+    resolve_model_path,
 )
 from src.core.memory_governor import MemoryGovernor
-from src.db.repository import compile_prompt_rules_text, get_active_prompt_rules
+from src.db.repository import compile_prompt_rules_text
 from src.engines.ocr.models import VlmRegion
+from src.engines.vlm.encoding import encode_image_to_data_uri  # noqa: F401
+from src.engines.vlm.gguf_header import (
+    _GGUF_SCALAR_SIZES,  # noqa: F401
+    _GGUF_TYPE_ARRAY,  # noqa: F401
+    _GGUF_TYPE_BOOL,  # noqa: F401
+    _GGUF_TYPE_FLOAT32,  # noqa: F401
+    _GGUF_TYPE_FLOAT64,  # noqa: F401
+    _GGUF_TYPE_INT8,  # noqa: F401
+    _GGUF_TYPE_INT16,  # noqa: F401
+    _GGUF_TYPE_INT32,  # noqa: F401
+    _GGUF_TYPE_INT64,  # noqa: F401
+    _GGUF_TYPE_STRING,  # noqa: F401
+    _GGUF_TYPE_UINT8,  # noqa: F401
+    _GGUF_TYPE_UINT16,  # noqa: F401
+    _GGUF_TYPE_UINT32,  # noqa: F401
+    _GGUF_TYPE_UINT64,  # noqa: F401
+    _read_gguf_int_value,  # noqa: F401
+    _skip_gguf_value,  # noqa: F401
+    read_gguf_layer_count,
+)
+from src.engines.vlm.hardware import (
+    _BACKEND_ALIAS_MAP,  # noqa: F401
+    _GGML_DEV_TYPE_CPU,
+    _GGML_DEV_TYPE_GPU,
+    _GGML_DEV_TYPE_IGPU,
+    _LLAMA_DEVICE_PATCH_LOCK,
+    _LLAMA_SPLIT_MODE_NONE,
+    _build_step_down_candidates,
+    _detect_backend_from_text,
+    _load_ggml_device_libs,
+    _register_cuda_runtime_dll_dirs,
+    _resolve_ggml_lib_paths,  # noqa: F401
+    format_gpu_backend_label,  # noqa: F401
+)
 from src.engines.vlm.parsers import (
-    _RE_CLOSE_THINK,
-    _RE_FULL_THINK_BLOCK,
-    _RE_OPEN_THINK,
-    _RE_RESIDUAL_THINK_TAG,
-    _RE_UNCLOSED_THINK_BLOCK,
+    _RE_CLOSE_THINK,  # noqa: F401
+    _RE_FULL_THINK_BLOCK,  # noqa: F401
+    _RE_OPEN_THINK,  # noqa: F401
+    _RE_RESIDUAL_THINK_TAG,  # noqa: F401
+    _RE_UNCLOSED_THINK_BLOCK,  # noqa: F401
     _extract_choice_text,
     _should_enforce_thinking_closure,
+    detect_suspected_english_codeswitch,
     get_document_language_spec,
+    is_portuguese_lang,
     parse_vlm_regions_json,
     strip_forbidden_crop_tags,
     strip_forbidden_doc_tags,
     strip_markdown_fences,
     strip_thinking_content,
-)
-from src.engines.vlm.gguf_header import (
-    _GGUF_SCALAR_SIZES,
-    _GGUF_TYPE_ARRAY,
-    _GGUF_TYPE_BOOL,
-    _GGUF_TYPE_FLOAT32,
-    _GGUF_TYPE_FLOAT64,
-    _GGUF_TYPE_INT16,
-    _GGUF_TYPE_INT32,
-    _GGUF_TYPE_INT64,
-    _GGUF_TYPE_INT8,
-    _GGUF_TYPE_STRING,
-    _GGUF_TYPE_UINT16,
-    _GGUF_TYPE_UINT32,
-    _GGUF_TYPE_UINT64,
-    _GGUF_TYPE_UINT8,
-    _read_gguf_int_value,
-    _skip_gguf_value,
-    read_gguf_layer_count,
 )
 from src.utils.atomic_io import write_text_atomic
 
@@ -107,213 +126,11 @@ class VLMUnavailableError(RuntimeError):
 
 
 # ==============================================================================
-# Funções Auxiliares Puras (Re-exportadas de src/engines/vlm/ + Processamento de Imagem)
+# Funções Auxiliares Puras (Re-exportadas de src/engines/vlm/ + Contexto CPU GGML)
 # ==============================================================================
 
 
-def encode_image_to_data_uri(
-    image_input: Union[bytes, np.ndarray, Image.Image],
-    max_megapixels: float = 1.0,
-) -> Tuple[str, int, int]:
-    """
-    Codifica imagem para Data URI base64 no formato data:image/png;base64,...
-    
-    Aceita bytes (PNG/JPEG), numpy.ndarray (RGB ou monocromático) ou PIL.Image.Image.
-    Redimensiona proporcionalmente mantendo o aspect ratio se width * height
-    ultrapassar max_megapixels * 1.000.000, reduzindo o consumo de tokens visuais.
-    
-    Retorna:
-        Tuple[str, int, int]: (data_uri, orig_width, orig_height)
-        onde orig_width e orig_height são as dimensões originais da imagem de entrada.
-    """
-    import math
-
-    if not math.isfinite(float(max_megapixels)) or float(max_megapixels) <= 0.0:
-        raise ValueError(f"max_megapixels inválido: {max_megapixels}")
-
-    Image.MAX_IMAGE_PIXELS = 50_000_000
-
-    def _to_rgb_white_bg(im: Image.Image) -> Image.Image:
-        if im.mode in ("RGBA", "LA", "PA") or (
-            im.mode == "P" and "transparency" in im.info
-        ):
-            rgba = im.convert("RGBA")
-            bg = Image.new("RGB", rgba.size, (255, 255, 255))
-            bg.paste(rgba, mask=rgba.split()[3])
-            return bg
-        return im if im.mode == "RGB" else im.convert("RGB")
-
-    if isinstance(image_input, bytes):
-        if not image_input:
-            raise ValueError("Imagem em bytes vazia.")
-        pil_img = Image.open(io.BytesIO(image_input))
-        w_chk, h_chk = pil_img.size
-        if (w_chk * h_chk) > 50_000_000:
-            raise ValueError(f"Imagem excede limite seguro de 50 MPx: {w_chk}x{h_chk}")
-        pil_img.load()
-        pil_img = _to_rgb_white_bg(pil_img)
-    elif isinstance(image_input, np.ndarray):
-        if image_input.size == 0:
-            raise ValueError("Matriz de imagem vazia.")
-        arr = image_input
-        if arr.dtype != np.uint8:
-            arr = np.clip(arr, 0, 255).astype(np.uint8)
-        if arr.ndim == 3 and arr.shape[2] == 1:
-            arr = arr[:, :, 0]
-        if arr.ndim == 2:
-            pil_img = Image.fromarray(arr).convert("RGB")
-        elif arr.ndim == 3 and arr.shape[2] in (3, 4):
-            pil_img = _to_rgb_white_bg(Image.fromarray(arr))
-        else:
-            raise ValueError(f"Dimensão de matriz de imagem não suportada: {image_input.shape}")
-    elif isinstance(image_input, Image.Image):
-        pil_img = _to_rgb_white_bg(image_input)
-    else:
-        raise TypeError(f"Tipo de entrada não suportado para imagem: {type(image_input)}")
-
-    orig_width, orig_height = pil_img.size
-
-    # Controle de resolução e tokens de visão via redimensionamento LANCZOS
-    total_pixels = orig_width * orig_height
-    max_pixels = max(1, int(float(max_megapixels) * 1_000_000))
-    if total_pixels > max_pixels and total_pixels > 0:
-        scale = (max_pixels / float(total_pixels)) ** 0.5
-        new_w = max(1, int(round(orig_width * scale)))
-        new_h = max(1, int(round(orig_height * scale)))
-        pil_img = pil_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
-
-    buf = io.BytesIO()
-    pil_img.save(buf, format="PNG")
-    b64_str = base64.b64encode(buf.getvalue()).decode("utf-8")
-    data_uri = f"data:image/png;base64,{b64_str}"
-    return data_uri, orig_width, orig_height
-
-
-# Constantes da ABI nativa GGML
-_GGML_DEV_TYPE_CPU = 0
-_GGML_DEV_TYPE_GPU = 1
-_GGML_DEV_TYPE_IGPU = 2
-_LLAMA_SPLIT_MODE_NONE = 0
-_LLAMA_DEVICE_PATCH_LOCK = threading.Lock()
-
-_BACKEND_ALIAS_MAP: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
-    ("vulkan", ("vulkan",)),
-    ("cuda", ("cuda",)),
-    ("rocm", ("rocm", "hip", "hipblas")),
-    ("metal", ("metal",)),
-    ("sycl", ("sycl",)),
-    ("opencl", ("opencl",)),
-)
-
-
-def format_gpu_backend_label(backend: Optional[str]) -> str:
-    """Retorna rótulo padronizado em caixa alta para o backend de GPU (ex.: VULKAN, CUDA, GPU)."""
-    norm = str(backend or "").strip().lower()
-    if norm in KNOWN_GPU_BACKENDS:
-        return norm.upper()
-    return "GPU"
-
-
-def _detect_backend_from_text(text: str, default: str = "gpu") -> str:
-    """Inferência de nome canônico de backend a partir de identificador de dispositivo/DLL/sysinfo."""
-    low = (text or "").lower()
-    for canonical, tokens in _BACKEND_ALIAS_MAP:
-        if any(tok in low for tok in tokens):
-            return canonical
-    return default
-
-
-def _resolve_ggml_lib_paths(llama_cpp_mod: Any) -> Tuple[Optional[Path], Optional[Path]]:
-    """
-    Resolve os caminhos das bibliotecas compartilhadas nativas ggml e ggml-base
-    de forma multiplataforma (Windows .dll, macOS .dylib, Linux/BSD .so).
-    """
-    candidate_dirs: List[Path] = []
-    pkg_file = getattr(llama_cpp_mod, "__file__", None)
-    if pkg_file:
-        candidate_dirs.append(Path(pkg_file).resolve().parent / "lib")
-
-    try:
-        from src.config.constants import APP_DIR, BUNDLE_DIR
-        for root_dir in (BUNDLE_DIR, APP_DIR):
-            cand = root_dir / "llama_cpp" / "lib"
-            if cand not in candidate_dirs:
-                candidate_dirs.append(cand)
-    except Exception:
-        pass
-
-    if sys.platform == "win32":
-        ggml_names = ("ggml.dll", "libggml.dll")
-        base_names = ("ggml-base.dll", "libggml-base.dll")
-    elif sys.platform == "darwin":
-        ggml_names = ("libggml.dylib", "ggml.dylib")
-        base_names = ("libggml-base.dylib", "ggml-base.dylib")
-    else:
-        ggml_names = ("libggml.so", "ggml.so")
-        base_names = ("libggml-base.so", "ggml-base.so")
-
-    for lib_dir in candidate_dirs:
-        if not lib_dir.is_dir():
-            continue
-        ggml_path = next((lib_dir / n for n in ggml_names if (lib_dir / n).is_file()), None)
-        base_path = next((lib_dir / n for n in base_names if (lib_dir / n).is_file()), None)
-        if sys.platform not in ("win32", "darwin"):
-            if ggml_path is None:
-                ggml_path = next(iter(sorted(p for p in lib_dir.glob("libggml.so.*") if p.is_file())), None)
-            if base_path is None:
-                base_path = next(iter(sorted(p for p in lib_dir.glob("libggml-base.so.*") if p.is_file())), None)
-        if ggml_path and base_path:
-            return ggml_path, base_path
-    return None, None
-
-
-def _load_ggml_device_libs(llama_cpp_mod: Any) -> Optional[Tuple[Any, Any]]:
-    """
-    Carrega ggml e ggml-base com as assinaturas mínimas de consulta de dispositivos.
-    Retorna `(ggml, ggml_base)` ou `None` quando o binário nativo não está disponível.
-    """
-    ggml_path, ggml_base_path = _resolve_ggml_lib_paths(llama_cpp_mod)
-    if not ggml_path or not ggml_base_path:
-        return None
-
-    if hasattr(llama_cpp_mod, "llama_backend_init"):
-        try:
-            llama_cpp_mod.llama_backend_init()
-        except Exception:
-            pass
-
-    ggml = ctypes.CDLL(str(ggml_path))
-    ggml_base = ctypes.CDLL(str(ggml_base_path))
-    if not (hasattr(ggml, "ggml_backend_dev_count") and hasattr(ggml, "ggml_backend_dev_get")):
-        return None
-    if not (
-        hasattr(ggml_base, "ggml_backend_dev_name")
-        and hasattr(ggml_base, "ggml_backend_dev_description")
-        and hasattr(ggml_base, "ggml_backend_dev_type")
-        and hasattr(ggml_base, "ggml_backend_dev_memory")
-    ):
-        return None
-
-    ggml.ggml_backend_dev_count.restype = ctypes.c_size_t
-    ggml.ggml_backend_dev_get.argtypes = [ctypes.c_size_t]
-    ggml.ggml_backend_dev_get.restype = ctypes.c_void_p
-
-    ggml_base.ggml_backend_dev_name.argtypes = [ctypes.c_void_p]
-    ggml_base.ggml_backend_dev_name.restype = ctypes.c_char_p
-    ggml_base.ggml_backend_dev_description.argtypes = [ctypes.c_void_p]
-    ggml_base.ggml_backend_dev_description.restype = ctypes.c_char_p
-    ggml_base.ggml_backend_dev_type.argtypes = [ctypes.c_void_p]
-    ggml_base.ggml_backend_dev_type.restype = ctypes.c_int
-    ggml_base.ggml_backend_dev_memory.argtypes = [
-        ctypes.c_void_p,
-        ctypes.POINTER(ctypes.c_size_t),
-        ctypes.POINTER(ctypes.c_size_t),
-    ]
-    ggml_base.ggml_backend_dev_memory.restype = None
-    return ggml, ggml_base
-
-
-def _get_ggml_cpu_device_ptrs(llama_cpp_mod: Any) -> List[int]:
+def _get_ggml_cpu_device_ptrs(llama_cpp_mod: Any) -> list[int]:
     """Retorna os ponteiros nativos ggml_backend_dev_t exclusivos de CPU (dev_type == 0)."""
     try:
         libs = _load_ggml_device_libs(llama_cpp_mod)
@@ -321,7 +138,7 @@ def _get_ggml_cpu_device_ptrs(llama_cpp_mod: Any) -> List[int]:
             return []
         ggml, ggml_base = libs
         count = int(ggml.ggml_backend_dev_count())
-        cpu_ptrs: List[int] = []
+        cpu_ptrs: list[int] = []
         for i in range(count):
             dev = ggml.ggml_backend_dev_get(i)
             if dev and int(ggml_base.ggml_backend_dev_type(dev)) == _GGML_DEV_TYPE_CPU:
@@ -372,7 +189,7 @@ def _strict_cpu_devices_context(llama_cpp_mod: Any, enabled: bool = True):
             target_mod.llama_model_default_params = orig_fn
 
 
-def _filter_supported_llama_kwargs(llama_cls: Any, kwargs: Dict[str, Any]) -> Dict[str, Any]:
+def _filter_supported_llama_kwargs(llama_cls: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
     """Filtra argumentos opcionais (ex.: op_offload/offload_kqv) conforme assinatura de Llama.__init__."""
     try:
         sig = inspect.signature(llama_cls.__init__)
@@ -382,82 +199,6 @@ def _filter_supported_llama_kwargs(llama_cls: Any, kwargs: Dict[str, Any]) -> Di
         return {k: v for k, v in kwargs.items() if k in supported}
     except Exception:
         return kwargs
-
-
-_CUDA_DLL_DIRS_LOCK = threading.Lock()
-_CUDA_DLL_DIRS_REGISTERED = False
-
-
-def _register_cuda_runtime_dll_dirs() -> None:
-    """
-    Registra diretórios de DLLs do CUDA Runtime instalados via pip (nvidia/*/bin)
-    no loader do Windows antes de importar llama_cpp com backend CUDA.
-    Operação idempotente, thread-safe e 100% offline.
-    """
-    global _CUDA_DLL_DIRS_REGISTERED
-    if sys.platform != "win32" or not hasattr(os, "add_dll_directory"):
-        return
-    with _CUDA_DLL_DIRS_LOCK:
-        if _CUDA_DLL_DIRS_REGISTERED:
-            return
-        try:
-            import site
-            site_dirs: List[str] = []
-            try:
-                site_dirs.extend(site.getsitepackages())
-            except Exception:
-                pass
-            try:
-                user_site = site.getusersitepackages()
-                if user_site and user_site not in site_dirs:
-                    site_dirs.append(user_site)
-            except Exception:
-                pass
-            for base in site_dirs:
-                nvidia_root = Path(base) / "nvidia"
-                if not nvidia_root.is_dir():
-                    continue
-                for sub_dir in nvidia_root.iterdir():
-                    bin_dir = sub_dir / "bin"
-                    if bin_dir.is_dir():
-                        try:
-                            os.add_dll_directory(str(bin_dir))
-                        except Exception:
-                            pass
-            # Em builds empacotados (PyInstaller), registra também llama_cpp/lib em _internal
-            from src.config.constants import APP_DIR, BUNDLE_DIR
-            for root_dir in (BUNDLE_DIR, APP_DIR):
-                llama_lib_dir = root_dir / "llama_cpp" / "lib"
-                if llama_lib_dir.is_dir():
-                    try:
-                        os.add_dll_directory(str(llama_lib_dir))
-                    except Exception:
-                        pass
-            _CUDA_DLL_DIRS_REGISTERED = True
-        except Exception:
-            pass
-
-
-def _build_step_down_candidates(
-    initial_layers: int,
-    total_layers: Optional[int],
-) -> List[int]:
-    """
-    Constrói sequência decrescente e sem duplicatas de tentativas de offload GPU
-    terminando sempre em 0 (fallback CPU seguro).
-    """
-    if initial_layers == 0:
-        return [0]
-    candidates: List[int] = [initial_layers]
-    reference = total_layers if initial_layers == -1 else initial_layers
-    if reference and reference > 1:
-        for ratio in VLM_GPU_STEP_DOWN_RATIOS:
-            step = max(1, int(reference * ratio))
-            if step != initial_layers and step not in candidates:
-                candidates.append(step)
-    if 0 not in candidates:
-        candidates.append(0)
-    return candidates
 
 
 # ==============================================================================
@@ -481,27 +222,47 @@ class VLMSession:
         n_ctx: Optional[int] = None,
         min_free_ram_mb: float = VLM_MIN_FREE_RAM_MB,
         require_available_ram: bool = True,
+        temperature: Optional[float] = None,
+        top_p: Optional[float] = None,
+        top_k: Optional[int] = None,
+        min_p: Optional[float] = None,
+        typical_p: Optional[float] = None,
+        repeat_penalty: Optional[float] = None,
+        presence_penalty: Optional[float] = None,
     ):
+        from src.config.settings import settings
+
         if not model_path:
-            from src.config.settings import settings
             model_path = getattr(settings, "selected_model_path", "") or None
         self.model_path = resolve_model_path(model_path)
         self.mmproj_path = Path(mmproj_path) if mmproj_path else (resolve_mmproj_path(self.model_path) if self.model_path else None)
         if acceleration is None:
-            from src.config.settings import settings
             raw_accel = getattr(settings, "vlm_acceleration", "auto") or "auto"
         else:
             raw_accel = acceleration
         norm_accel = str(raw_accel).strip().lower()
         self.acceleration = norm_accel if norm_accel in ("auto", "cpu", "gpu") else "auto"
         if n_ctx is None:
-            from src.config.settings import settings
             raw_ctx = int(getattr(settings, "vlm_ctx_size", VLM_CTX) or VLM_CTX)
         else:
             raw_ctx = int(n_ctx)
         self.n_ctx = max(2048, raw_ctx)
         self.min_free_ram_mb = min_free_ram_mb
         self.require_available_ram = require_available_ram
+
+        def _resolve_sampling(explicit: Any, attr_name: str, default_val: Any, cast_fn: Any) -> Any:
+            if explicit is not None:
+                return cast_fn(explicit)
+            val = getattr(settings, attr_name, default_val)
+            return cast_fn(default_val if val is None else val)
+
+        self.temperature: float = _resolve_sampling(temperature, "vlm_temperature", VLM_DEFAULT_TEMPERATURE, float)
+        self.top_p: float = _resolve_sampling(top_p, "vlm_top_p", VLM_DEFAULT_TOP_P, float)
+        self.top_k: int = _resolve_sampling(top_k, "vlm_top_k", VLM_DEFAULT_TOP_K, int)
+        self.min_p: float = _resolve_sampling(min_p, "vlm_min_p", VLM_DEFAULT_MIN_P, float)
+        self.typical_p: float = _resolve_sampling(typical_p, "vlm_typical_p", VLM_DEFAULT_TYPICAL_P, float)
+        self.repeat_penalty: float = _resolve_sampling(repeat_penalty, "vlm_repeat_penalty", VLM_DEFAULT_REPEAT_PENALTY, float)
+        self.presence_penalty: float = _resolve_sampling(presence_penalty, "vlm_presence_penalty", VLM_DEFAULT_PRESENCE_PENALTY, float)
 
         self.model: Any = None
         self.chat_handler: Any = None
@@ -512,7 +273,7 @@ class VLMSession:
         self.active_gpu_name: str = ""
 
     @staticmethod
-    def _query_ggml_devices() -> Optional[List[Dict[str, Any]]]:
+    def _query_ggml_devices() -> Optional[list[dict[str, Any]]]:
         """
         Consulta a ABI nativa da biblioteca ggml/ggml-base (Windows/Linux/macOS).
         Retorna:
@@ -533,7 +294,7 @@ class VLMSession:
             if count <= 0:
                 return None
 
-            devices: List[Dict[str, Any]] = []
+            devices: list[dict[str, Any]] = []
             gpu_idx = 0
             for i in range(count):
                 dev = ggml.ggml_backend_dev_get(i)
@@ -570,7 +331,7 @@ class VLMSession:
             return None
 
     @classmethod
-    def detect_gpu_devices(cls) -> List[Dict[str, Any]]:
+    def detect_gpu_devices(cls) -> list[dict[str, Any]]:
         """
         Enumera dispositivos de GPU reconhecidos nativamente pela biblioteca ggml
         (Vulkan, CUDA, ROCm, Metal, SYCL), retornando índice, nome, tipo e VRAM livre/total em MB.
@@ -633,9 +394,7 @@ class VLMSession:
                     return False
                 # Se ggml nativo enumerou com sucesso e não encontrou nenhuma GPU (apenas CPU), evita falso positivo
                 probed = cls._query_ggml_devices()
-                if probed is not None and len(probed) == 0:
-                    return False
-                return True
+                return not (probed is not None and len(probed) == 0)
             if hasattr(llama_cpp, "llama_print_system_info"):
                 raw_info = llama_cpp.llama_print_system_info()
                 info_str = (
@@ -653,7 +412,7 @@ class VLMSession:
             return False
 
     @classmethod
-    def get_hardware_diagnostics(cls) -> Dict[str, Any]:
+    def get_hardware_diagnostics(cls) -> dict[str, Any]:
         """
         Consolida diagnóstico completo de GPU física vs backend suportado pelo llama-cpp-python,
         selecionando automaticamente a GPU dedicada de maior VRAM quando houver múltiplas GPUs.
@@ -665,7 +424,7 @@ class VLMSession:
         ggml_devices = cls.detect_gpu_devices() if gpu_supported else []
         hw_info = detect_gpu_hardware()
 
-        selected: Optional[Dict[str, Any]] = None
+        selected: Optional[dict[str, Any]] = None
         # O llama.cpp filtra iGPUs quando ha GPUs discretas: main_gpu indexa apenas o conjunto efetivo
         discrete_devices = [d for d in ggml_devices if d.get("is_discrete")]
         effective_pool = discrete_devices if discrete_devices else ggml_devices
@@ -699,10 +458,17 @@ class VLMSession:
         )
 
         # Fallback: se Vulkan reportou 0 na VRAM mas nvidia-smi tem dados para a mesma GPU
-        if selected and vram_free_mb <= 0.0 and hw_info.get("vram_free_mb", 0.0) > 0.0:
-            if selected_name.lower() in str(hw_info.get("name", "")).lower() or str(hw_info.get("name", "")).lower() in selected_name.lower():
-                vram_free_mb = float(hw_info.get("vram_free_mb", 0.0))
-                vram_total_mb = float(hw_info.get("vram_total_mb", 0.0))
+        if (
+            selected
+            and vram_free_mb <= 0.0
+            and hw_info.get("vram_free_mb", 0.0) > 0.0
+            and (
+                selected_name.lower() in str(hw_info.get("name", "")).lower()
+                or str(hw_info.get("name", "")).lower() in selected_name.lower()
+            )
+        ):
+            vram_free_mb = float(hw_info.get("vram_free_mb", 0.0))
+            vram_total_mb = float(hw_info.get("vram_total_mb", 0.0))
 
         hardware_gpu_detected = bool(ggml_devices) or bool(hw_info.get("has_gpu"))
         binary_missing_gpu_support = (not gpu_supported) and bool(hw_info.get("has_gpu"))
@@ -727,7 +493,7 @@ class VLMSession:
         cls,
         acceleration: Optional[str] = None,
         gpu_supported: Optional[bool] = None,
-    ) -> Tuple[str, int, bool]:
+    ) -> tuple[str, int, bool]:
         """
         Resolve o modo efetivo de aceleração ('auto', 'cpu', 'gpu'),
         o valor de n_gpu_layers (-1 para GPU ou 0 para CPU) e a disponibilidade de GPU.
@@ -755,8 +521,8 @@ class VLMSession:
         mmproj_path: Optional[Union[str, Path]] = None,
         n_ctx: Optional[int] = None,
         acceleration: Optional[str] = None,
-        diagnostics: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        diagnostics: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
         """
         Calcula o plano adaptativo de alocação em GPU (n_gpu_layers, main_gpu, split_mode e
         mmproj_use_gpu) respeitando a VRAM livre real para evitar OOM em GPUs de 4–6 GB.
@@ -929,7 +695,7 @@ class VLMSession:
         mmproj_path: Optional[Union[str, Path]] = None,
         min_free_ram_mb: float = VLM_MIN_FREE_RAM_MB,
         acceleration: Optional[str] = None,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Verifica a prontidão da estação de trabalho para execução do motor VLM local.
         Retorna dicionário estruturado para consumo pela interface gráfica e pelo orquestrador.
@@ -1038,6 +804,7 @@ class VLMSession:
         def _wrapped_init_mtmd_context(llama_model: Any):
             with _LLAMA_DEVICE_PATCH_LOCK:
                 orig_default = mtmd_cpp.mtmd_context_params_default
+                orig_init_file = getattr(mtmd_cpp, "mtmd_init_from_file", None)
 
                 def _cpu_mtmd_params():
                     params = orig_default()
@@ -1046,11 +813,22 @@ class VLMSession:
                         params.device = None
                     return params
 
+                def _cpu_mtmd_init_from_file(mmproj_fname, text_model, ctx_params):
+                    if ctx_params is not None and hasattr(ctx_params, "use_gpu"):
+                        ctx_params.use_gpu = False
+                    if ctx_params is not None and hasattr(ctx_params, "device"):
+                        ctx_params.device = None
+                    return orig_init_file(mmproj_fname, text_model, ctx_params)
+
                 mtmd_cpp.mtmd_context_params_default = _cpu_mtmd_params
+                if callable(orig_init_file):
+                    mtmd_cpp.mtmd_init_from_file = _cpu_mtmd_init_from_file
                 try:
                     return orig_init(llama_model)
                 finally:
                     mtmd_cpp.mtmd_context_params_default = orig_default
+                    if callable(orig_init_file):
+                        mtmd_cpp.mtmd_init_from_file = orig_init_file
 
         handler._init_mtmd_context = _wrapped_init_mtmd_context
 
@@ -1087,7 +865,7 @@ class VLMSession:
                     f"Falha ao instanciar handler multimodal para {self.mmproj_path}: {exc_mtmd}"
                 ) from exc_qwen
 
-    def _load_llama_with_step_down(self, plan: Dict[str, Any]) -> Tuple[Any, int]:
+    def _load_llama_with_step_down(self, plan: dict[str, Any]) -> tuple[Any, int]:
         """
         Carrega a instância Llama seguindo os degraus do plano adaptativo de VRAM.
         Em caso de falha de alocação na GPU, reduz progressivamente n_gpu_layers até CPU (0),
@@ -1101,10 +879,36 @@ class VLMSession:
         split_mode = int(plan.get("split_mode", _LLAMA_SPLIT_MODE_NONE))
         use_explicit_gpu = bool(plan.get("use_explicit_gpu_selection", False))
         n_gpu_layers = int(plan["n_gpu_layers"])
-        step_candidates: List[int] = list(
+        step_candidates: list[int] = list(
             plan.get("step_down_candidates") or ([n_gpu_layers, 0] if n_gpu_layers != 0 else [0])
         )
         threads = min(8, os.cpu_count() or 4)
+
+        def _release_handler(h: Any) -> None:
+            if h is None:
+                return
+            h_close = getattr(h, "close", None)
+            if callable(h_close):
+                try:
+                    h_close()
+                except Exception:
+                    pass
+            else:
+                mtmd_ctx = getattr(h, "_mtmd_ctx", None) or getattr(h, "mtmd_ctx", None)
+                if mtmd_ctx is not None:
+                    mtmd_cpp = getattr(h, "_mtmd_cpp", None)
+                    mtmd_free = getattr(mtmd_cpp, "mtmd_free", None) if mtmd_cpp is not None else None
+                    if callable(mtmd_free):
+                        try:
+                            mtmd_free(mtmd_ctx)
+                        except Exception:
+                            pass
+                    for attr in ("_mtmd_ctx", "mtmd_ctx"):
+                        if hasattr(h, attr):
+                            try:
+                                setattr(h, attr, None)
+                            except Exception:
+                                pass
 
         handler = self._build_chat_handler(mmproj_use_gpu)
         self.chat_handler = handler
@@ -1113,12 +917,16 @@ class VLMSession:
         for idx_try, cand_layers in enumerate(step_candidates):
             if cand_layers == 0 and idx_try > 0 and mmproj_use_gpu:
                 mmproj_use_gpu = False
+                old_h = handler
+                handler = None
                 self.chat_handler = None
+                _release_handler(old_h)
+                del old_h
                 gc.collect()
                 handler = self._build_chat_handler(False)
                 self.chat_handler = handler
 
-            llama_kwargs: Dict[str, Any] = {
+            llama_kwargs: dict[str, Any] = {
                 "model_path": str(self.model_path),
                 "chat_handler": handler,
                 "n_ctx": self.n_ctx,
@@ -1308,6 +1116,12 @@ class VLMSession:
                         mtmd_free(mtmd_ctx)
                     except Exception:
                         pass
+                for attr in ("_mtmd_ctx", "mtmd_ctx"):
+                    if hasattr(handler_ref, attr):
+                        try:
+                            setattr(handler_ref, attr, None)
+                        except Exception:
+                            pass
 
         if self._reserved_mb > 0.0:
             MemoryGovernor.release_model()
@@ -1317,15 +1131,16 @@ class VLMSession:
 
     def create_chat_completion(
         self,
-        messages: List[Dict[str, Any]],
+        messages: list[dict[str, Any]],
         max_tokens: int = 512,
-        temperature: float = 0.0,
+        temperature: Optional[float] = None,
         thinking_mode: bool = False,
         **kwargs,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Executa inferência compatível com chat_handler e create_chat_completion.
-        Configura enable_thinking e temperature=0.6 quando thinking_mode for solicitado.
+        Aplica os parâmetros de sampling configurados (sobrescrevendo defaults ocultos do handler)
+        e eleva temperaturas <= 0.1 para VLM_DEFAULT_THINKING_TEMPERATURE quando thinking_mode=True.
         """
         if self.model is None:
             raise VLMUnavailableError("Sessão VLM não está inicializada.")
@@ -1340,72 +1155,74 @@ class VLMSession:
                         if not str(img_url).startswith("data:image/"):
                             raise ValueError("image_url em sessão VLM local deve usar exclusivamente esquema data:image/ (operação 100% offline).")
 
+        resolved_temp = float(self.temperature if temperature is None else temperature)
         if thinking_mode:
-            if temperature == 0.0:
-                temperature = 0.6
+            if resolved_temp <= 0.1:
+                resolved_temp = float(VLM_DEFAULT_THINKING_TEMPERATURE)
             kwargs["enable_thinking"] = True
             kwargs["thinking_mode"] = True
         else:
             kwargs.setdefault("enable_thinking", False)
             kwargs.setdefault("thinking_mode", False)
 
-        if self.chat_handler is not None:
-            try:
-                return self.chat_handler(
-                    llama=self.model,
-                    messages=messages,
-                    max_tokens=max_tokens,
-                    temperature=temperature,
-                    **kwargs,
-                )
-            except TypeError:
-                filtered_kwargs = {
-                    k: v for k, v in kwargs.items()
-                    if k not in ("enable_thinking", "thinking_mode")
-                }
-                try:
-                    return self.chat_handler(
-                        llama=self.model,
-                        messages=messages,
-                        max_tokens=max_tokens,
-                        temperature=temperature,
-                        **filtered_kwargs,
-                    )
-                except TypeError:
-                    return self.chat_handler(
-                        llama=self.model,
-                        messages=messages,
-                        max_tokens=max_tokens,
-                        temperature=temperature,
-                    )
+        kwargs.setdefault("top_p", self.top_p)
+        kwargs.setdefault("top_k", self.top_k)
+        kwargs.setdefault("min_p", self.min_p)
+        kwargs.setdefault("typical_p", self.typical_p)
+        kwargs.setdefault("repeat_penalty", self.repeat_penalty)
+        kwargs.setdefault("presence_penalty", self.presence_penalty)
 
-        try:
-            return self.model.create_chat_completion(
+        if self.chat_handler is not None:
+            filtered_kwargs = self._filter_supported_kwargs(self.chat_handler, kwargs)
+            return self.chat_handler(
+                llama=self.model,
                 messages=messages,
                 max_tokens=max_tokens,
-                temperature=temperature,
-                **kwargs,
+                temperature=resolved_temp,
+                **filtered_kwargs,
             )
-        except TypeError:
-            filtered_kwargs = {
-                k: v for k, v in kwargs.items()
-                if k not in ("enable_thinking", "thinking_mode")
-            }
-            try:
-                return self.model.create_chat_completion(
-                    messages=messages,
-                    max_tokens=max_tokens,
-                    temperature=temperature,
-                    **filtered_kwargs,
-                )
-            except TypeError:
-                return self.model.create_chat_completion(
-                    messages=messages,
-                    max_tokens=max_tokens,
-                    temperature=temperature,
-                )
 
-    def locate_regions(self, image_rgb: Any) -> List[VlmRegion]:
+        filtered_kwargs = self._filter_supported_kwargs(self.model.create_chat_completion, kwargs)
+        return self.model.create_chat_completion(
+            messages=messages,
+            max_tokens=max_tokens,
+            temperature=resolved_temp,
+            **filtered_kwargs,
+        )
+
+    @staticmethod
+    def _filter_supported_kwargs(callable_obj: Any, candidate_kwargs: dict[str, Any]) -> dict[str, Any]:
+        """Filtra kwargs aceitos via inspect.signature para evitar fallback amplo por TypeError."""
+        if not candidate_kwargs:
+            return {}
+        try:
+            sig = inspect.signature(callable_obj)
+        except (ValueError, TypeError) as exc:
+            logger.debug(f"Assinatura indisponível para {callable_obj}; mantendo kwargs sem filtragem: {exc}")
+            return dict(candidate_kwargs)
+
+        params = sig.parameters
+        if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            return dict(candidate_kwargs)
+
+        accepted: dict[str, Any] = {}
+        omitted: list[str] = []
+        for k, v in candidate_kwargs.items():
+            param = params.get(k)
+            if param is not None and param.kind in (
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.KEYWORD_ONLY,
+            ):
+                accepted[k] = v
+            else:
+                omitted.append(k)
+        if omitted:
+            logger.debug(
+                f"Parâmetros não suportados por {getattr(callable_obj, '__name__', callable_obj)} omitidos: {omitted}"
+            )
+        return accepted
+
+    def locate_regions(self, image_rgb: Any) -> list[VlmRegion]:
         """
         Localiza caixas delimitadoras e classifica regiões de interesse na imagem da página inteira.
         Solicita saída JSON com coordenadas normalizadas [0, 1000] agrupadas em macro-regiões
@@ -1431,6 +1248,10 @@ class VLMSession:
             {
                 "role": "user",
                 "content": [
+                    {
+                        "type": "text",
+                        "text": "Locate all handwritten notes, stamps, and signatures on this page and return the JSON array.",
+                    },
                     {"type": "image_url", "image_url": {"url": data_uri}},
                 ],
             },
@@ -1441,6 +1262,7 @@ class VLMSession:
             max_tokens=512,
             temperature=0.0,
             thinking_mode=False,
+            repeat_penalty=1.0,
         )
         content, _ = _extract_choice_text(response)
         cleaned = strip_thinking_content(content, thinking_mode=False)
@@ -1468,44 +1290,104 @@ class VLMSession:
         elif hasattr(crop_rgb, "size"):
             crop_pixels = int(crop_rgb.size[0]) * int(crop_rgb.size[1])
 
-        eff_max_mp = 1.2 if (label in ("manuscrito", "handwriting") or crop_pixels > 300_000) else 0.8
+        eff_max_mp = 1.8 if (label in ("manuscrito", "handwriting", "pagina_completa", "full_page") or crop_pixels > 300_000) else 1.0
         data_uri, _, _ = encode_image_to_data_uri(crop_rgb, max_megapixels=eff_max_mp)
         lang_name, illegible_marker = get_document_language_spec(lang)
+        is_pt = is_portuguese_lang(lang)
 
-        system_parts = [
-            "You are a specialist document OCR engine for public audit records.",
-            (
-                f"Language rule: The document is written in {lang_name}. "
-                f"Transcribe verbatim in {lang_name}, preserving original spelling, accents, "
-                "numbers, percentages, fractions, parentheses, currency values, and line breaks. "
-                "Do NOT translate, summarize, or paraphrase any text."
-            ),
-        ]
-        if label in ("manuscrito", "handwriting"):
-            system_parts.append(
-                "Transcribe with extreme accuracy every handwritten cursive or block word visible in this image "
-                "from the very first line to the last line (administrative dispatches, marginal notes, dates, "
-                "percentages, symbols, and values), keeping all legible words and original line breaks."
-            )
-        elif label in ("assinatura", "signature"):
-            system_parts.append(
-                "Transcribe any legible name, identified rubric, or handwritten text associated with this signature, preserving line breaks."
-            )
+        if is_pt:
+            system_parts = [
+                "Você é um motor especialista de OCR documental para registros de auditoria pública.",
+                (
+                    "Regra de idioma: o documento está em Português do Brasil (pt-BR). "
+                    "Transcreva literalmente em português, preservando grafia original, acentos, "
+                    "números, porcentagens, frações, parênteses, valores monetários e quebras de linha. "
+                    "NÃO traduza, NÃO resuma, NÃO parafraseie e NUNCA substitua palavras manuscritas "
+                    "incertas por palavras em inglês."
+                ),
+                (
+                    "NÃO emita tags HTML (como <table>, <tr>, <td>, <br>, <figure>, <img>) nem blocos "
+                    "de código Markdown. Retorne APENAS o texto bruto transcrito."
+                ),
+                f"Se uma palavra estiver completamente ilegível, escreva {illegible_marker}. Não adicione comentários, saudações ou explicações.",
+            ]
+
+            if label in ("pagina_completa", "full_page"):
+                user_instruction = (
+                    "Transcreva todo o texto visível nesta página do documento em Português do Brasil (pt-BR) "
+                    "de cima para baixo (texto impresso, cabeçalhos, carimbos, tabelas e anotações manuscritas), "
+                    "preservando grafia original, acentos, números, porcentagens, frações e quebras de linha."
+                )
+            elif label in ("manuscrito", "handwriting"):
+                user_instruction = (
+                    "Transcreva com máxima precisão cada palavra manuscrita cursiva ou de fôrma visível "
+                    "nesta imagem em Português do Brasil (pt-BR), da primeira à última linha (despachos "
+                    "administrativos, notas marginais, datas, porcentagens, frações, símbolos e valores). "
+                    "Preserve exatamente uma quebra de linha para cada linha física escrita ou pautada na imagem; "
+                    "NÃO agrupe múltiplas linhas físicas em um único parágrafo."
+                )
+            elif label in ("assinatura", "signature"):
+                user_instruction = (
+                    "Transcreva qualquer nome legível, rubrica identificada ou texto manuscrito associado a esta "
+                    "assinatura em Português do Brasil (pt-BR), preservando as quebras de linha."
+                )
+            elif label in ("carimbo", "stamp"):
+                user_instruction = (
+                    f"Transcreva o texto exato visível neste carimbo institucional ({label}) em Português do Brasil (pt-BR) "
+                    "do início ao fim, preservando números, datas, pontuação e quebras de linha."
+                )
+            else:
+                user_instruction = (
+                    f"Transcreva o texto exato visível nesta região do documento ({label}) em Português do Brasil (pt-BR) "
+                    "do início ao fim, preservando fielmente números, valores, símbolos, pontuação e quebras de linha."
+                )
         else:
-            system_parts.append(
-                f"Transcribe the exact visible text in this document region ({label}) from start to finish, "
-                "faithfully preserving numbers, values, symbols, punctuation, and line breaks."
-            )
+            system_parts = [
+                "You are a specialist document OCR engine for public audit records.",
+                (
+                    f"Language rule: The document is written in {lang_name}. "
+                    f"Transcribe verbatim in {lang_name}, preserving original spelling, accents, "
+                    "numbers, percentages, fractions, parentheses, currency values, and line breaks. "
+                    "Do NOT translate, summarize, or paraphrase any text. Never switch languages or "
+                    "substitute uncertain words with another language."
+                ),
+                (
+                    "Do NOT emit HTML tags (such as <table>, <tr>, <td>, <br>, <figure>, <img>) or Markdown code blocks. "
+                    "Return ONLY the raw transcribed text."
+                ),
+                f"If a word is completely illegible, write {illegible_marker}. Do not add comments, greetings, or explanations.",
+            ]
 
-        system_parts.append(
-            "Do NOT emit HTML tags (such as <table>, <tr>, <td>, <br>, <figure>, <img>) or Markdown code blocks. "
-            "Return ONLY the raw transcribed text."
-        )
-        system_parts.append(
-            f"If a word is completely illegible, write {illegible_marker}. Do not add comments, greetings, or explanations."
-        )
+            if label in ("pagina_completa", "full_page"):
+                user_instruction = (
+                    f"Transcribe all visible text on this document page in {lang_name} from top to bottom "
+                    "(printed text, headers, stamps, tables, and handwritten notes), preserving original spelling, "
+                    "accents, numbers, percentages, fractions, and line breaks."
+                )
+            elif label in ("manuscrito", "handwriting"):
+                user_instruction = (
+                    f"Transcribe with extreme accuracy every handwritten cursive or block word visible in this image "
+                    f"in {lang_name} from the first line to the last line (administrative dispatches, marginal notes, "
+                    "dates, percentages, fractions, symbols, and values). Preserve one line break per physical written "
+                    "line; do NOT merge multiple visual lines into a single paragraph."
+                )
+            elif label in ("assinatura", "signature"):
+                user_instruction = (
+                    f"Transcribe any legible name, identified rubric, or handwritten text associated with this signature "
+                    f"in {lang_name}, preserving line breaks."
+                )
+            elif label in ("carimbo", "stamp"):
+                user_instruction = (
+                    f"Transcribe the exact visible text of this institutional stamp ({label}) in {lang_name} "
+                    "from start to finish, preserving numbers, dates, punctuation, and line breaks."
+                )
+            else:
+                user_instruction = (
+                    f"Transcribe the exact visible text in this document region ({label}) in {lang_name} "
+                    "from start to finish, faithfully preserving numbers, values, symbols, punctuation, and line breaks."
+                )
 
-        # Suprime tesseract_hint quando for manuscrito/assinatura ou quando o rascunho parecer ruído fragmentado
+        # Suprime tesseract_hint quando for manuscrito/assinatura/carimbo/página completa ou quando o rascunho parecer ruído fragmentado
         clean_hint = (tesseract_hint or "").strip()
         hint_tokens = clean_hint.split()
         hint_looks_noisy = bool(
@@ -1515,12 +1397,17 @@ class VLMSession:
         )
         if (
             clean_hint
-            and label not in ("manuscrito", "assinatura", "handwriting", "signature")
+            and label not in ("manuscrito", "assinatura", "carimbo", "pagina_completa", "handwriting", "signature", "stamp", "full_page")
             and not hint_looks_noisy
         ):
-            system_parts.append(
-                f"Preliminary optical OCR draft (may contain character errors; fix only what differs from the image):\n{clean_hint}"
-            )
+            if is_pt:
+                system_parts.append(
+                    f"Rascunho preliminar de OCR óptico (pode conter erros de caracteres; corrija apenas o que divergir da imagem):\n{clean_hint}"
+                )
+            else:
+                system_parts.append(
+                    f"Preliminary optical OCR draft (may contain character errors; fix only what differs from the image):\n{clean_hint}"
+                )
         if rules_prompt and rules_prompt.strip():
             system_parts.append(rules_prompt.strip())
 
@@ -1529,7 +1416,7 @@ class VLMSession:
         # Cálculo de janela de resposta proporcional ao tamanho do rascunho e dimensões do recorte/página
         tokens_hint = len(hint_tokens) * 3 if hint_tokens else 128
 
-        if crop_pixels > 600_000:
+        if crop_pixels > 600_000 or label in ("pagina_completa", "full_page"):
             base_tokens = 1536
         elif label in ("manuscrito", "handwriting") or crop_pixels > 150_000:
             base_tokens = 768
@@ -1544,16 +1431,15 @@ class VLMSession:
         max_ctx_tokens = max(128, int(getattr(self, "n_ctx", VLM_CTX) or VLM_CTX) // 2)
         if thinking_mode:
             max_tokens = min(max_ctx_tokens, max(base_tokens, min(cap_thinking, tokens_hint + 512)))
-            temp = 0.6
         else:
             max_tokens = min(max_ctx_tokens, max(base_tokens, min(cap_non_thinking, max(tokens_hint * 2, base_tokens))))
-            temp = 0.0
 
         messages = [
             {"role": "system", "content": full_system_prompt},
             {
                 "role": "user",
                 "content": [
+                    {"type": "text", "text": user_instruction},
                     {"type": "image_url", "image_url": {"url": data_uri}},
                 ],
             },
@@ -1562,7 +1448,7 @@ class VLMSession:
         response = self.create_chat_completion(
             messages=messages,
             max_tokens=max_tokens,
-            temperature=temp,
+            temperature=None,
             thinking_mode=thinking_mode,
         )
         content, finish_reason = _extract_choice_text(response)
@@ -1575,13 +1461,107 @@ class VLMSession:
             retry_resp = self.create_chat_completion(
                 messages=messages,
                 max_tokens=retry_max_tokens,
-                temperature=0.0,
+                temperature=None,
                 thinking_mode=False,
             )
             retry_content, _ = _extract_choice_text(retry_resp)
             cleaned = strip_thinking_content(retry_content, thinking_mode=False)
-        sanitized = strip_forbidden_crop_tags(strip_markdown_fences(cleaned))
-        return sanitized.strip()
+        sanitized = strip_forbidden_crop_tags(strip_markdown_fences(cleaned)).strip()
+        suspected_en = detect_suspected_english_codeswitch(sanitized, lang)
+        if suspected_en:
+            logger.warning(
+                "Possível code-switching para inglês detectado na transcrição VLM (%s): %s",
+                label,
+                suspected_en,
+            )
+        return sanitized
+
+
+# ==============================================================================
+# Helper Unificado de Transcrição de Página Completa (Markdown)
+# ==============================================================================
+
+
+def run_vlm_page_markdown(
+    vlm_session: Any,
+    image_bytes: bytes,
+    system_prompt: str,
+    user_task: str,
+    thinking_mode: bool = False,
+    max_megapixels: float = 1.8,
+    max_tokens_cap: int = 2048,
+) -> str:
+    """Executa transcrição de página em Markdown com temperatura, n_ctx e retry sem thinking unificados."""
+    from src.config.settings import settings
+
+    data_uri, _, _ = encode_image_to_data_uri(image_bytes, max_megapixels=max_megapixels)
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": user_task},
+                {"type": "image_url", "image_url": {"url": data_uri}},
+            ],
+        },
+    ]
+
+    session_temp = getattr(vlm_session, "temperature", None)
+    raw_temp = (
+        session_temp
+        if session_temp is not None
+        else getattr(settings, "vlm_temperature", VLM_DEFAULT_TEMPERATURE)
+    )
+    base_temp = float(VLM_DEFAULT_TEMPERATURE if raw_temp is None else raw_temp)
+    resolved_temp = (
+        float(VLM_DEFAULT_THINKING_TEMPERATURE)
+        if (thinking_mode and base_temp <= 0.1)
+        else base_temp
+    )
+
+    session_ctx = int(getattr(vlm_session, "n_ctx", VLM_CTX) or VLM_CTX)
+    max_ctx_tokens = max(128, session_ctx // 2)
+    max_tokens = min(int(max_tokens_cap), max_ctx_tokens)
+
+    response = vlm_session.create_chat_completion(
+        messages=messages,
+        max_tokens=max_tokens,
+        temperature=resolved_temp,
+        thinking_mode=thinking_mode,
+    )
+    output_text, finish_reason = _extract_choice_text(response)
+    enforce_think = _should_enforce_thinking_closure(
+        output_text, thinking_mode, finish_reason
+    )
+    cleaned = strip_thinking_content(output_text, thinking_mode=enforce_think)
+    is_truncated_length = str(finish_reason or "").strip().lower() == "length"
+    should_retry_no_think = bool(
+        thinking_mode and ((enforce_think and not cleaned.strip()) or is_truncated_length)
+    )
+    if should_retry_no_think:
+        logger.info(
+            "Transcrição Markdown em thinking_mode truncou (finish_reason=%s); repetindo com thinking_mode=False.",
+            finish_reason,
+        )
+        retry_temp = float(VLM_DEFAULT_TEMPERATURE if raw_temp is None else raw_temp)
+        retry_cap = min(max_ctx_tokens, 2048)
+        retry_resp = vlm_session.create_chat_completion(
+            messages=messages,
+            max_tokens=retry_cap,
+            temperature=retry_temp,
+            thinking_mode=False,
+        )
+        retry_text, retry_reason = _extract_choice_text(retry_resp)
+        retry_cleaned = strip_thinking_content(retry_text, thinking_mode=False)
+        if retry_cleaned.strip() and (
+            not cleaned.strip()
+            or str(retry_reason or "").strip().lower() != "length"
+            or len(retry_cleaned.strip()) > len(cleaned.strip())
+        ):
+            cleaned = retry_cleaned
+
+    sanitized = strip_forbidden_doc_tags(strip_markdown_fences(cleaned))
+    return sanitized.strip()
 
 
 # ==============================================================================
@@ -1652,9 +1632,12 @@ class LocalAIEngine:
             desired_accel = "auto"
 
         with cls._lock:
-            if cls._session_instance is not None and cls._current_model_path == str(m_path):
-                if cls._session_instance.acceleration == desired_accel:
-                    return cls._session_instance.model
+            if (
+                cls._session_instance is not None
+                and cls._current_model_path == str(m_path)
+                and cls._session_instance.acceleration == desired_accel
+            ):
+                return cls._session_instance.model
 
             cls.unload_model()
             is_real_model = m_path.stat().st_size > 10 * 1024 * 1024
@@ -1667,15 +1650,18 @@ class LocalAIEngine:
 
     @classmethod
     def unload_model(cls) -> None:
-        """Libera os ponteiros C da memória, encerra a sessão VLM e força coleta de lixo."""
+        """Libera os ponteiros C da memória, encerra a sessão VLM própria e força coleta de lixo."""
+        had_session = False
         with cls._lock:
             if cls._session_instance is not None:
+                had_session = True
                 logger.info("Descarregando modelo VLM via VLMSession e liberando tensores...")
                 cls._session_instance.close()
                 cls._session_instance = None
             cls._model_instance = None
             cls._current_model_path = None
-        MemoryGovernor.release_model()
+        if had_session:
+            MemoryGovernor.release_model()
         gc.collect()
         new_ram = MemoryGovernor.get_current_rss_mb()
         logger.info(f"Memória após descarregamento do VLM: {new_ram} MB")
@@ -1684,11 +1670,32 @@ class LocalAIEngine:
     def _build_rules_system_prompt(
         lang: str = "por",
         custom_prompt: str = "",
-        active_rules: Optional[List[str]] = None,
+        active_rules: Optional[list[str]] = None,
     ) -> str:
         """Compila o system prompt institucional com as diretrizes da CGM-Rio e instrução da tarefa."""
         lang_name, _ = get_document_language_spec(lang)
         system_instructions = compile_prompt_rules_text(active_rules, bullet_with_title=True)
+        if is_portuguese_lang(lang):
+            user_content = (
+                (custom_prompt or "").strip()
+                or "Transcreva o conteúdo completo desta página do documento com máxima precisão em Português do Brasil (pt-BR)."
+            )
+            guidelines_block = (
+                f"Siga rigorosamente estas diretrizes oficiais de transcrição:\n{system_instructions}\n\n"
+                if system_instructions
+                else ""
+            )
+            return (
+                "Você é um assistente especialista em transcrição de documentos de auditoria pública.\n"
+                "Regra de idioma: o documento está em Português do Brasil (pt-BR). Transcreva todo o texto literalmente "
+                "em português sem traduzir títulos, termos, carimbos ou anotações e NUNCA misture palavras em inglês no texto transcrito.\n"
+                "Regra de fidelidade: preserve rigorosamente a ordem visual da página do topo ao rodapé, sem omitir "
+                "cabeçalhos/metadados nem reordenar seções; preserve siglas, frações (ex.: 2/3, 1/3), números e o sentido exato dos verbos sem alterá-los.\n"
+                f"{guidelines_block}"
+                "Regra de formatação: NÃO emita tags <figure> ou <img>. Transcreva o conteúdo textual e tabelas diretamente em Markdown limpo.\n\n"
+                f"Instrução da tarefa: {user_content}"
+            )
+
         user_content = (
             (custom_prompt or "").strip()
             or f"Transcribe the full content of this document page with maximum accuracy in {lang_name}."
@@ -1700,7 +1707,10 @@ class LocalAIEngine:
         )
         return (
             "You are a specialist public audit document transcription assistant.\n"
-            f"Language rule: The document language is {lang_name}. Transcribe all text verbatim in {lang_name} without translating headings, terms, stamps, or notes.\n"
+            f"Language rule: The document language is {lang_name}. Transcribe all text verbatim in {lang_name} "
+            "without translating headings, terms, stamps, or notes, and NEVER switch languages or mix English words.\n"
+            "Fidelity rule: preserve the exact top-to-bottom visual page order without omitting headers/metadata or "
+            "reordering sections; preserve acronyms, fractions, numerals, and exact verb polarity.\n"
             f"{guidelines_block}"
             "Formatting rule: Do NOT emit <figure> or <img> tags. Transcribe textual content and tables directly in clean Markdown.\n\n"
             f"Task instruction: {user_content}"
@@ -1715,7 +1725,7 @@ class LocalAIEngine:
         thinking_mode: bool = False,
         lang: str = "por",
         acceleration: Optional[str] = None,
-        active_rules: Optional[List[str]] = None,
+        active_rules: Optional[list[str]] = None,
     ) -> str:
         """
         Executa transcrição semântica aplicando as diretrizes institucionais do repositório.
@@ -1748,38 +1758,39 @@ class LocalAIEngine:
             )
 
         try:
+            lang_name, _ = get_document_language_spec(lang)
+            if is_portuguese_lang(lang):
+                user_task = (
+                    (custom_prompt or "").strip()
+                    or "Transcreva o conteúdo completo desta página do documento com máxima precisão em Português do Brasil (pt-BR) usando Markdown limpo, preservando a ordem visual exata do topo ao rodapé."
+                )
+            else:
+                user_task = (
+                    (custom_prompt or "").strip()
+                    or f"Transcribe the full content of this document page with maximum accuracy in {lang_name} using clean Markdown."
+                )
             with VLMSession(
                 model_path=m_path,
                 mmproj_path=mmproj_path,
                 acceleration=acceleration,
                 require_available_ram=True,
             ) as session:
-                data_uri, _, _ = encode_image_to_data_uri(image_bytes, max_megapixels=1.0)
-                messages = [
-                    {"role": "system", "content": full_system_prompt},
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "image_url", "image_url": {"url": data_uri}},
-                        ],
-                    },
-                ]
-                temp = 0.6 if thinking_mode else 0.1
-                session_ctx = int(getattr(session, "n_ctx", VLM_CTX) or VLM_CTX)
-                max_tokens = min(2048 if thinking_mode else 1024, max(128, session_ctx // 2))
-                response = session.create_chat_completion(
-                    messages=messages,
-                    max_tokens=max_tokens,
-                    temperature=temp,
+                md_out = run_vlm_page_markdown(
+                    vlm_session=session,
+                    image_bytes=image_bytes,
+                    system_prompt=full_system_prompt,
+                    user_task=user_task,
                     thinking_mode=thinking_mode,
+                    max_megapixels=1.8,
+                    max_tokens_cap=4096 if thinking_mode else 2048,
                 )
-                output_text, finish_reason = _extract_choice_text(response)
-                enforce_think = _should_enforce_thinking_closure(
-                    output_text, thinking_mode, finish_reason
-                )
-                cleaned = strip_thinking_content(output_text, thinking_mode=enforce_think)
-                sanitized = strip_forbidden_doc_tags(strip_markdown_fences(cleaned))
-                return sanitized.strip()
+                suspected_en = detect_suspected_english_codeswitch(md_out, lang)
+                if suspected_en:
+                    logger.warning(
+                        "Possível code-switching para inglês detectado na transcrição Markdown: %s",
+                        suspected_en,
+                    )
+                return md_out
         finally:
             gc.collect()
 
@@ -1789,14 +1800,14 @@ class LocalAIEngine:
         input_path: Union[str, Path],
         output_md_path: Optional[Union[str, Path]] = None,
         custom_prompt: str = "",
-        pages: Optional[List[int]] = None,
+        pages: Optional[list[int]] = None,
         worker: Any = None,
         model_path: Optional[Union[str, Path]] = None,
         mmproj_path: Optional[Union[str, Path]] = None,
         thinking_mode: bool = False,
         lang: str = "por",
         acceleration: Optional[str] = None,
-        active_rules: Optional[List[str]] = None,
+        active_rules: Optional[list[str]] = None,
     ) -> str:
         """
         Transcreve um documento completo mantendo uma única VLMSession aberta durante todo o job.
@@ -1815,33 +1826,38 @@ class LocalAIEngine:
 
         from src.engines.pdf_structural import PDFStructuralEngine
 
-        doc = PDFStructuralEngine.open_document_as_pdf(str(input_file))
-        total_pages = len(doc)
-
-        # Seleciona páginas alvo (1-indexed)
-        if pages is not None:
-            target_pages = [p for p in pages if 1 <= p <= total_pages]
+        transcribed_sections: list[str] = []
+        lang_name, _ = get_document_language_spec(lang)
+        if is_portuguese_lang(lang):
+            user_task = (
+                (custom_prompt or "").strip()
+                or "Transcreva o conteúdo completo desta página do documento com máxima precisão em Português do Brasil (pt-BR) usando Markdown limpo, preservando a ordem visual exata do topo ao rodapé."
+            )
         else:
-            target_pages = list(range(1, total_pages + 1))
+            user_task = (
+                (custom_prompt or "").strip()
+                or f"Transcribe the full content of this document page with maximum accuracy in {lang_name} using clean Markdown."
+            )
 
-        if not target_pages:
-            try:
-                doc.close()
-            finally:
-                MemoryGovernor.enforce_clean_cycle()
-            return ""
-
-        transcribed_sections: List[str] = []
-
+        doc = PDFStructuralEngine.open_document_as_pdf(str(input_file))
         try:
+            total_pages = len(doc)
+
+            # Seleciona páginas alvo (1-indexed)
+            if pages is not None:
+                target_pages = [p for p in pages if 1 <= p <= total_pages]
+            else:
+                target_pages = list(range(1, total_pages + 1))
+
+            if not target_pages:
+                return ""
+
             with VLMSession(
                 model_path=model_path,
                 mmproj_path=mmproj_path,
                 acceleration=acceleration,
                 require_available_ram=True,
             ) as session:
-                session_ctx = int(getattr(session, "n_ctx", VLM_CTX) or VLM_CTX)
-                max_ctx_tokens = max(128, session_ctx // 2)
                 for idx, page_num in enumerate(target_pages):
                     # Verificação de interrupção ou pausa solicitada pelo usuário
                     if worker is not None:
@@ -1859,42 +1875,30 @@ class LocalAIEngine:
                                 f"Transcrevendo página {page_num}/{total_pages} com VLM local...",
                             )
 
-                    # Renderização segura da página em até 150 DPI (protegido contra páginas gigantes)
-                    from src.engines.ocr.preprocess import clamp_safe_dpi
-
+                    # Renderização segura da página em até 150 DPI (protegido contra MediaBox gigante)
                     page = doc.load_page(page_num - 1)
-                    safe_dpi = clamp_safe_dpi(page.rect, 150)
-                    pix = page.get_pixmap(dpi=safe_dpi, colorspace=fitz.csRGB, alpha=False)
+                    zoom_mat = PDFStructuralEngine._safe_zoom_matrix(page, 150.0 / 72.0)
+                    pix = page.get_pixmap(matrix=zoom_mat, colorspace=fitz.csRGB, alpha=False)
                     page_png_bytes = pix.tobytes("png")
+                    del pix
 
-                    data_uri, _, _ = encode_image_to_data_uri(page_png_bytes, max_megapixels=1.0)
-                    del pix, page_png_bytes
-
-                    messages = [
-                        {"role": "system", "content": full_system_prompt},
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "image_url", "image_url": {"url": data_uri}},
-                            ],
-                        },
-                    ]
-
-                    temp = 0.6 if thinking_mode else 0.0
-                    max_tokens = min(2048 if thinking_mode else 1536, max_ctx_tokens)
-
-                    response = session.create_chat_completion(
-                        messages=messages,
-                        max_tokens=max_tokens,
-                        temperature=temp,
+                    page_text = run_vlm_page_markdown(
+                        vlm_session=session,
+                        image_bytes=page_png_bytes,
+                        system_prompt=full_system_prompt,
+                        user_task=user_task,
                         thinking_mode=thinking_mode,
+                        max_megapixels=1.8,
+                        max_tokens_cap=4096 if thinking_mode else 2048,
                     )
-                    page_raw, finish_reason = _extract_choice_text(response)
-                    enforce_think = _should_enforce_thinking_closure(
-                        page_raw, thinking_mode, finish_reason
-                    )
-                    cleaned = strip_thinking_content(page_raw, thinking_mode=enforce_think)
-                    page_text = strip_forbidden_doc_tags(strip_markdown_fences(cleaned)).strip()
+                    del page_png_bytes
+                    suspected_en = detect_suspected_english_codeswitch(page_text, lang)
+                    if suspected_en:
+                        logger.warning(
+                            "Página %d: possível code-switching para inglês detectado na transcrição: %s",
+                            page_num,
+                            suspected_en,
+                        )
                     transcribed_sections.append(f"## Página {page_num}\n\n{page_text}")
                     MemoryGovernor.check_and_reclaim()
                     if (idx + 1) % BATCH_SIZE == 0:

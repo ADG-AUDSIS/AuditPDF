@@ -22,27 +22,29 @@ Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 import html
 import logging
 import threading
-from typing import Optional, Set
+from typing import Optional
 from urllib.parse import urlparse
 
-from PySide6.QtWidgets import (
-    QApplication, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QCheckBox
-)
 from PySide6.QtCore import Qt, QThread
+from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from src.ui.components.icon_provider import IconProvider
+from src.ui.theme import PALETA
 
 logger = logging.getLogger("AuditPDF.AIConsent")
 
 # Lock e rastreamento em memória dos destinos (url|provedor|modelo) consentidos na sessão ativa
 _CONSENT_LOCK = threading.RLock()
-_SESSION_CONSENTED_TARGETS: Set[str] = set()
+_SESSION_CONSENTED_TARGETS: set[str] = set()
 
 
 def _normalize_target_key(
-    target_url: str, provider_type: str = "", model_name: str = ""
+    target_url: str,
+    provider_type: str = "",
+    model_name: str = "",
+    purpose: str = "document_transmission",
 ) -> str:
-    """Extrai chave normalizada (esquema + host/porta + provedor + modelo) de um destino externo."""
+    """Extrai chave normalizada (propósito + esquema + host/porta + path + provedor + modelo) de um destino externo."""
     raw = (target_url or "").strip()
     if not raw:
         host_part = "unknown"
@@ -51,7 +53,8 @@ def _normalize_target_key(
         host_part = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}" if parsed.netloc else raw.lower()
     prov = (provider_type or "").strip().lower()
     mod = (model_name or "").strip().lower()
-    return f"{host_part}|{prov}|{mod}"
+    purp = (purpose or "document_transmission").strip().lower()
+    return f"{purp}|{host_part}|{prov}|{mod}"
 
 
 class ExternalAIConsentDialog(QDialog):
@@ -73,7 +76,7 @@ class ExternalAIConsentDialog(QDialog):
         alert_layout = QHBoxLayout(alert_box)
 
         icon_lbl = QLabel(alert_box)
-        icon_lbl.setPixmap(IconProvider.get_icon("shield-alert", color="#fc814a", size=28).pixmap(28, 28))
+        icon_lbl.setPixmap(IconProvider.get_icon("shield-alert", color=PALETA["laranja"], size=28).pixmap(28, 28))
         alert_layout.addWidget(icon_lbl)
 
         header_text = QVBoxLayout()
@@ -139,13 +142,18 @@ def clear_session_consent() -> None:
 
 
 def ensure_external_ai_consent(
-    target_url: str, model_name: str, parent=None, provider_type: str = ""
+    target_url: str,
+    model_name: str,
+    parent=None,
+    provider_type: str = "",
+    purpose: str = "document_transmission",
 ) -> bool:
     """
     Exibe o diálogo de consentimento antes da primeira chamada externa para cada destino na sessão.
+    Consentimentos de teste de conexão (`purpose='connection_test'`) nunca autorizam envio documental.
     Retorna True se autorizado, False se cancelado/rejeitado ou fora da GUI thread.
     """
-    target_key = _normalize_target_key(target_url, provider_type, model_name)
+    target_key = _normalize_target_key(target_url, provider_type, model_name, purpose=purpose)
     with _CONSENT_LOCK:
         if target_key in _SESSION_CONSENTED_TARGETS:
             return True
@@ -159,7 +167,7 @@ def ensure_external_ai_consent(
     if dlg.exec() == QDialog.Accepted:
         with _CONSENT_LOCK:
             _SESSION_CONSENTED_TARGETS.add(target_key)
-        logger.info(f"Consentimento de IA externa concedido para a sessão atual ({target_url}).")
+        logger.info(f"Consentimento de IA externa ({purpose}) concedido para a sessão atual ({target_url}).")
         return True
 
     logger.info("Usuário rejeitou o consentimento de saída de dados para IA externa.")
@@ -175,6 +183,7 @@ class ExternalAIConsentModal(ExternalAIConsentDialog):
         target_url: Optional[str] = None,
         model_name: Optional[str] = None,
         provider_type: Optional[str] = None,
+        purpose: str = "document_transmission",
     ) -> bool:
         from src.config.settings import settings
         from src.engines.providers.api_provider import DEFAULT_ENDPOINTS, DEFAULT_MODELS
@@ -206,4 +215,5 @@ class ExternalAIConsentModal(ExternalAIConsentDialog):
             model_name=resolved_model,
             parent=parent,
             provider_type=effective_provider,
+            purpose=purpose,
         )

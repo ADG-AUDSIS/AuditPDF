@@ -20,14 +20,15 @@ AuditPDF - CGM-Rio.
 Utiliza ícones vetoriais SVG e padronização visual da CGM.
 """
 import html
-from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QProgressBar, QPushButton, QFrame, QSizePolicy
-)
-from PySide6.QtCore import Qt, Signal, QSize
+
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout
 
 from src.config.constants import RAM_HARD_LIMIT_MB
 from src.config.settings import settings
 from src.ui.components.icon_provider import IconProvider
+from src.ui.theme import get_theme_tokens, get_token
+
 
 class ProgressModal(QDialog):
     """Diálogo modal de progresso durante tarefas assíncronas em lotes."""
@@ -58,12 +59,14 @@ class ProgressModal(QDialog):
 
         # 1. Título da Tarefa (escapado contra RichText injection)
         title_lbl = QLabel(f"<b>Executando Tarefa:</b> {html.escape(str(task_name))}")
+        title_lbl.setObjectName("ModalTitle")
         title_lbl.setWordWrap(True)
         title_lbl.setProperty("class", "ModalTitle")
         layout.addWidget(title_lbl)
 
         # 2. Descrição do Lote Atual (PlainText evita interpretação HTML de nomes de arquivos)
         self.lbl_batch_status = QLabel(f"Iniciando processamento de {self.total_pages} folhas...")
+        self.lbl_batch_status.setObjectName("ModalSub")
         self.lbl_batch_status.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_batch_status.setWordWrap(True)
         self.lbl_batch_status.setProperty("class", "ModalSub")
@@ -89,6 +92,7 @@ class ProgressModal(QDialog):
         metrics_layout.setSpacing(4)
 
         self.lbl_speed_eta = QLabel("• Velocidade: -- páginas/min | Tempo Estimado: --:--")
+        self.lbl_speed_eta.setObjectName("ModalMetrics")
         self.lbl_speed_eta.setProperty("class", "ModalMetrics")
         metrics_layout.addWidget(self.lbl_speed_eta)
 
@@ -125,9 +129,9 @@ class ProgressModal(QDialog):
 
     def update_theme_icons(self, theme_name: str = "light") -> None:
         """Atualiza ícones dos botões de controle conforme o tema ativo."""
-        is_dark = str(theme_name or "").strip().lower() == "dark"
-        fg_color = "#f1f5f9" if is_dark else "#293241"
-        danger_color = "#f87171" if is_dark else "#b91c1c"
+        tokens = get_theme_tokens(theme_name)
+        fg_color = tokens["@text-primary@"]
+        danger_color = tokens["@danger-text@"]
         pause_icon = "play" if self.is_paused else "pause"
         if hasattr(self, "btn_pause"):
             self.btn_pause.setIcon(IconProvider.get_icon(pause_icon, color=fg_color, size=14))
@@ -158,7 +162,7 @@ class ProgressModal(QDialog):
 
     def _on_pause_clicked(self) -> None:
         self.is_paused = not self.is_paused
-        fg_color = "#f1f5f9" if getattr(settings, "theme", "light") == "dark" else "#293241"
+        fg_color = get_token("@text-primary@")
         if self.is_paused:
             self.btn_pause.setText(" Retomar")
             self.btn_pause.setIcon(IconProvider.get_icon("play", color=fg_color, size=14))

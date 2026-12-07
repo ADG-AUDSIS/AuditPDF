@@ -19,6 +19,7 @@ Suíte unitária dedicada à camada SQLite (`src/db/`), `system_info.py`,
 `formatters.py` e bordas de `ChunkStreamer`.
 """
 import sqlite3
+
 import pytest
 
 from src.core.chunk_streamer import ChunkStreamer
@@ -29,9 +30,9 @@ from src.db.repository import (
     get_recent_audit_logs,
     get_recent_sessions,
     get_session,
+    get_session_pages,
     record_audit_log,
     save_pages_metadata,
-    get_session_pages,
 )
 from src.db.schema import SCHEMA_VERSION, initialize_database
 from src.db.seed import BUILTIN_PROMPT_RULES, seed_database
@@ -70,12 +71,10 @@ def test_db_schema_version_seed_idempotent_and_immutability_triggers():
     assert "segredo123" not in latest["details"]
 
     # Triggers impedem UPDATE/DELETE em audit_logs
-    with pytest.raises(sqlite3.DatabaseError):
-        with db_conn.get_db_cursor() as cur:
-            cur.execute("UPDATE audit_logs SET action='TAMPER' WHERE id = ?", (latest["id"],))
-    with pytest.raises(sqlite3.DatabaseError):
-        with db_conn.get_db_cursor() as cur:
-            cur.execute("DELETE FROM audit_logs WHERE id = ?", (latest["id"],))
+    with pytest.raises(sqlite3.DatabaseError), db_conn.get_db_cursor() as cur:
+        cur.execute("UPDATE audit_logs SET action='TAMPER' WHERE id = ?", (latest["id"],))
+    with pytest.raises(sqlite3.DatabaseError), db_conn.get_db_cursor() as cur:
+        cur.execute("DELETE FROM audit_logs WHERE id = ?", (latest["id"],))
 
 
 def test_db_savepoint_nesting_and_unique_page_constraint():
@@ -158,6 +157,8 @@ def test_prompt_rules_builtin_filter_toggle_persistence_and_local_ai_forwarding(
     """
     import pymupdf as fitz
     from PySide6.QtWidgets import QMessageBox
+
+    from src.core.job_controller import JobController
     from src.db.repository import (
         compile_prompt_rules_text,
         get_active_prompt_rules,
@@ -167,7 +168,6 @@ def test_prompt_rules_builtin_filter_toggle_persistence_and_local_ai_forwarding(
     from src.ui.components.progress_modal import ProgressModal
     from src.ui.drawers.tool_options import AIOptionsWidget
     from src.ui.main_window import MainWindow
-    from src.core.job_controller import JobController
 
     initialize_database()
     seed_database()
@@ -194,7 +194,12 @@ def test_prompt_rules_builtin_filter_toggle_persistence_and_local_ai_forwarding(
     assert "Preservar Layout de Tabelas" not in prompt_only_ascii
 
     prompt_none = LocalAIEngine._build_rules_system_prompt(active_rules=[])
-    assert "Follow these official transcription guidelines strictly" not in prompt_none
+    assert "Siga rigorosamente estas diretrizes oficiais de transcrição" not in prompt_none
+    assert "NUNCA misture palavras em inglês" in prompt_none
+
+    consolidate_rule = next(r for r in BUILTIN_PROMPT_RULES if r["code"] == "CONSOLIDATE_MD")
+    assert "# Termo" not in consolidate_rule["system_prompt"]
+    assert "sem inventar cabeçalhos ausentes" in consolidate_rule["system_prompt"]
 
     ai_w = AIOptionsWidget()
     try:
@@ -282,3 +287,65 @@ def test_prompt_rules_builtin_filter_toggle_persistence_and_local_ai_forwarding(
     finally:
         JobController.shutdown(wait_ms=1000)
         win.close()
+
+
+def test_background_probe_does_not_block_job_controller_and_lazy_inits(qapp):
+    """run_in_background_responsive marca is_background_probe=True e __init__.py expõe símbolos lazy."""
+    import time
+
+    import src.engines.ocr as ocr_pkg
+    import src.engines.providers as prov_pkg
+    from src.core.job_controller import JobController, run_in_background_responsive
+
+    saw_is_running = []
+
+    def probe_fn():
+        time.sleep(0.05)
+        saw_is_running.append(JobController.is_running())
+        return "ok-probe"
+
+    res = run_in_background_responsive(probe_fn)
+    assert res == "ok-probe"
+    assert saw_is_running == [False]
+    assert hasattr(ocr_pkg, "HybridOcrPipeline")
+    assert hasattr(prov_pkg, "LocalAIProvider")
+    assert hasattr(prov_pkg, "ExternalAPIProvider")
+
+
+def test_close_all_connections_skips_foreign_thread_without_crashing(tmp_path):
+    """close_all_connections não tenta fechar conexão pertencente a outra thread diretamente."""
+    import threading
+
+    from src.config import constants as const_mod
+
+    orig_db = const_mod.DB_PATH
+    orig_conn_db = db_conn.DB_PATH
+    test_db = tmp_path / "thread_test.db"
+    const_mod.DB_PATH = test_db
+    db_conn.DB_PATH = test_db
+    ready = threading.Event()
+    release = threading.Event()
+    errors = []
+
+    def worker_fn():
+        try:
+            db_conn.get_connection()
+            ready.set()
+            release.wait(timeout=3.0)
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            db_conn.close_connection()
+
+    t = threading.Thread(target=worker_fn)
+    t.start()
+    try:
+        assert ready.wait(timeout=3.0)
+        # Na thread principal não deve lançar nem fechar conexão da outra thread
+        db_conn.close_all_connections()
+    finally:
+        release.set()
+        t.join(timeout=3.0)
+        const_mod.DB_PATH = orig_db
+        db_conn.DB_PATH = orig_conn_db
+    assert not errors

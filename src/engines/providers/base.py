@@ -19,7 +19,7 @@ Contrato Base Abstrato para Provedores de IA no AuditPDF.
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
 from abc import ABC, abstractmethod
-from typing import List, Dict, Any, Optional, Tuple
+from typing import Any, Optional
 
 
 class BaseAIProvider(ABC):
@@ -50,11 +50,11 @@ class BaseAIProvider(ABC):
         pass
 
     @abstractmethod
-    def locate_regions(self, image_bytes: bytes) -> List[Dict[str, Any]]:
+    def locate_regions(self, image_bytes: bytes) -> list[dict[str, Any]]:
         """Mapeia regiões de interesse (manuscritos, carimbos, tabelas) na imagem."""
         pass
 
     @abstractmethod
-    def test_connection(self) -> Tuple[bool, str]:
+    def test_connection(self) -> tuple[bool, str]:
         """Testa conectividade e credenciais do provedor."""
         pass

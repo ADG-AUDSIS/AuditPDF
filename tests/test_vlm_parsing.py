@@ -20,6 +20,7 @@ AuditPDF - CGM-Rio.
 """
 import base64
 import io
+
 import numpy as np
 import pytest
 from PIL import Image
@@ -30,11 +31,11 @@ from src.engines.local_ai_engine import (
     VLMUnavailableError,
     encode_image_to_data_uri,
     parse_vlm_regions_json,
-    strip_markdown_fences,
-    strip_thinking_content,
+    resolve_mmproj_path,
     strip_forbidden_crop_tags,
     strip_forbidden_doc_tags,
-    resolve_mmproj_path,
+    strip_markdown_fences,
+    strip_thinking_content,
 )
 from src.engines.ocr.models import VlmRegion
 
@@ -296,8 +297,9 @@ class TestThinkingModeAndMmprojResolution:
         assert not p_missing.is_file()
 
     def test_compat_create_chat_completion_positional_messages(self):
-        """Valida que o wrapper de compatibilidade aceita mensagens posicionais (*args)."""
+        """Valida que VLMSession.create_chat_completion propaga messages, enable_thinking e eleva temperatura."""
         captured = []
+
         class MockHandler:
             def __call__(self, *, llama, messages, **kwargs):
                 captured.append((messages, kwargs))
@@ -312,34 +314,8 @@ class TestThinkingModeAndMmprojResolution:
 
         session.model = MockBaseModel()
 
-        # Instancia wrapper idêntico ao de __enter__
-        orig_chat = session.model.create_chat_completion
-        def _compat(*args, **call_kwargs):
-            thinking = call_kwargs.pop("thinking_mode", None)
-            if thinking is not None:
-                call_kwargs.setdefault("enable_thinking", bool(thinking))
-                if thinking and call_kwargs.get("temperature", 0.0) == 0.0:
-                    call_kwargs["temperature"] = 0.6
-            enable_th = call_kwargs.get("enable_thinking")
-            if enable_th is not None and session.chat_handler is not None:
-                handler_kwargs = dict(call_kwargs)
-                if args and "messages" not in handler_kwargs:
-                    handler_kwargs["messages"] = args[0]
-                try:
-                    return session.chat_handler(
-                        llama=session.model,
-                        **handler_kwargs,
-                    )
-                except TypeError:
-                    pass
-            call_kwargs.pop("enable_thinking", None)
-            return orig_chat(*args, **call_kwargs)
-
-        session.model.create_chat_completion = _compat
-
-        # Chamada com messages posicional
         test_msgs = [{"role": "user", "content": "teste"}]
-        res = session.model.create_chat_completion(test_msgs, thinking_mode=True)
+        res = session.create_chat_completion(test_msgs, temperature=0.0, thinking_mode=True)
         assert res["choices"][0]["message"]["content"] == "ok"
         assert len(captured) == 1
         msgs_arg, kw_arg = captured[0]
@@ -348,7 +324,7 @@ class TestThinkingModeAndMmprojResolution:
         assert kw_arg.get("temperature") == 0.6
 
     def test_vlm_prompt_isolation_and_tag_prohibitions(self, monkeypatch):
-        """Valida que mensagens user contêm apenas a imagem e que system prompt proíbe tags HTML/figuras."""
+        """Valida formato text + image_url no turno user, supressão de hint em carimbo e proibições HTML no system."""
         captured_messages = []
 
         class MockModel:
@@ -359,7 +335,7 @@ class TestThinkingModeAndMmprojResolution:
         session = VLMSession(require_available_ram=False)
         session.model = MockModel()
 
-        # 1. transcribe_crop
+        # 1. transcribe_crop (carimbo deve suprimir tesseract_hint e levar instrução no turno user)
         crop = np.zeros((100, 100, 3), dtype=np.uint8)
         session.transcribe_crop(
             crop_rgb=crop,
@@ -373,20 +349,107 @@ class TestThinkingModeAndMmprojResolution:
         sys_msg = next(m for m in msgs if m["role"] == "system")
         usr_msg = next(m for m in msgs if m["role"] == "user")
 
-        # user deve conter apenas image_url
-        assert len(usr_msg["content"]) == 1
-        assert usr_msg["content"][0]["type"] == "image_url"
+        # user deve conter instrução textual direta seguida de image_url
+        assert len(usr_msg["content"]) == 2
+        assert usr_msg["content"][0]["type"] == "text"
+        assert usr_msg["content"][1]["type"] == "image_url"
+        usr_text = usr_msg["content"][0]["text"]
+        assert "carimbo" in usr_text
+        assert "Rascunho" not in usr_text
 
-        # system deve conter instruções em inglês, regra explícita de idioma e proibições HTML
+        # system deve conter instruções em PT-BR, regra explícita de idioma, proibições HTML e suprimir hint em carimbo
         assert "<table>" in sys_msg["content"]
         assert "<figure>" in sys_msg["content"]
-        assert "carimbo" in sys_msg["content"]
-        assert "Rascunho" in sys_msg["content"]
+        assert "Rascunho" not in sys_msg["content"]
         assert "Regra CGM" in sys_msg["content"]
-        assert "Brazilian Portuguese (pt-BR)" in sys_msg["content"]
-        assert "Do NOT translate" in sys_msg["content"]
+        assert "Português do Brasil (pt-BR)" in sys_msg["content"]
+        assert "NÃO traduza" in sys_msg["content"]
         assert kwargs.get("temperature") == 0.6
         assert kwargs.get("thinking_mode") is True
+
+    def test_vlm_sampling_defaults_thinking_rule_and_settings_override(self, monkeypatch):
+        """Valida repasse explícito dos 7 parâmetros de sampling, regra de thinking_mode e customização via settings."""
+        from src.config.constants import VLM_DEFAULT_PRESENCE_PENALTY
+        from src.config.settings import settings
+
+        captured = []
+
+        class MockModel:
+            def create_chat_completion(self, messages, **kwargs):
+                captured.append((messages, kwargs))
+                return {"choices": [{"message": {"content": "ok"}}]}
+
+        monkeypatch.setattr(settings, "vlm_temperature", 0.1)
+        monkeypatch.setattr(settings, "vlm_top_p", 0.9)
+        monkeypatch.setattr(settings, "vlm_top_k", 20)
+        monkeypatch.setattr(settings, "vlm_min_p", 0.05)
+        monkeypatch.setattr(settings, "vlm_typical_p", 1.0)
+        monkeypatch.setattr(settings, "vlm_repeat_penalty", 1.0)
+        monkeypatch.setattr(settings, "vlm_presence_penalty", VLM_DEFAULT_PRESENCE_PENALTY)
+
+        session = VLMSession(require_available_ram=False)
+        session.model = MockModel()
+        msgs = [{"role": "user", "content": "teste"}]
+
+        # 1. Padrões explícitos enviados sem thinking_mode (sobrescrevendo repeat_penalty=1.1 do handler)
+        session.create_chat_completion(messages=msgs, max_tokens=256, thinking_mode=False)
+        _, kw_default = captured[-1]
+        assert kw_default["temperature"] == pytest.approx(0.1)
+        assert kw_default["top_p"] == pytest.approx(0.9)
+        assert kw_default["top_k"] == 20
+        assert kw_default["min_p"] == pytest.approx(0.05)
+        assert kw_default["typical_p"] == pytest.approx(1.0)
+        assert kw_default["repeat_penalty"] == pytest.approx(1.0)
+        assert kw_default["presence_penalty"] == pytest.approx(VLM_DEFAULT_PRESENCE_PENALTY)
+        assert kw_default["enable_thinking"] is False
+        assert kw_default["thinking_mode"] is False
+
+        # 2. Regra de thinking_mode: temperatura <= 0.1 é elevada para 0.6
+        session.create_chat_completion(messages=msgs, max_tokens=256, thinking_mode=True)
+        _, kw_think_low = captured[-1]
+        assert kw_think_low["temperature"] == pytest.approx(0.6)
+        assert kw_think_low["enable_thinking"] is True
+        assert kw_think_low["thinking_mode"] is True
+
+        # 3. Regra de thinking_mode: temperatura configurada > 0.1 (ex.: 0.7) é respeitada
+        session_high = VLMSession(require_available_ram=False, temperature=0.7)
+        session_high.model = MockModel()
+        session_high.create_chat_completion(messages=msgs, max_tokens=256, thinking_mode=True)
+        _, kw_think_high = captured[-1]
+        assert kw_think_high["temperature"] == pytest.approx(0.7)
+
+        # 4. Customizações salvas em settings são propagadas para novas sessões
+        monkeypatch.setattr(settings, "vlm_temperature", 0.25)
+        monkeypatch.setattr(settings, "vlm_top_p", 0.85)
+        monkeypatch.setattr(settings, "vlm_top_k", 32)
+        monkeypatch.setattr(settings, "vlm_min_p", 0.08)
+        monkeypatch.setattr(settings, "vlm_typical_p", 0.95)
+        monkeypatch.setattr(settings, "vlm_repeat_penalty", 1.05)
+        monkeypatch.setattr(settings, "vlm_presence_penalty", 0.35)
+
+        session_custom = VLMSession(require_available_ram=False)
+        session_custom.model = MockModel()
+        session_custom.create_chat_completion(messages=msgs, max_tokens=256, thinking_mode=False)
+        _, kw_custom = captured[-1]
+        assert kw_custom["temperature"] == pytest.approx(0.25)
+        assert kw_custom["top_p"] == pytest.approx(0.85)
+        assert kw_custom["top_k"] == 32
+        assert kw_custom["min_p"] == pytest.approx(0.08)
+        assert kw_custom["typical_p"] == pytest.approx(0.95)
+        assert kw_custom["repeat_penalty"] == pytest.approx(1.05)
+        assert kw_custom["presence_penalty"] == pytest.approx(0.35)
+
+        # 5. locate_regions preserva temperature=0.0 e repeat_penalty=1.0 mesmo com settings customizados
+        img = np.zeros((100, 100, 3), dtype=np.uint8)
+        session_custom.locate_regions(img)
+        loc_msgs, kw_loc = captured[-1]
+        assert kw_loc["temperature"] == pytest.approx(0.0)
+        assert kw_loc["repeat_penalty"] == pytest.approx(1.0)
+        loc_usr = next(m for m in loc_msgs if m["role"] == "user")["content"]
+        assert len(loc_usr) == 2
+        assert loc_usr[0]["type"] == "text"
+        assert "JSON array" in loc_usr[0]["text"]
+        assert loc_usr[1]["type"] == "image_url"
 
 
 class TestVlmHandwritingOptimization:
@@ -440,8 +503,11 @@ class TestVlmHandwritingOptimization:
         assert res_m == "Despacho deferido."
         msgs_m, kw_m = captured[0]
         sys_m = next(m for m in msgs_m if m["role"] == "system")["content"]
+        usr_m = next(m for m in msgs_m if m["role"] == "user")["content"][0]["text"]
         assert "ruído tesseract" not in sys_m
-        assert "handwritten" in sys_m.lower()
+        assert "ruído tesseract" not in usr_m
+        assert "manuscrita" in usr_m.lower()
+        assert "uma quebra de linha para cada linha física" in usr_m.lower()
         assert kw_m.get("max_tokens") == 768
 
         # 2. Assinatura suprime hint
@@ -452,8 +518,10 @@ class TestVlmHandwritingOptimization:
         )
         msgs_s, kw_s = captured[1]
         sys_s = next(m for m in msgs_s if m["role"] == "system")["content"]
+        usr_s = next(m for m in msgs_s if m["role"] == "user")["content"][0]["text"]
         assert "rubrica torta" not in sys_s
-        assert "signature" in sys_s.lower()
+        assert "rubrica torta" not in usr_s
+        assert "assinatura" in usr_s.lower()
 
         # 3. Grande recorte órfão escala para 768 tokens mesmo se não for manuscrito
         large_crop = np.zeros((400, 400, 3), dtype=np.uint8)  # 160.000 pixels > 150.000
@@ -466,7 +534,7 @@ class TestVlmHandwritingOptimization:
         assert kw_l.get("max_tokens") == 768
 
     def test_transcribe_crop_language_rule_por_and_eng(self):
-        """Prompts em inglês injetam regra explícita do idioma selecionado ('por' vs 'eng') sem tradução."""
+        """Prompts usam PT-BR homogêneo para 'por' e inglês para 'eng', ambos proibindo tradução e code-switching."""
         captured = []
 
         class MockModel:
@@ -480,9 +548,10 @@ class TestVlmHandwritingOptimization:
 
         session.transcribe_crop(crop_rgb=crop, label="impresso", lang="por")
         sys_por = next(m for m in captured[0] if m["role"] == "system")["content"]
-        assert "Brazilian Portuguese (pt-BR)" in sys_por
+        assert "Português do Brasil (pt-BR)" in sys_por
         assert "[ilegível]" in sys_por
-        assert "Do NOT translate" in sys_por
+        assert "NÃO traduza" in sys_por
+        assert "NUNCA substitua palavras manuscritas incertas por palavras em inglês" in sys_por
 
         session.transcribe_crop(crop_rgb=crop, label="impresso", lang="eng")
         sys_eng = next(m for m in captured[1] if m["role"] == "system")["content"]
@@ -513,8 +582,36 @@ class TestVlmHandwritingOptimization:
         sys_content = next(m for m in msgs if m["role"] == "system")["content"]
         assert kw.get("max_tokens") == 1536
         assert "o s a b c d" not in sys_content
-        assert "parentheses" in sys_content.lower()
-        assert "paraphrase" in sys_content.lower()
+        assert "parênteses" in sys_content.lower()
+        assert "parafraseie" in sys_content.lower()
+
+    def test_transcribe_crop_pagina_completa_neutral_prompt(self):
+        """label='pagina_completa' usa instrução neutra de página inteira em PT-BR, suprime hint e escala para 1536 tokens."""
+        captured = []
+
+        class MockModel:
+            def create_chat_completion(self, messages, **kwargs):
+                captured.append((messages, kwargs))
+                return {"choices": [{"message": {"content": "PREFEITURA DA CIDADE DO RIO DE JANEIRO"}}]}
+
+        session = VLMSession(require_available_ram=False)
+        session.model = MockModel()
+
+        small_page = np.zeros((200, 200, 3), dtype=np.uint8)
+        out = session.transcribe_crop(
+            crop_rgb=small_page,
+            tesseract_hint="ruído espúrio",
+            label="pagina_completa",
+            lang="por",
+        )
+        assert "PREFEITURA" in out
+        msgs, kw = captured[0]
+        sys_content = next(m for m in msgs if m["role"] == "system")["content"]
+        usr_text = next(m for m in msgs if m["role"] == "user")["content"][0]["text"]
+        assert kw.get("max_tokens") == 1536
+        assert "ruído espúrio" not in sys_content
+        assert "texto impresso, cabeçalhos, carimbos, tabelas e anotações manuscritas" in usr_text
+        assert "NÃO agrupe múltiplas linhas físicas" not in usr_text
 
     def test_parse_vlm_regions_normalizes_administrative_labels(self):
         """Valida que termos administrativos como 'rubrica', 'anotação' e 'selo' são normalizados corretamente."""
@@ -557,6 +654,7 @@ class TestVlmHardwareAccelerationDetection:
         fake_llama_mod.llama_backend_init = lambda: calls.append("init")
         fake_llama_mod.llama_supports_gpu_offload = lambda: True
         monkeypatch.setitem(sys.modules, "llama_cpp", fake_llama_mod)
+        monkeypatch.setattr(VLMSession, "_query_ggml_devices", staticmethod(lambda: None))
 
         assert VLMSession.detect_gpu_support() is True
         assert calls == ["init"]
@@ -621,7 +719,8 @@ class TestVlmHardwareAccelerationDetection:
     def test_read_gguf_layer_count_parses_block_count(self, tmp_path):
         """read_gguf_layer_count extrai <arch>.block_count de GGUF estrutural (mesmo após arrays longos) e compacto."""
         import struct
-        from src.engines.local_ai_engine import read_gguf_layer_count, format_gpu_backend_label
+
+        from src.engines.local_ai_engine import format_gpu_backend_label, read_gguf_layer_count
 
         # 1. GGUF v3 estrutural completo com string e array antes de block_count
         struct_gguf = tmp_path / "structural.gguf"
@@ -945,13 +1044,15 @@ class TestVlmHardwareAccelerationDetection:
     def test_strict_cpu_devices_context_sets_and_restores_devices(self, monkeypatch):
         """_strict_cpu_devices_context injeta devices CPU-only e restaura llama_model_default_params."""
         import types
+
         import src.engines.local_ai_engine as lae
 
         class FakeParams:
             def __init__(self):
                 self.devices = None
 
-        orig_fn = lambda: FakeParams()
+        def orig_fn():
+            return FakeParams()
         fake_inner = types.ModuleType("llama_cpp.llama_cpp")
         fake_inner.llama_model_default_params = orig_fn
         fake_mod = types.ModuleType("llama_cpp")
@@ -1014,9 +1115,9 @@ class TestVlmHardwareAccelerationDetection:
 
     def test_local_provider_and_load_model_respect_cpu_setting(self, tmp_path, monkeypatch):
         """LocalAIProvider(acceleration='auto') e LocalAIEngine.load_model respeitam settings.vlm_acceleration='cpu'."""
+        import src.engines.local_ai_engine as lae
         from src.config.settings import settings
         from src.engines.providers.local_provider import LocalAIProvider
-        import src.engines.local_ai_engine as lae
 
         orig_accel = settings.vlm_acceleration
         model_file = tmp_path / "fake_model.gguf"
@@ -1052,6 +1153,89 @@ class TestVlmHardwareAccelerationDetection:
         finally:
             lae.LocalAIEngine.unload_model()
             settings.vlm_acceleration = orig_accel
+
+    def test_filter_supported_kwargs_keeps_valid_sampling_without_broad_fallback(self):
+        """_filter_supported_kwargs omite apenas kwargs incompatíveis, preservando os suportados."""
+        def fake_create(messages, max_tokens=512, temperature=0.0, top_p=0.9, top_k=40):
+            return {"messages": messages, "top_p": top_p, "top_k": top_k}
+
+        filtered = VLMSession._filter_supported_kwargs(
+            fake_create,
+            {
+                "enable_thinking": True,
+                "thinking_mode": True,
+                "top_p": 0.85,
+                "top_k": 30,
+                "min_p": 0.05,
+            },
+        )
+        assert filtered == {"top_p": 0.85, "top_k": 30}
+        res = fake_create(messages=[], **filtered)
+        assert res["top_p"] == 0.85 and res["top_k"] == 30
+
+    def test_run_vlm_page_markdown_retries_without_thinking_when_truncated(self):
+        """Se thinking_mode truncar dentro de <think> sem resposta, refaz 1x com thinking_mode=False."""
+        import io
+
+        from PIL import Image
+
+        from src.engines.local_ai_engine import run_vlm_page_markdown
+
+        calls = []
+
+        class FakeSess:
+            n_ctx = 4096
+            temperature = 0.0
+
+            def create_chat_completion(self, messages, max_tokens=512, temperature=0.0, thinking_mode=False):
+                calls.append((max_tokens, temperature, thinking_mode))
+                if thinking_mode:
+                    return {"choices": [{"message": {"content": "<think>raciocínio inacabado"}, "finish_reason": "length"}]}
+                return {"choices": [{"message": {"content": "```markdown\n## Folha 1\nConteúdo final\n```"}, "finish_reason": "stop"}]}
+
+        buf = io.BytesIO()
+        Image.new("RGB", (32, 32), color="white").save(buf, format="PNG")
+        out = run_vlm_page_markdown(
+            vlm_session=FakeSess(),
+            image_bytes=buf.getvalue(),
+            system_prompt="sys",
+            user_task="task",
+            thinking_mode=True,
+        )
+        assert out == "## Folha 1\nConteúdo final"
+        assert len(calls) == 2
+        assert calls[0][2] is True and calls[1][2] is False
+
+    def test_pt_br_language_helpers_and_codeswitch_detector(self):
+        """Valida is_portuguese_lang, detect_suspected_english_codeswitch e _build_rules_system_prompt em PT-BR."""
+        from src.engines.local_ai_engine import LocalAIEngine
+        from src.engines.vlm.parsers import (
+            detect_suspected_english_codeswitch,
+            is_portuguese_lang,
+        )
+
+        assert is_portuguese_lang("por") is True
+        assert is_portuguese_lang("pt-BR") is True
+        assert is_portuguese_lang("pt") is True
+        assert is_portuguese_lang("eng") is False
+        assert is_portuguese_lang("spa") is False
+
+        # Detecta vazamento em inglês não-técnico sem penalizar siglas de TI legítimas
+        suspected = detect_suspected_english_codeswitch(
+            "Completeness do inventário de Monitor LED Full HD 16GB RAM SSD 512GB.", lang="por"
+        )
+        assert suspected == ["completeness"]
+        assert detect_suspected_english_codeswitch("Estação 16GB RAM SSD 512GB Full HD", lang="por") == []
+        assert detect_suspected_english_codeswitch("Completeness summary", lang="eng") == []
+
+        sys_pt = LocalAIEngine._build_rules_system_prompt(lang="por", active_rules=[])
+        assert "Português do Brasil (pt-BR)" in sys_pt
+        assert "NUNCA misture palavras em inglês" in sys_pt
+        assert "não omitir" in sys_pt.lower() or "sem omitir cabeçalhos" in sys_pt.lower()
+        assert "You are a specialist" not in sys_pt
+
+        sys_en = LocalAIEngine._build_rules_system_prompt(lang="eng", active_rules=[])
+        assert "You are a specialist public audit document transcription assistant." in sys_en
 
 
 

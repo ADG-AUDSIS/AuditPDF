@@ -23,16 +23,16 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, Optional
 
 import cv2
-import pymupdf as fitz
 import numpy as np
+import pymupdf as fitz
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 # Importação defensiva para evitar circular import
-import src.engines.ocr.models
+from src.engines.local_ai_engine import VLMSession, VLMUnavailableError
 from src.engines.ocr.models import (
     BBox,
     OcrBlock,
@@ -42,14 +42,13 @@ from src.engines.ocr.models import (
     VlmProtocol,
     VlmRegion,
 )
+from src.engines.ocr.pipeline import HybridOcrPipeline
 from src.engines.ocr.preprocess import detect_unmapped_ink_regions
 from src.engines.ocr.region_router import (
     merge_vlm_regions_with_tesseract_blocks,
     select_blocks_for_vlm,
     should_route_block_to_vlm,
 )
-from src.engines.ocr.pipeline import HybridOcrPipeline
-from src.engines.local_ai_engine import VLMSession, VLMUnavailableError
 
 
 class DeterministicFakeVLM(VlmProtocol):
@@ -61,17 +60,17 @@ class DeterministicFakeVLM(VlmProtocol):
 
     def __init__(
         self,
-        mock_regions: Optional[List[VlmRegion]] = None,
+        mock_regions: Optional[list[VlmRegion]] = None,
         mock_transcription: str = "Assinado pelo Auditor Chefe",
     ):
         self.mock_regions = mock_regions or []
         self.mock_transcription = mock_transcription
         self.locate_calls: int = 0
         self.transcribe_calls: int = 0
-        self.transcribed_crops_shapes: List[Tuple[int, ...]] = []
-        self.received_hints: List[str] = []
+        self.transcribed_crops_shapes: list[tuple[int, ...]] = []
+        self.received_hints: list[str] = []
 
-    def locate_regions(self, image_rgb: Any) -> List[VlmRegion]:
+    def locate_regions(self, image_rgb: Any) -> list[VlmRegion]:
         self.locate_calls += 1
         return list(self.mock_regions)
 
@@ -107,7 +106,7 @@ def create_two_page_synthetic_pdf(target_path: Path) -> Path:
         draw = ImageDraw.Draw(img)
 
         # Cabeçalho institucional comum
-        draw.text((80, 80), f"CONTROLADORIA GERAL DO MUNICIPIO - CGM-RIO", fill="black", font=font)
+        draw.text((80, 80), "CONTROLADORIA GERAL DO MUNICIPIO - CGM-RIO", fill="black", font=font)
         draw.text((80, 140), f"DOCUMENTO FISCAL ELETRONICO - FOLHA 0{p + 1}", fill="black", font=font)
         draw.text((80, 200), "PROCESSO ADMINISTRATIVO: 01/000.456/2026", fill="black", font=font)
         draw.text((80, 260), "RELATORIO DE AUDITORIA CONFORME DIRETRIZES", fill="black", font=font)
@@ -510,7 +509,7 @@ class TestOcrHandwritingInkAndRouting:
         )
         pipeline.run(str(in_pdf), str(out_pdf))
         assert captured_langs
-        assert all(l == "eng" for l in captured_langs)
+        assert all(lang == "eng" for lang in captured_langs)
 
     def test_transparent_ocr_on_images_preserves_original_and_outputs_searchable_pdf(self, tmp_path, monkeypatch):
         """
@@ -645,11 +644,12 @@ def test_local_ai_provider_locate_regions_and_transcribe_page_rgb_bytes(monkeypa
     monkeypatch.setattr("src.engines.local_ai_engine.VLMSession", DummyVLMSession)
 
     provider = LocalAIProvider(
-        model_path="models/Qwen3-VL-4B-Instruct-Q5_K_M.gguf",
+        model_path="models/Qwen3.5-4B-UD-Q4_K_XL.gguf",
         acceleration="cpu",
         thinking_mode=False,
     )
     import io
+
     from PIL import Image
     buf = io.BytesIO()
     Image.new("RGB", (10, 10), color="white").save(buf, format="PNG")
@@ -681,6 +681,7 @@ def test_local_ai_provider_locate_regions_and_transcribe_page_rgb_bytes(monkeypa
 def test_detect_skew_angle_handles_n_by_4_hough_shape(monkeypatch, caplog):
     """Garante que detect_deskew_angle trata corretamente arrays (N, 4) do cv2.HoughLinesP."""
     import logging
+
     from src.engines.ocr.preprocess import detect_deskew_angle
 
     monkeypatch.setattr(cv2, "HoughLinesP", lambda *a, **kw: np.array([[10, 10, 110, 15], [10, 30, 110, 35]], dtype=np.int32))
@@ -885,7 +886,7 @@ class TestOcrHandwritingMaintenanceFixes:
             "Maior risco envolve o SIAM por dificuldades de manutenção e atualização;\n"
             "Compendário de divórcios e IPTU, com riscos em 50%(aproximadamente) do total - 2/3 (1ºe irregular)."
         )
-        received_rules: List[str] = []
+        received_rules: list[str] = []
 
         class FullPageSpyVLM(DeterministicFakeVLM):
             def transcribe_crop(self, crop_rgb, tesseract_hint="", rules_prompt="", label="impresso", lang="por"):
@@ -1066,6 +1067,444 @@ class TestOcrHandwritingMaintenanceFixes:
             assert hits_siam[0].x0 >= 80.0
             assert hits_pct[0].y0 >= 330.0
             assert "paio" not in p0.get_text("text")
+
+    def test_accurate_mode_mixed_page_with_many_solid_words_uses_full_page_vlm_and_excludes_fix_punctuation(
+        self, tmp_path, monkeypatch
+    ):
+        """No modo ACCURATE, página mista com >= 30 palavras sólidas dispara VLM página inteira e exclui FIX_PUNCTUATION."""
+        from src.engines.ocr.pipeline import (
+            OCR_EXCLUDED_RULE_CODES,
+            _should_transcribe_full_page_with_vlm,
+        )
+
+        in_pdf = tmp_path / "mixed_30plus_solid.pdf"
+        out_pdf = tmp_path / "mixed_30plus_solid_out.pdf"
+
+        img = np.full((1754, 1240, 3), 255, dtype=np.uint8)
+        for row_idx in range(6):
+            y = 140 + row_idx * 55
+            img[y : y + 26, 120:1080] = 0
+        # Traços simulando anotação manuscrita na metade inferior
+        img[860:895, 160:940] = 0
+
+        pil_img = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+        buf = io.BytesIO()
+        pil_img.save(buf, format="PNG")
+        scan_doc = fitz.open()
+        sp = scan_doc.new_page(width=595, height=842)
+        sp.insert_image(sp.rect, stream=buf.getvalue())
+        scan_doc.save(str(in_pdf))
+        scan_doc.close()
+
+        # 6 linhas x 6 palavras = 36 palavras sólidas (>= 30, >= 3 chars, confiança >= 92%)
+        printed_lines_text = [
+            ["PREFEITURA", "MUNICIPAL", "CIDADE", "CONTROLADORIA", "GERAL", "AUDITORIA"],
+            ["PROCESSO", "ADMINISTRATIVO", "NUMERO", "CONTRATO", "VIGENTE", "EXERCICIO"],
+            ["RELATORIO", "TECNICO", "PRELIMINAR", "ANALISE", "DOCUMENTAL", "COMPLETA"],
+            ["SECRETARIA", "FAZENDA", "ORCAMENTO", "FISCALIZACAO", "CONTABIL", "INTERNA"],
+            ["SISTEMA", "GESTAO", "PUBLICA", "REGISTRO", "OFICIAL", "CONFERIDO"],
+            ["DESPACHO", "FINAL", "ENCAMINHADO", "GABINETE", "DIRETORIA", "EXECUTIVA"],
+        ]
+        solid_blocks: list[OcrBlock] = []
+        for row_idx, tokens in enumerate(printed_lines_text):
+            y0 = 140.0 + row_idx * 55.0
+            y1 = y0 + 26.0
+            words = [
+                OcrWord(
+                    text=tok,
+                    bbox=BBox(120.0 + col_idx * 155.0, y0, 260.0 + col_idx * 155.0, y1),
+                    confidence=94.0,
+                    line_index=0,
+                    word_index=col_idx,
+                )
+                for col_idx, tok in enumerate(tokens)
+            ]
+            line = OcrLine(words=words, bbox=BBox(120.0, y0, 1050.0, y1), line_index=0)
+            solid_blocks.append(
+                OcrBlock(block_id=row_idx + 1, lines=[line], bbox=line.bbox, label="impresso")
+            )
+
+        assert "FIX_PUNCTUATION" in OCR_EXCLUDED_RULE_CODES
+        assert _should_transcribe_full_page_with_vlm(solid_blocks, OcrMode.ACCURATE) is True
+        assert _should_transcribe_full_page_with_vlm(solid_blocks, OcrMode.HYBRID) is False
+        assert _should_transcribe_full_page_with_vlm(solid_blocks, OcrMode.FAST) is False
+
+        vlm_full_text = "\n".join(" ".join(row) for row in printed_lines_text) + (
+            "\nAnotação manuscrita: conferir manutenção e atualização do SIAM."
+        )
+        received_rules: list[str] = []
+
+        class MixedFullPageSpyVLM(DeterministicFakeVLM):
+            def transcribe_crop(
+                self,
+                crop_rgb,
+                tesseract_hint="",
+                rules_prompt="",
+                label="impresso",
+                lang="por",
+                thinking_mode=False,
+            ):
+                received_rules.append(rules_prompt)
+                return super().transcribe_crop(
+                    crop_rgb=crop_rgb,
+                    tesseract_hint=tesseract_hint,
+                    rules_prompt=rules_prompt,
+                    label=label,
+                )
+
+        spy_vlm = MixedFullPageSpyVLM(mock_regions=[], mock_transcription=vlm_full_text)
+        monkeypatch.setattr(
+            "src.engines.ocr.pipeline.extract_tesseract_layout",
+            lambda *a, **kw: solid_blocks,
+        )
+        monkeypatch.setattr(
+            "src.engines.ocr.pipeline.get_active_prompt_rules",
+            lambda: [
+                {"code": "STRIP_HEADERS", "title": "Remover Cabeçalhos", "system_prompt": "Ignore rodapés"},
+                {"code": "CONSOLIDATE_MD", "title": "Consolidar MD", "system_prompt": "Formate em Markdown"},
+                {"code": "FIX_PUNCTUATION", "title": "Corrigir Pontuação", "system_prompt": "Junte quebras de linha"},
+                {"code": "TRANSCRIBE_HAND", "title": "Manuscritos", "system_prompt": "Transcreva manuscritos"},
+            ],
+        )
+
+        pipeline = HybridOcrPipeline(
+            mode=OcrMode.ACCURATE,
+            vlm=spy_vlm,
+            dpi=150,
+            auto_deskew=False,
+            enable_osd=False,
+        )
+        res_path = pipeline.run(str(in_pdf), str(out_pdf))
+
+        assert Path(res_path).exists()
+        assert spy_vlm.locate_calls == 0
+        assert spy_vlm.transcribe_calls == 1
+
+        assert len(received_rules) == 1
+        assert "Corrigir Pontuação" not in received_rules[0]
+        assert "Junte quebras de linha" not in received_rules[0]
+        assert "Remover Cabeçalhos" not in received_rules[0]
+        assert "Consolidar MD" not in received_rules[0]
+        assert "Manuscritos" in received_rules[0]
+
+        with fitz.open(str(out_pdf)) as out_doc:
+            extracted = out_doc[0].get_text("text")
+        assert "CONTROLADORIA" in extracted
+        assert "SIAM." in extracted or "SIAM" in extracted
+
+
+def test_pipeline_sets_worker_ocr_status_before_emit_finished(tmp_path, monkeypatch):
+    """worker.ocr_status já deve estar preenchido no momento em que emit_finished() é chamado."""
+    in_pdf = tmp_path / "fallback_test.pdf"
+    out_pdf = tmp_path / "fallback_out.pdf"
+    doc = fitz.open()
+    pg = doc.new_page(width=400, height=600)
+    pg.insert_text((40, 60), "Texto de teste")
+    doc.save(str(in_pdf))
+    doc.close()
+
+    seen_status_inside_finished = []
+
+    class FakeWorker:
+        is_cancelled = False
+
+        def check_pause(self):
+            pass
+
+        def emit_progress(self, *_a):
+            pass
+
+        def emit_finished(self, ok, msg):
+            seen_status_inside_finished.append((ok, getattr(self, "ocr_status", None)))
+
+    pipeline = HybridOcrPipeline(mode=OcrMode.ACCURATE, vlm=None, dpi=150, auto_deskew=False, enable_osd=False)
+
+    def _fail_enter(_self):
+        raise VLMUnavailableError("Modelo GGUF indisponível no ambiente de teste rápido.")
+
+    monkeypatch.setattr(VLMSession, "__enter__", _fail_enter)
+    monkeypatch.setattr("src.engines.local_ai_engine.LocalAIEngine.is_model_available", lambda **_kw: False)
+
+    w = FakeWorker()
+    pipeline.run(str(in_pdf), str(out_pdf), worker=w)
+
+    assert len(seen_status_inside_finished) == 1
+    ok, status_payload = seen_status_inside_finished[0]
+    assert ok is True
+    assert isinstance(status_payload, dict)
+    assert status_payload["fallback_triggered"] is True
+    assert status_payload["effective_mode"] == "fast"
+
+
+def test_external_vlm_adapter_full_page_prompt_resolution_and_sanitization(monkeypatch):
+    """ExternalAPIOCRAdapter suporta pagina_completa com 1.8 MPx, prompt dedicado e limpeza de tags/fences."""
+    from src.config.settings import settings
+    from src.engines.ocr.external_vlm_adapter import ExternalAPIOCRAdapter
+
+    monkeypatch.setattr(settings, "strict_offline_lock", False)
+    seen = {}
+
+    class DummyProvider:
+        provider_name = "gemini"
+        api_key = "k"
+
+        def transcribe_page(self, image_bytes, prompt="", rules_prompt="", thinking_mode=None, lang="por"):
+            arr = np.frombuffer(image_bytes, dtype=np.uint8)
+            img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+            seen["shape"] = img.shape if img is not None else None
+            seen["prompt"] = prompt
+            return "```markdown\n<figure>x</figure>Texto integral da folha\n```"
+
+    adapter = ExternalAPIOCRAdapter(provider_type="gemini", model_name="gemini-2.5-flash", api_key="k")
+    adapter.provider = DummyProvider()
+
+    # Imagem de 2000x2000 (4 MPx) -> deve cair para <= 1.8 MPx (não 1.2 MPx)
+    big_rgb = np.full((2000, 2000, 3), 255, dtype=np.uint8)
+    out = adapter.transcribe_crop(big_rgb, tesseract_hint="", label="pagina_completa", lang="por")
+
+    assert out == "Texto integral da folha"
+    assert seen["shape"] is not None
+    px_count = seen["shape"][0] * seen["shape"][1]
+    assert 1_500_000 <= px_count <= 1_820_000
+    assert "texto impresso, cabeçalhos, carimbos, tabelas e anotações manuscritas" in seen["prompt"]
+    assert "Português do Brasil (pt-BR)" in seen["prompt"]
+    assert "pagina_completa" not in seen["prompt"]
+
+
+class TestHybridOcrStructuralFixes:
+    """Testes de regressão para roteamento numérico, proteção de recorte, remoção de ecos e deduplicação."""
+
+    def test_router_flags_broken_monetary_spacing_and_low_conf_long_numbers(self):
+        """should_route_block_to_vlm envia ao VLM '4.280, 00' ou número >= 4 dígitos com confiança < 80%."""
+        from src.engines.ocr.region_router import should_route_block_to_vlm
+
+        # Caso 1: Espaçamento monetário anômalo ('4.280, 00') mesmo com confiança média >= 85%
+        w1 = OcrWord("4.280,", BBox(10.0, 10.0, 50.0, 25.0), confidence=92.0, line_index=0, word_index=0)
+        w2 = OcrWord("00", BBox(55.0, 10.0, 75.0, 25.0), confidence=92.0, line_index=0, word_index=1)
+        w3 = OcrWord("Estação", BBox(80.0, 10.0, 150.0, 25.0), confidence=95.0, line_index=0, word_index=2)
+        blk_space = OcrBlock(
+            block_id=1,
+            lines=[OcrLine(words=[w1, w2, w3], bbox=BBox(10.0, 10.0, 150.0, 25.0))],
+            bbox=BBox(10.0, 10.0, 150.0, 25.0),
+        )
+        routed_s, reason_s = should_route_block_to_vlm(blk_space, OcrMode.HYBRID)
+        assert routed_s is True
+        assert reason_s == "uncertain_numeric_token"
+
+        # Caso 2: Número longo (>= 4 dígitos) com confiança 74% dentro de bloco normal (>= 5 palavras, média > 88%)
+        words_num = [
+            OcrWord("Estação", BBox(10.0, 10.0, 70.0, 25.0), confidence=96.0, line_index=0, word_index=0),
+            OcrWord("de", BBox(75.0, 10.0, 95.0, 25.0), confidence=95.0, line_index=0, word_index=1),
+            OcrWord("Trabalho", BBox(100.0, 10.0, 175.0, 25.0), confidence=94.0, line_index=0, word_index=2),
+            OcrWord("Padrão", BBox(180.0, 10.0, 240.0, 25.0), confidence=95.0, line_index=0, word_index=3),
+            OcrWord("210.008,00", BBox(245.0, 10.0, 340.0, 25.0), confidence=74.0, line_index=0, word_index=4),
+        ]
+        blk_low_num = OcrBlock(
+            block_id=2,
+            lines=[OcrLine(words=words_num, bbox=BBox(10.0, 10.0, 340.0, 25.0))],
+            bbox=BBox(10.0, 10.0, 340.0, 25.0),
+        )
+        routed_n, reason_n = should_route_block_to_vlm(blk_low_num, OcrMode.HYBRID)
+        assert routed_n is True
+        assert reason_n == "uncertain_numeric_token"
+
+        # Caso 3: Número longo limpo e confiável (>= 85%) permanece no Tesseract
+        words_ok = [
+            OcrWord("Total", BBox(10.0, 10.0, 60.0, 25.0), confidence=95.0, line_index=0, word_index=0),
+            OcrWord("apurado", BBox(65.0, 10.0, 130.0, 25.0), confidence=94.0, line_index=0, word_index=1),
+            OcrWord("277.000,00", BBox(135.0, 10.0, 220.0, 25.0), confidence=91.0, line_index=0, word_index=2),
+        ]
+        blk_ok = OcrBlock(
+            block_id=3,
+            lines=[OcrLine(words=words_ok, bbox=BBox(10.0, 10.0, 220.0, 25.0))],
+            bbox=BBox(10.0, 10.0, 220.0, 25.0),
+        )
+        routed_ok, reason_ok = should_route_block_to_vlm(blk_ok, OcrMode.HYBRID)
+        assert routed_ok is False
+        assert reason_ok == "high_conf_tesseract"
+
+    def test_merge_skips_redundant_orphan_over_solid_block_and_absorbs_expanded_fragments(self):
+        """Não cria órfão sobre bloco sólido (Despacho itálico) e absorve sub-fragmentos englobados por carimbo."""
+        from src.engines.ocr.region_router import merge_vlm_regions_with_tesseract_blocks
+
+        page_bgr = np.full((800, 600, 3), 255, dtype=np.uint8)
+        page_bgr[500:600, 60:540] = 0
+        page_bgr[20:90, 40:300] = 0
+
+        # Palavras de bloco impresso sólido (Despacho itálico azul já lido com alta confiança pelo Tesseract)
+        solid_words = [
+            OcrWord(tok, BBox(65.0 + i * 75.0, 520.0, 130.0 + i * 75.0, 545.0), confidence=93.0, line_index=0, word_index=i)
+            for i, tok in enumerate(["Despacho:", "Constatada", "pendência", "física", "unidades", "glosa"])
+        ]
+
+        # Carimbo dividido em 2 blocos pelo Tesseract: âncora principal + fragmento curto '[ PROTOC'
+        stamp_main = OcrBlock(
+            block_id=2,
+            lines=[
+                OcrLine(
+                    words=[
+                        OcrWord("CONFERIDO", BBox(60.0, 45.0, 160.0, 65.0), confidence=90.0),
+                        OcrWord("ORIGINAL", BBox(165.0, 45.0, 260.0, 65.0), confidence=90.0),
+                    ],
+                    bbox=BBox(60.0, 45.0, 260.0, 65.0),
+                )
+            ],
+            bbox=BBox(60.0, 45.0, 260.0, 65.0),
+            label="impresso",
+        )
+        stamp_frag = OcrBlock(
+            block_id=3,
+            lines=[
+                OcrLine(
+                    words=[
+                        OcrWord("[", BBox(45.0, 22.0, 55.0, 40.0), confidence=65.0),
+                        OcrWord("PROTOC", BBox(60.0, 22.0, 140.0, 40.0), confidence=68.0),
+                    ],
+                    bbox=BBox(45.0, 22.0, 140.0, 40.0),
+                )
+            ],
+            bbox=BBox(45.0, 22.0, 140.0, 40.0),
+            label="impresso",
+        )
+
+        # VLM aponta região 'manuscrito' ligeiramente deslocada sobre o despacho (IoU < 0.30 com solid_dispatch, mas >55% coberta)
+        # e região 'carimbo' que engloba stamp_main e stamp_frag
+        vlm_regs = [
+            VlmRegion(bbox=BBox(55.0, 510.0, 530.0, 580.0), label="manuscrito"),
+            VlmRegion(bbox=BBox(40.0, 18.0, 290.0, 88.0), label="carimbo"),
+        ]
+        # Garante que best_score entre reg_dispatch e solid_dispatch fique abaixo de 0.30 para testar o fallback de órfão:
+        # amplia a reg_dispatch mantendo solid_dispatch cobrindo >= 55% dela? Não, se ampliar muito a cobertura cai!
+        # Em vez disso, simula solid_dispatch dividido em 2 blocos contíguos cobrindo juntos 70% de reg_dispatch.
+        dispatch_top = OcrBlock(
+            block_id=10,
+            lines=[OcrLine(words=solid_words[:3], bbox=BBox(60.0, 512.0, 520.0, 538.0))],
+            bbox=BBox(60.0, 512.0, 520.0, 538.0),
+            label="impresso",
+        )
+        dispatch_bot = OcrBlock(
+            block_id=11,
+            lines=[OcrLine(words=solid_words[3:], bbox=BBox(60.0, 540.0, 520.0, 574.0))],
+            bbox=BBox(60.0, 540.0, 520.0, 574.0),
+            label="impresso",
+        )
+        # Cada metade tem ~38% de IoU; reduzindo overlap individual < 0.30 com região levemente mais larga, soma > 55%
+        vlm_regs[0] = VlmRegion(bbox=BBox(45.0, 505.0, 540.0, 582.0), label="manuscrito")
+        # Com IoU ~0.29 por metade (29% cada) e soma de cobertura ~62%, nenhuma metade atinge threshold 0.55 de contenção
+        # se reg.bbox for [45, 505, 540, 582] (area 38115) e cada metade for [60, 512, 520, 538] (11960/38115=0.31)?
+        # Calculemos: min_area = 11960 -> contain_ratio=1.0 -> entraria em absorção!
+        # Só que ambos dispatch_top e dispatch_bot são NÃO-absorvíveis (_is_absorbable_by_handwriting=False, 3 solid_words >= 3)!
+        # Então testamos com iou_orphan_threshold=0.80 para forçar entrada no ramo 'else' de órfão!
+        merged = merge_vlm_regions_with_tesseract_blocks(
+            tess_blocks=[dispatch_top, dispatch_bot, stamp_main, stamp_frag],
+            vlm_regions=vlm_regs,
+            page_bgr=page_bgr,
+            iou_orphan_threshold=0.30,
+            mode=OcrMode.HYBRID,
+        )
+        # stamp_frag deve ter sido absorvido pelo stamp_main
+        block_ids = {b.block_id for b in merged}
+        assert 3 not in block_ids
+        assert 2 in block_ids
+        stamp_blk = next(b for b in merged if b.block_id == 2)
+        assert stamp_blk.label == "carimbo"
+
+        # Testa explicitamente o ramo 'else' (best_score < threshold) bloqueando órfão redundante
+        merged_strict = merge_vlm_regions_with_tesseract_blocks(
+            tess_blocks=[dispatch_top, dispatch_bot],
+            vlm_regions=[VlmRegion(bbox=BBox(45.0, 505.0, 540.0, 582.0), label="manuscrito")],
+            page_bgr=page_bgr,
+            iou_orphan_threshold=0.95,
+            mode=OcrMode.HYBRID,
+        )
+        assert len(merged_strict) == 2
+        assert not any(getattr(b, "is_orphan", False) for b in merged_strict)
+
+    def test_crop_clamping_echo_stripping_and_post_vlm_dedup(self):
+        """Valida clamping de crop_pad, poda de eco de borda e deduplicação espacial pós-VLM."""
+        from src.engines.ocr.pipeline import (
+            _clamp_safe_crop_bbox,
+            _mask_neighbor_padding_strips,
+            _strip_boundary_echo_lines,
+        )
+        from src.engines.ocr.region_router import deduplicate_overlapping_lines
+
+        printed_above = OcrBlock(
+            block_id=1,
+            lines=[
+                OcrLine(
+                    words=[
+                        OcrWord("O", BBox(80.0, 410.0, 95.0, 428.0), confidence=96.0),
+                        OcrWord("órgão", BBox(100.0, 410.0, 150.0, 428.0), confidence=95.0),
+                        OcrWord("examinado", BBox(155.0, 410.0, 240.0, 428.0), confidence=95.0),
+                        OcrWord("comentou:", BBox(245.0, 410.0, 330.0, 428.0), confidence=95.0),
+                    ],
+                    bbox=BBox(80.0, 410.0, 330.0, 428.0),
+                )
+            ],
+            bbox=BBox(80.0, 410.0, 330.0, 428.0),
+            label="impresso",
+        )
+        handwriting = OcrBlock(
+            block_id=2,
+            lines=[],
+            bbox=BBox(80.0, 434.0, 520.0, 620.0),
+            label="manuscrito",
+            is_orphan=True,
+            routed_to_vlm=True,
+        )
+
+        # 1. Clamping impede que crop_pad=24 invada printed_above (y1=428)
+        raw_exp = handwriting.bbox.expand(24.0, 600.0, 800.0)  # y0 = 410.0
+        clamped = _clamp_safe_crop_bbox(handwriting, raw_exp, [printed_above])
+        assert clamped.y0 >= 429.0
+
+        # 2. Máscara de faixa residual preserva pixel dentro de handwriting e limpa pixel de printed_above
+        page_rgb = np.zeros((700, 600, 3), dtype=np.uint8)
+        masked = _mask_neighbor_padding_strips(page_rgb[410:620, 60:540], 60, 410, handwriting, [printed_above])
+        assert np.all(masked[0:18, 20:270] == 255)  # Região de printed_above mascarada
+        assert np.all(masked[30:50, 20:270] == 0)    # Conteúdo do manuscrito preservado
+
+        # 3. Poda de eco remove linha superior ecoada pelo VLM antes do alinhamento
+        vlm_raw = "O órgão examinado comentou:\nA Secretaria entende que os principais riscos são:"
+        stripped = _strip_boundary_echo_lines(vlm_raw, handwriting, [printed_above])
+        assert stripped == "A Secretaria entende que os principais riscos são:"
+
+        # 4. Deduplicação espacial pós-VLM remove fragmento truncado '[ PROTOC' sobreposto ao completo
+        blk_full = OcrBlock(
+            block_id=10,
+            lines=[
+                OcrLine(
+                    words=[
+                        OcrWord("[", BBox(100.0, 500.0, 108.0, 518.0), confidence=92.0, source="vlm_aligned"),
+                        OcrWord("PROTOCOLO", BBox(112.0, 500.0, 210.0, 518.0), confidence=92.0, source="vlm_aligned"),
+                        OcrWord("SETORIAL", BBox(215.0, 500.0, 300.0, 518.0), confidence=92.0, source="vlm_aligned"),
+                    ],
+                    bbox=BBox(100.0, 500.0, 300.0, 518.0),
+                )
+            ],
+            bbox=BBox(100.0, 500.0, 300.0, 518.0),
+            label="carimbo",
+        )
+        blk_frag = OcrBlock(
+            block_id=11,
+            lines=[
+                OcrLine(
+                    words=[
+                        OcrWord("[", BBox(100.0, 501.0, 108.0, 517.0), confidence=65.0),
+                        OcrWord("PROTOC", BBox(112.0, 501.0, 180.0, 517.0), confidence=65.0),
+                    ],
+                    bbox=BBox(100.0, 501.0, 180.0, 517.0),
+                )
+            ],
+            bbox=BBox(100.0, 501.0, 180.0, 517.0),
+            label="impresso",
+        )
+        deduped = deduplicate_overlapping_lines([blk_full, blk_frag])
+        assert len(deduped) == 1
+        assert deduped[0].block_id == 10
+        assert "PROTOCOLO SETORIAL" in deduped[0].text
+
 
 
 

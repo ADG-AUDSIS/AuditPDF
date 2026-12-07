@@ -147,6 +147,13 @@ for rel in "${REQUIRED_FILES[@]}"; do
         exit 1
     fi
 done
+if "${PYTHON_BIN}" -c "import llama_cpp" >/dev/null 2>&1; then
+    if ! find "${DIST_APP_DIR}/_internal" -maxdepth 4 -name "libllama.so*" | grep -q .; then
+        echo "[ERRO] llama-cpp-python está instalado no ambiente, mas libllama.so* não foi empacotada em _internal/." >&2
+        exit 1
+    fi
+    echo "[OK] Bibliotecas nativas do llama-cpp (libllama.so*) verificadas em _internal/."
+fi
 echo "[OK] Todos os artefatos críticos verificados."
 
 # -----------------------------------------------------------------------------
@@ -183,12 +190,13 @@ Scripts opcionais incluídos (não exigem sudo):
        ./instalar-atalho.sh
      (Para remover o atalho: ./instalar-atalho.sh --uninstall)
 
-  2. Baixar modelos de IA Local (VLM offline — NuExtract3 ou Qwen3-VL-4B):
+  2. Baixar modelos de IA Local (VLM offline — NuExtract3 ou Qwen3.5-4B):
        ./baixar-modelos-ia.sh
      Ou copie arquivos .gguf + -mmproj*.gguf manualmente para a pasta ./models/
      (ou para ~/.local/share/auditpdf/models/).
 
-Requisitos gráficos no desktop Linux:
+Requisitos gráficos e de sistema no desktop Linux:
+  - Distribuição Linux x86_64 com glibc 2.39+ (Ubuntu 24.04 LTS, Linux Mint 22, Pop!_OS 24.04 ou equivalentes).
   - Sessão X11 ou Wayland com bibliotecas padrão do desktop (libxcb-cursor0 / libegl1).
   - Em ambientes sem aceleração Vulkan, o AuditPDF alterna automaticamente para CPU.
 

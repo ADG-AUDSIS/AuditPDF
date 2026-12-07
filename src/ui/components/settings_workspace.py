@@ -25,32 +25,53 @@ Interface Modular Bento com 5 seções funcionais:
 
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
+import logging
 import os
 import shutil
-import logging
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Any, Optional
 
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QRadioButton, QButtonGroup,
-    QLineEdit, QPushButton, QComboBox, QCheckBox, QFrame, QFileDialog,
-    QMessageBox, QScrollArea, QSizePolicy
-)
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QRadioButton,
+    QScrollArea,
+    QSizePolicy,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
 
 from src.config.constants import (
     APP_NAME,
     APP_VERSION,
     MODELS_DIR,
+    VLM_DEFAULT_MIN_P,
+    VLM_DEFAULT_PRESENCE_PENALTY,
+    VLM_DEFAULT_REPEAT_PENALTY,
+    VLM_DEFAULT_TEMPERATURE,
+    VLM_DEFAULT_THINKING_TEMPERATURE,
+    VLM_DEFAULT_TOP_K,
+    VLM_DEFAULT_TOP_P,
+    VLM_DEFAULT_TYPICAL_P,
     get_available_vlm_models,
     resolve_tesseract_cmd,
 )
-from src.config.settings import settings
-from src.ui.theme import apply_theme
-from src.ui.components.icon_provider import IconProvider
-from src.core.checkpoint_manager import JOBS_DIR
-from src.core.job_controller import run_in_background_responsive
 from src.config.secrets import delete_api_key, get_api_key, set_api_key
+from src.config.settings import settings
+from src.core.checkpoint_manager import JOBS_DIR
+from src.core.job_controller import JobController
 from src.engines.providers.api_provider import (
     DEFAULT_ENDPOINTS,
     DEFAULT_MODELS,
@@ -60,6 +81,8 @@ from src.engines.providers.api_provider import (
     validate_external_url,
 )
 from src.ui.components.external_ai_consent import ExternalAIConsentModal, clear_session_consent
+from src.ui.components.icon_provider import IconProvider
+from src.ui.theme import apply_theme, get_theme_tokens, get_token
 
 logger = logging.getLogger("AuditPDF.SettingsWorkspace")
 
@@ -109,7 +132,7 @@ class SettingsWorkspace(QWidget):
 
         btn_save = QPushButton(" Salvar Configurações", header_box)
         btn_save.setObjectName("BtnSaveSettings")
-        btn_save.setIcon(IconProvider.get_icon("check-white", color="#ffffff", size=14))
+        btn_save.setIcon(IconProvider.get_icon("check-white", color=get_token("@on-primary@"), size=14))
         btn_save.setCursor(Qt.PointingHandCursor)
         btn_save.clicked.connect(self._save_all_settings)
         header_layout.addWidget(btn_save)
@@ -155,10 +178,10 @@ class SettingsWorkspace(QWidget):
 
     def update_theme_icons(self, theme_name: str = "light") -> None:
         """Atualiza os ícones vetoriais de cards e botões conforme o tema ativo."""
-        is_dark = str(theme_name or "").strip().lower() == "dark"
-        accent = "#7da2d4" if is_dark else "#3d5a80"
-        fg = "#f1f5f9" if is_dark else "#293241"
-        danger = "#f87171" if is_dark else "#b91c1c"
+        tokens = get_theme_tokens(theme_name)
+        accent = tokens["@accent-info@"]
+        fg = tokens["@text-primary@"]
+        danger = tokens["@danger-text@"]
         if hasattr(self, "_header_icon_lbl"):
             self._header_icon_lbl.setPixmap(IconProvider.get_pixmap("sliders", color=accent, size=18))
         for icon_lbl, icon_name in getattr(self, "_bento_card_icons", []):
@@ -187,8 +210,7 @@ class SettingsWorkspace(QWidget):
         if not hasattr(self, "_bento_card_icons"):
             self._bento_card_icons: list[tuple[QLabel, str]] = []
         self._bento_card_icons.append((icon_lbl, icon_name))
-        is_dark = str(getattr(settings, "theme", "light") or "light").strip().lower() == "dark"
-        accent = "#7da2d4" if is_dark else "#3d5a80"
+        accent = get_token("@accent-info@")
         icon_lbl.setPixmap(IconProvider.get_pixmap(icon_name, color=accent, size=18))
         lbl = QLabel(title, box)
         lbl.setTextFormat(Qt.TextFormat.PlainText)
@@ -437,6 +459,7 @@ class SettingsWorkspace(QWidget):
             target_url=resolved_url,
             model_name="auto-detect",
             provider_type=provider,
+            purpose="connection_test",
         ):
             return
         try:
@@ -474,7 +497,7 @@ class SettingsWorkspace(QWidget):
                 settings.save()
                 self.settings_saved.emit()
                 skipped_note = ""
-                skipped_list = [k for k in prov.skipped_models.keys() if k.lower() != best.lower()]
+                skipped_list = [k for k in prov.skipped_models if k.lower() != best.lower()]
                 if skipped_list:
                     skipped_names = ", ".join(skipped_list[:4])
                     skipped_note = (
@@ -502,7 +525,7 @@ class SettingsWorkspace(QWidget):
                     f"✅ Melhor modelo operacional selecionado automaticamente: {best}",
                 )
             elif detected:
-                skipped_lower = {k.lower() for k in prov.skipped_models.keys()}
+                skipped_lower = {k.lower() for k in prov.skipped_models}
                 non_skipped = [m for m in detected if m.lower() not in skipped_lower]
                 fallback_model = (
                     (non_skipped[0] if non_skipped else None)
@@ -546,6 +569,10 @@ class SettingsWorkspace(QWidget):
         model_layout.addWidget(QLabel("Modelo VLM Padrão:", card))
         self.combo_default_model = QComboBox(card)
         self.combo_default_model.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.combo_default_model.setToolTip(
+            "Recomendação de uso: Qwen3.5-4B para OCR Inteligente e NuExtract3 para Transcrição com IA "
+            "(especialmente com Thinking Mode). Qualquer modelo pode ser usado em ambas as ferramentas."
+        )
         self._populate_default_model_combo(getattr(settings, "selected_model_path", "") or "")
         model_layout.addWidget(self.combo_default_model)
 
@@ -607,10 +634,130 @@ class SettingsWorkspace(QWidget):
         self.combo_accel.currentIndexChanged.connect(self._on_accel_changed)
         self.combo_ctx.currentIndexChanged.connect(lambda _idx: self._update_accel_status_label())
 
-        self.chk_thinking_default = QCheckBox("Thinking Mode ativo na IA local por padrão (temp=0.6)", card)
+        self.chk_thinking_default = QCheckBox(
+            "Thinking Mode ativo na Transcrição com IA por padrão (recomendado no NuExtract3)", card
+        )
+        self.chk_thinking_default.setToolTip(
+            "Habilita o Modo de Raciocínio (temp=0.6) por padrão na Transcrição com IA para modelos NuExtract3.\n"
+            "Em modelos Qwen3.5, o Thinking Mode permanece desmarcado automaticamente na Transcrição para evitar cortes em páginas longas."
+        )
         self.chk_thinking_default.setChecked(bool(getattr(settings, "thinking_mode_default", True)))
         param_layout.addWidget(self.chk_thinking_default)
         layout.addLayout(param_layout)
+
+        # Parâmetros Avançados de Amostragem (Sampling — VLM Local)
+        sampling_box = QFrame(card)
+        sampling_box.setObjectName("SettingsSamplingBox")
+        self.sampling_box = sampling_box
+        sampling_layout = QVBoxLayout(sampling_box)
+        sampling_layout.setContentsMargins(10, 10, 10, 10)
+        sampling_layout.setSpacing(8)
+
+        sampling_header = QHBoxLayout()
+        sampling_title = QLabel("Parâmetros Avançados de Amostragem (Sampling — VLM Local)", sampling_box)
+        sampling_title.setObjectName("SettingsSamplingTitle")
+        sampling_header.addWidget(sampling_title)
+        sampling_header.addStretch()
+
+        self.btn_reset_sampling = QPushButton("Restaurar Padrões", sampling_box)
+        self.btn_reset_sampling.setObjectName("BtnResetSampling")
+        self.btn_reset_sampling.setCursor(Qt.PointingHandCursor)
+        self.btn_reset_sampling.setToolTip(
+            "Restaura os valores recomendados de amostragem para OCR e transcrição local"
+        )
+        self.btn_reset_sampling.clicked.connect(self._reset_vlm_sampling_defaults)
+        sampling_header.addWidget(self.btn_reset_sampling)
+        sampling_layout.addLayout(sampling_header)
+
+        sampling_grid = QGridLayout()
+        sampling_grid.setHorizontalSpacing(12)
+        sampling_grid.setVerticalSpacing(6)
+
+        def _make_double_spin(
+            min_val: float, max_val: float, step: float, attr_name: str, default_val: float, tooltip: str
+        ) -> QDoubleSpinBox:
+            spin = QDoubleSpinBox(sampling_box)
+            spin.setDecimals(2)
+            spin.setRange(min_val, max_val)
+            spin.setSingleStep(step)
+            raw = getattr(settings, attr_name, default_val)
+            spin.setValue(float(default_val if raw is None else raw))
+            spin.setToolTip(tooltip)
+            return spin
+
+        def _make_int_spin(
+            min_val: int, max_val: int, step: int, attr_name: str, default_val: int, tooltip: str
+        ) -> QSpinBox:
+            spin = QSpinBox(sampling_box)
+            spin.setRange(min_val, max_val)
+            spin.setSingleStep(step)
+            raw = getattr(settings, attr_name, default_val)
+            spin.setValue(int(default_val if raw is None else raw))
+            spin.setToolTip(tooltip)
+            return spin
+
+        self.spin_vlm_temperature = _make_double_spin(
+            0.0, 2.0, 0.05, "vlm_temperature", VLM_DEFAULT_TEMPERATURE,
+            "Temperatura de amostragem (0.00 = mais determinístico; 0.10 = recomendado para OCR).",
+        )
+        self.spin_vlm_top_p = _make_double_spin(
+            0.0, 1.0, 0.05, "vlm_top_p", VLM_DEFAULT_TOP_P,
+            "Nucleus sampling (top_p): soma de probabilidade dos tokens candidatos (padrão: 0.90).",
+        )
+        self.spin_vlm_top_k = _make_int_spin(
+            0, 500, 1, "vlm_top_k", VLM_DEFAULT_TOP_K,
+            "Limite top_k de tokens candidatos por passo (0 = desativado; padrão: 20).",
+        )
+        self.spin_vlm_min_p = _make_double_spin(
+            0.0, 1.0, 0.01, "vlm_min_p", VLM_DEFAULT_MIN_P,
+            "Corte proporcional min_p relativo ao token mais provável (padrão: 0.05).",
+        )
+        self.spin_vlm_typical_p = _make_double_spin(
+            0.0, 1.0, 0.05, "vlm_typical_p", VLM_DEFAULT_TYPICAL_P,
+            "Amostragem localmente típica (1.00 = desativada; padrão recomendado).",
+        )
+        self.spin_vlm_repeat_penalty = _make_double_spin(
+            0.5, 2.0, 0.05, "vlm_repeat_penalty", VLM_DEFAULT_REPEAT_PENALTY,
+            "Penalidade de repetição (1.00 = desativada; valores > 1.0 podem distorcer ortografia em OCR).",
+        )
+        self.spin_vlm_presence_penalty = _make_double_spin(
+            -2.0, 2.0, 0.05, "vlm_presence_penalty", VLM_DEFAULT_PRESENCE_PENALTY,
+            f"Penalidade de presença para reduzir loops sem corromper grafia (padrão: {VLM_DEFAULT_PRESENCE_PENALTY:.2f}).",
+        )
+
+        sampling_fields = [
+            ("Temperatura:", self.spin_vlm_temperature),
+            ("Top-P:", self.spin_vlm_top_p),
+            ("Top-K:", self.spin_vlm_top_k),
+            ("Min-P:", self.spin_vlm_min_p),
+            ("Typical-P:", self.spin_vlm_typical_p),
+            ("Repeat Penalty:", self.spin_vlm_repeat_penalty),
+            ("Presence Penalty:", self.spin_vlm_presence_penalty),
+        ]
+        for idx, (label_text, widget) in enumerate(sampling_fields):
+            row = idx // 2
+            col_pair = (idx % 2) * 2
+            lbl = QLabel(label_text, sampling_box)
+            lbl.setToolTip(widget.toolTip())
+            sampling_grid.addWidget(lbl, row, col_pair)
+            sampling_grid.addWidget(widget, row, col_pair + 1)
+
+        sampling_grid.setColumnStretch(1, 1)
+        sampling_grid.setColumnStretch(3, 1)
+        sampling_layout.addLayout(sampling_grid)
+
+        sampling_note = QLabel(
+            f"Aplicado em todas as inferências locais (llama.cpp). "
+            f"Com o Thinking Mode ativo, temperaturas <= {VLM_DEFAULT_TEMPERATURE:.2f} "
+            f"são elevadas automaticamente para {VLM_DEFAULT_THINKING_TEMPERATURE:.2f}.",
+            sampling_box,
+        )
+        sampling_note.setObjectName("LblSamplingNote")
+        sampling_note.setProperty("class", "CatalogueSubtitle")
+        sampling_note.setWordWrap(True)
+        sampling_layout.addWidget(sampling_note)
+
+        layout.addWidget(sampling_box)
 
         # Executável do Tesseract
         tess_layout = QVBoxLayout()
@@ -707,7 +854,7 @@ class SettingsWorkspace(QWidget):
         seq = int(getattr(self, "_accel_probe_seq", 0)) + 1
         self._accel_probe_seq = seq
 
-        def _render_diag(payload: Dict[str, Any]) -> None:
+        def _render_diag(payload: dict[str, Any]) -> None:
             if getattr(self, "_accel_probe_seq", 0) != seq:
                 return
             diag = payload["diag"]
@@ -770,6 +917,16 @@ class SettingsWorkspace(QWidget):
             diagnostics=diag,
         )
         _render_diag({"diag": diag, "plan": plan})
+
+    def _reset_vlm_sampling_defaults(self) -> None:
+        """Restaura os 7 parâmetros de amostragem do VLM local para os valores recomendados."""
+        self.spin_vlm_temperature.setValue(float(VLM_DEFAULT_TEMPERATURE))
+        self.spin_vlm_top_p.setValue(float(VLM_DEFAULT_TOP_P))
+        self.spin_vlm_top_k.setValue(int(VLM_DEFAULT_TOP_K))
+        self.spin_vlm_min_p.setValue(float(VLM_DEFAULT_MIN_P))
+        self.spin_vlm_typical_p.setValue(float(VLM_DEFAULT_TYPICAL_P))
+        self.spin_vlm_repeat_penalty.setValue(float(VLM_DEFAULT_REPEAT_PENALTY))
+        self.spin_vlm_presence_penalty.setValue(float(VLM_DEFAULT_PRESENCE_PENALTY))
 
     def _on_accel_changed(self, _index: int) -> None:
         """Persiste o modo de aceleração de hardware e atualiza o status exibido."""
@@ -881,6 +1038,7 @@ class SettingsWorkspace(QWidget):
             target_url=url,
             model_name=model,
             provider_type=provider,
+            purpose="connection_test",
         ):
             return
 
@@ -959,14 +1117,14 @@ class SettingsWorkspace(QWidget):
                     try:
                         shutil.rmtree(entry)
                         count += files_in_dir
-                    except Exception:
-                        pass
+                    except Exception as exc_rm:
+                        logger.debug(f"Falha ao remover diretório temporário {entry}: {exc_rm}")
                 elif entry.is_file():
                     try:
                         entry.unlink()
                         count += 1
-                    except Exception:
-                        pass
+                    except Exception as exc_ul:
+                        logger.debug(f"Falha ao remover arquivo temporário {entry}: {exc_ul}")
         QMessageBox.information(
             self, "Limpeza Concluída", f"Foram removidos {count} arquivos temporários e checkpoints locais."
         )
@@ -1024,12 +1182,13 @@ class SettingsWorkspace(QWidget):
         self.txt_api_model.setText(norm_model)
         settings.api_model_name = norm_model
 
-        # Salva ou remove chave com segurança no Windows Credential Manager (Keyring)
-        key_val = self.txt_api_key.text().strip()
-        if key_val:
-            set_api_key(key_val, f"api_key_{provider}")
-        else:
-            delete_api_key(f"api_key_{provider}")
+        # Salva ou remove chave com segurança no cofre do sistema (somente quando API externa está destravada)
+        if not is_locked:
+            key_val = self.txt_api_key.text().strip()
+            if key_val:
+                set_api_key(key_val, f"api_key_{provider}")
+            else:
+                delete_api_key(f"api_key_{provider}")
 
         # Lote e Destino de Exportação
         settings.output_destination_mode = dest_mode
@@ -1048,6 +1207,15 @@ class SettingsWorkspace(QWidget):
             settings.vlm_acceleration = str(self.combo_accel.currentData() or "auto")
 
         settings.thinking_mode_default = bool(self.chk_thinking_default.isChecked())
+
+        # Parâmetros de amostragem (sampling) do VLM local
+        settings.vlm_temperature = round(float(self.spin_vlm_temperature.value()), 2)
+        settings.vlm_top_p = round(float(self.spin_vlm_top_p.value()), 2)
+        settings.vlm_top_k = int(self.spin_vlm_top_k.value())
+        settings.vlm_min_p = round(float(self.spin_vlm_min_p.value()), 2)
+        settings.vlm_typical_p = round(float(self.spin_vlm_typical_p.value()), 2)
+        settings.vlm_repeat_penalty = round(float(self.spin_vlm_repeat_penalty.value()), 2)
+        settings.vlm_presence_penalty = round(float(self.spin_vlm_presence_penalty.value()), 2)
 
         settings.tesseract_cmd_path = tess_path
         try:

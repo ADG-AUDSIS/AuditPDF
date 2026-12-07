@@ -19,22 +19,23 @@ Provedor de IA Externa via API REST (Google Gemini, OpenAI/GPT, Anthropic/Claude
 Comunicação HTTPS com sanitização de logs, retentativas e avisos de segurança institucional.
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
-import os
-import re
-import io
-import json
-import time
 import base64
 import http.client
+import io
 import ipaddress
+import json
+import logging
+import os
+import re
 import socket
 import threading
-import logging
-import urllib.request
+import time
 import urllib.error
-from urllib.parse import urlparse, quote
-from typing import List, Dict, Any, Optional, Tuple, Set
+import urllib.request
+from typing import Any, Optional
+from urllib.parse import quote, urlparse
 
+from src.config.constants import APP_VERSION
 from src.engines.providers.base import BaseAIProvider
 from src.engines.vlm.parsers import _extract_choice_text, get_document_language_spec
 
@@ -44,6 +45,22 @@ logger = logging.getLogger("AuditPDF.APIProvider")
 MAX_RESPONSE_BYTES = 10 * 1024 * 1024   # 10 MB para payloads JSON de resposta
 MAX_ERROR_BODY_BYTES = 256 * 1024       # 256 KB para corpos de erro HTTP
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_BLOCKED_METADATA_HOSTS = frozenset({
+    "metadata.google.internal",
+    "metadata.goog",
+    "metadata",
+    "instance-data",
+    "169.254.169.254",
+})
+_SENSITIVE_REDIRECT_HEADERS = frozenset({
+    "authorization",
+    "x-api-key",
+    "x-goog-api-key",
+    "api-key",
+    "cookie",
+    "proxy-authorization",
+})
+_NUMERIC_OR_SHORT_IPV4_RE = re.compile(r"^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$", re.IGNORECASE)
 
 DEFAULT_ENDPOINTS = {
     "gemini": "https://generativelanguage.googleapis.com",
@@ -165,11 +182,26 @@ def sanitize_error_message(msg: str, secret: str = "") -> str:
     return sanitized
 
 
-def validate_external_url(url: str) -> str:
+def _validate_resolved_ip(ip_obj: ipaddress._BaseAddress, host: str) -> None:
+    """Valida um endereço IP resolvido contra regras anti-SSRF (bloqueia privados, CGNAT, link-local/IMDS, etc.)."""
+    if getattr(ip_obj, "ipv4_mapped", None) is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    if ip_obj.is_link_local or ip_obj.is_unspecified or ip_obj.is_multicast or ip_obj.is_reserved:
+        raise ValueError(f"Endereço IP não permitido para API externa: '{host}'.")
+    if ip_obj.is_loopback:
+        if host not in _LOOPBACK_HOSTS:
+            raise ValueError(f"Endereço loopback não autorizado: '{host}'.")
+        return
+    if ip_obj.is_private or not ip_obj.is_global:
+        raise ValueError(f"Endereço IP privado ou não-público não permitido para API externa: '{host}'.")
+
+
+def validate_external_url(url: str, *, resolve_dns: bool = False) -> str:
     """
     Valida o esquema e o host da URL antes de qualquer abertura de socket.
     - Bloqueia esquemas locais/inseguros (file://, ftp://, data://, etc.).
-    - Bloqueia credenciais embutidas (userinfo) e IPs link-local/IMDS/privados não-loopback.
+    - Bloqueia credenciais embutidas (userinfo), zone IDs IPv6, IPs numéricos/abreviados e hosts de metadados.
+    - Bloqueia IPs link-local/IMDS/privados/CGNAT (100.64.0.0/10) e valida DNS quando `resolve_dns=True`.
     - Exige HTTPS para qualquer host remoto; permite HTTP apenas para loopback local.
     """
     raw = (url or "").strip()
@@ -177,7 +209,7 @@ def validate_external_url(url: str) -> str:
         raise ValueError("URL da API externa não pode ser vazia.")
     parsed = urlparse(raw)
     scheme = (parsed.scheme or "").lower()
-    host = (parsed.hostname or "").lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
     if scheme not in ("https", "http"):
         raise ValueError(
             f"Esquema de URL não permitido ('{scheme or 'vazio'}'). Use apenas 'https://' (ou 'http://' em localhost)."
@@ -186,21 +218,39 @@ def validate_external_url(url: str) -> str:
         raise ValueError("URL da API externa não pode conter credenciais (userinfo).")
     if not parsed.netloc or not host:
         raise ValueError(f"URL da API externa inválida (host ausente): {mask_url(raw)}")
+    if "%" in host or "%" in parsed.netloc:
+        raise ValueError(f"Host com identificador de zona/escape inválido não permitido: '{host}'.")
+    if host in _BLOCKED_METADATA_HOSTS or host.endswith((".internal", ".local")):
+        raise ValueError(f"Host interno ou de metadados não permitido para API externa: '{host}'.")
 
+    clean_host = host.strip("[]")
     try:
-        ip = ipaddress.ip_address(host.strip("[]"))
+        ip = ipaddress.ip_address(clean_host)
     except ValueError:
         ip = None
 
+    if ip is None and _NUMERIC_OR_SHORT_IPV4_RE.match(clean_host):
+        try:
+            packed = socket.inet_aton(clean_host)
+            ip = ipaddress.IPv4Address(packed)
+        except OSError as exc_ip:
+            raise ValueError(f"Formato numérico de endereço IP inválido/não permitido: '{host}'.") from exc_ip
+
     if ip is not None:
-        if getattr(ip, "ipv4_mapped", None) is not None:
-            ip = ip.ipv4_mapped
-        if ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
-            raise ValueError(f"Endereço IP não permitido para API externa: '{host}'.")
-        if ip.is_private and not ip.is_loopback:
-            raise ValueError(f"Endereço IP privado não permitido para API externa: '{host}'.")
-        if ip.is_loopback and host not in _LOOPBACK_HOSTS:
-            raise ValueError(f"Endereço loopback não autorizado: '{host}'.")
+        _validate_resolved_ip(ip, host)
+    elif resolve_dns and host not in _LOOPBACK_HOSTS:
+        port = parsed.port or (443 if scheme == "https" else 80)
+        try:
+            addr_infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError:
+            addr_infos = []
+        for _fam, _type, _proto, _canon, sockaddr in addr_infos:
+            resolved_ip_str = str(sockaddr[0]).split("%", 1)[0]
+            try:
+                resolved_ip = ipaddress.ip_address(resolved_ip_str)
+            except ValueError:
+                continue
+            _validate_resolved_ip(resolved_ip, host)
 
     if scheme == "http" and host not in _LOOPBACK_HOSTS:
         raise ValueError(
@@ -213,12 +263,31 @@ _ORIG_URLOPEN = urllib.request.urlopen
 
 
 class _ValidatedRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Revalida qualquer destino de redirecionamento HTTP (anti-SSRF / offline lock)."""
+    """Revalida redirecionamentos HTTP (anti-SSRF, bloqueio de downgrade e remoção de credenciais cross-origin)."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         _enforce_offline_lock()
-        validate_external_url(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        validate_external_url(newurl, resolve_dns=True)
+        orig_parsed = urlparse(req.full_url)
+        new_parsed = urlparse(newurl)
+        orig_scheme = (orig_parsed.scheme or "").lower()
+        new_scheme = (new_parsed.scheme or "").lower()
+        if orig_scheme == "https" and new_scheme != "https":
+            raise ValueError("Redirecionamento com downgrade HTTPS -> HTTP bloqueado por segurança.")
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None:
+            same_origin = (
+                orig_scheme == new_scheme
+                and (orig_parsed.netloc or "").lower() == (new_parsed.netloc or "").lower()
+            )
+            if not same_origin:
+                for hdr_name in list(new_req.headers.keys()):
+                    if hdr_name.lower() in _SENSITIVE_REDIRECT_HEADERS:
+                        del new_req.headers[hdr_name]
+                for hdr_name in list(new_req.unredirected_hdrs.keys()):
+                    if hdr_name.lower() in _SENSITIVE_REDIRECT_HEADERS:
+                        del new_req.unredirected_hdrs[hdr_name]
+        return new_req
 
 
 _SAFE_HTTP_OPENER = urllib.request.build_opener(_ValidatedRedirectHandler())
@@ -241,7 +310,7 @@ def _read_bounded(stream: Any, max_bytes: int, raise_on_overflow: bool = True) -
     """
     limit = max(0, int(max_bytes))
     if isinstance(stream, (io.IOBase, http.client.HTTPResponse)):
-        chunks: List[bytes] = []
+        chunks: list[bytes] = []
         total = 0
         while total <= limit:
             step = min(65536, (limit + 1) - total)
@@ -294,10 +363,10 @@ class ExternalAPIProvider(BaseAIProvider):
             or raw_model.lower() in ("auto", "auto-detect", "auto-detectar", "gemini", "google", "google-gemini", "default")
         )
         self.model = normalize_model_name(self.provider_type, model)
-        self.detected_models: List[str] = []
+        self.detected_models: list[str] = []
         self.recommended_model: Optional[str] = None
-        self._exhausted_models: Set[str] = set()
-        self.skipped_models: Dict[str, str] = {}
+        self._exhausted_models: set[str] = set()
+        self.skipped_models: dict[str, str] = {}
         self._lock = threading.RLock()
 
         # Resolução explícita da chave de API (evita fallback silencioso quando string vazia "" é passada)
@@ -356,15 +425,15 @@ class ExternalAPIProvider(BaseAIProvider):
 
     @property
     def provider_name(self) -> str:
-        return f"API Externa [{self.provider_type.upper()}] ({self.model} @ {self.base_url})"
+        return f"API Externa [{self.provider_type.upper()}] ({self.model} @ {mask_url(self.base_url)})"
 
-    def _models_endpoint_and_headers(self) -> Tuple[str, Dict[str, str]]:
+    def _models_endpoint_and_headers(self) -> tuple[str, dict[str, str]]:
         """Monta endpoint GET /models e cabeçalhos conforme o provedor configurado."""
         clean_base = self.base_url.rstrip("/")
         base_path = self._base_path()
         headers = {
             "Content-Type": "application/json",
-            "User-Agent": "AuditPDF-Desktop/1.0",
+            "User-Agent": f"AuditPDF-Desktop/{APP_VERSION}",
         }
         if self.provider_type == "gemini":
             if base_path.endswith("/v1beta") or base_path.endswith("/v1"):
@@ -396,16 +465,16 @@ class ExternalAPIProvider(BaseAIProvider):
                 headers["api-key"] = self.api_key
         return endpoint, headers
 
-    _OPENAI_VISION_TOKENS: Tuple[str, ...] = (
+    _OPENAI_VISION_TOKENS: tuple[str, ...] = (
         "4o", "4.1", "4.5", "gpt-5", "o3", "o4",
         "vision", "-vl", "vl-", "vl:", "llava", "minicpm",
-        "qwen2-vl", "qwen2.5-vl", "qwen3-vl", "qwen-vl",
+        "qwen2-vl", "qwen2.5-vl", "qwen3-vl", "qwen3.5", "qwen-vl",
         "gemma3", "nuextract", "pixtral", "internvl", "molmo",
         "phi-3-vision", "phi-4-multimodal", "llama-3.2-vision",
     )
 
     @classmethod
-    def _model_rank_key(cls, provider_type: str, model_id: str) -> Tuple[int, ...]:
+    def _model_rank_key(cls, provider_type: str, model_id: str) -> tuple[int, ...]:
         """Ordena modelos detectados priorizando geração multimodal estável e mais recente."""
         m = model_id.lower()
         if provider_type == "gemini":
@@ -439,7 +508,7 @@ class ExternalAPIProvider(BaseAIProvider):
         mini_bonus = 1 if "mini" in m else 0
         return (vision_bonus, mini_bonus)
 
-    def _parse_models_response(self, raw_data: Any) -> List[str]:
+    def _parse_models_response(self, raw_data: Any) -> list[str]:
         """Extrai e ranqueia IDs de modelos compatíveis a partir do JSON de /models."""
         if not isinstance(raw_data, dict):
             return []
@@ -453,7 +522,7 @@ class ExternalAPIProvider(BaseAIProvider):
             "-image-preview", "-image-generation", "image-generation",
             "audio", "live", "learnlm", "gemma", "bisect", "bison",
         )
-        candidates: List[str] = []
+        candidates: list[str] = []
 
         if self.provider_type == "gemini":
             for item in raw_data.get("models", []) or []:
@@ -486,13 +555,13 @@ class ExternalAPIProvider(BaseAIProvider):
         return candidates
 
     def _select_best_model(
-        self, available_models: List[str], exclude_models: Optional[Set[str]] = None
+        self, available_models: list[str], exclude_models: Optional[set[str]] = None
     ) -> Optional[str]:
         """Seleciona o melhor modelo disponível na lista retornada pela API, ignorando esgotados/pulados."""
         excluded_set = (
             {m.lower() for m in (exclude_models or set())}
             | set(self._exhausted_models)
-            | {k.lower() for k in self.skipped_models.keys()}
+            | {k.lower() for k in self.skipped_models}
         )
         filtered = [m for m in available_models if m.lower() not in excluded_set]
         if not filtered:
@@ -504,26 +573,28 @@ class ExternalAPIProvider(BaseAIProvider):
         return filtered[0]
 
     def _open_url(self, req: urllib.request.Request, timeout: float):
-        """Fronteira única de saída HTTP: valida trava offline e esquema/host antes de abrir socket."""
+        """Fronteira única de saída HTTP: valida trava offline e esquema/host/DNS antes de abrir socket."""
         _enforce_offline_lock()
-        validate_external_url(req.full_url)
-        if urllib.request.urlopen is not _ORIG_URLOPEN:
+        use_real_socket = urllib.request.urlopen is _ORIG_URLOPEN
+        validate_external_url(req.full_url, resolve_dns=use_real_socket)
+        if not use_real_socket:
             return urllib.request.urlopen(req, timeout=timeout)
         return _SAFE_HTTP_OPENER.open(req, timeout=timeout)
 
-    def list_available_models(self) -> List[str]:
+    def list_available_models(self) -> list[str]:
         """Consulta o provedor externo e retorna os modelos disponíveis para esta chave de API."""
         _enforce_offline_lock()
         if not self.api_key and self.provider_type not in ("ollama",):
             return []
         base_endpoint, headers = self._models_endpoint_and_headers()
-        collected: List[str] = []
-        seen: Set[str] = set()
+        collected: list[str] = []
+        seen: set[str] = set()
         page_token: Optional[str] = None
         try:
             for _page in range(5):
+                sep = "&" if "?" in base_endpoint else "?"
                 endpoint = (
-                    f"{base_endpoint}?pageToken={quote(page_token, safe='')}"
+                    f"{base_endpoint}{sep}pageToken={quote(page_token, safe='')}"
                     if page_token
                     else base_endpoint
                 )
@@ -550,6 +621,9 @@ class ExternalAPIProvider(BaseAIProvider):
                 with self._lock:
                     self.detected_models = list(collected)
             return collected
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc_parse:
+            logger.warning(f"Resposta inválida ao listar modelos em {mask_url(base_endpoint)}: {sanitize_error_message(str(exc_parse), self.api_key)}")
+            return []
         except (PermissionError, ValueError):
             raise
         except Exception as exc:
@@ -558,14 +632,14 @@ class ExternalAPIProvider(BaseAIProvider):
 
     def _build_generation_endpoint_and_headers(
         self, model_name: Optional[str] = None
-    ) -> Tuple[str, Dict[str, str]]:
+    ) -> tuple[str, dict[str, str]]:
         """Monta endpoint de geração e cabeçalhos HTTP conforme o provedor configurado."""
         target_model = (model_name or self.model).strip()
         clean_base = self.base_url.rstrip("/")
         base_path = self._base_path()
         headers = {
             "Content-Type": "application/json",
-            "User-Agent": "AuditPDF-Desktop/1.0",
+            "User-Agent": f"AuditPDF-Desktop/{APP_VERSION}",
         }
         if self.provider_type == "gemini":
             clean_model = normalize_model_name("gemini", target_model)
@@ -601,14 +675,14 @@ class ExternalAPIProvider(BaseAIProvider):
                 headers["api-key"] = self.api_key
         return endpoint, headers
 
-    def probe_model(self, model_name: str, timeout: float = 6.0) -> Tuple[bool, str]:
+    def probe_model(self, model_name: str, timeout: float = 6.0) -> tuple[bool, str]:
         """
         Testa rapidamente se um modelo aceita geração real no momento,
         detectando erros de quota esgotada (429), alta demanda/sobrecarga (503/529), timeout ou indisponibilidade.
         """
         endpoint, headers = self._build_generation_endpoint_and_headers(model_name)
         if self.provider_type == "gemini":
-            payload: Dict[str, Any] = {
+            payload: dict[str, Any] = {
                 "contents": [{"role": "user", "parts": [{"text": "ping"}]}],
                 "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8},
             }
@@ -648,7 +722,7 @@ class ExternalAPIProvider(BaseAIProvider):
             if e.code == 401 or "api_key_invalid" in low_body or "invalid api key" in low_body:
                 return False, f"AUTH_ERROR: HTTP {e.code}"
             return False, f"MODEL_ERROR: HTTP {e.code}: {safe_body[:160]}"
-        except (TimeoutError, socket.timeout) as to_ex:
+        except TimeoutError as to_ex:
             safe_to = sanitize_error_message(str(to_ex), self.api_key)
             return False, f"MODEL_ERROR: Timeout ({safe_to})"
         except Exception as ex:
@@ -666,7 +740,7 @@ class ExternalAPIProvider(BaseAIProvider):
     def auto_detect_model(
         self,
         force: bool = False,
-        exclude_models: Optional[Set[str]] = None,
+        exclude_models: Optional[set[str]] = None,
         probe: bool = True,
     ) -> Optional[str]:
         """Consulta a API e seleciona automaticamente o melhor modelo operacional para a chave atual."""
@@ -682,7 +756,7 @@ class ExternalAPIProvider(BaseAIProvider):
         combined_exclude = (
             {m.lower() for m in (exclude_models or set())}
             | set(self._exhausted_models)
-            | {k.lower() for k in self.skipped_models.keys()}
+            | {k.lower() for k in self.skipped_models}
         )
         candidates = [m for m in models if m.lower() not in combined_exclude]
         if not candidates:
@@ -698,7 +772,7 @@ class ExternalAPIProvider(BaseAIProvider):
         should_probe = bool(probe)
 
         if should_probe:
-            failed: List[str] = []
+            failed: list[str] = []
             aborted = False
 
             for cand in candidates[:12]:
@@ -713,7 +787,7 @@ class ExternalAPIProvider(BaseAIProvider):
                         failed_lower = (
                             {f.lower() for f in failed}
                             | set(self._exhausted_models)
-                            | {k.lower() for k in self.skipped_models.keys()}
+                            | {k.lower() for k in self.skipped_models}
                         )
                         base_list = self.detected_models or list(models)
                         remaining = [
@@ -747,7 +821,7 @@ class ExternalAPIProvider(BaseAIProvider):
                 failed_lower = (
                     {f.lower() for f in failed}
                     | set(self._exhausted_models)
-                    | {k.lower() for k in self.skipped_models.keys()}
+                    | {k.lower() for k in self.skipped_models}
                 )
                 base_list = self.detected_models or list(models)
                 remaining = [m for m in base_list if m.lower() not in failed_lower]
@@ -767,7 +841,7 @@ class ExternalAPIProvider(BaseAIProvider):
             self._auto_detect_requested = False
         return best
 
-    def _read_models_from_response(self, resp: Any, update_model: bool = True) -> List[str]:
+    def _read_models_from_response(self, resp: Any, update_model: bool = True) -> list[str]:
         """Tenta ler e ranquear modelos de uma resposta HTTP GET /models sem falhar em mocks."""
         try:
             raw_bytes = _read_bounded(resp, MAX_RESPONSE_BYTES, raise_on_overflow=True)
@@ -792,7 +866,7 @@ class ExternalAPIProvider(BaseAIProvider):
             )
             return []
 
-    def test_connection(self) -> Tuple[bool, str]:
+    def test_connection(self) -> tuple[bool, str]:
         """Testa conectividade, credenciais e auto-detecta os modelos disponíveis na API externa."""
         try:
             _enforce_offline_lock()
@@ -821,8 +895,11 @@ class ExternalAPIProvider(BaseAIProvider):
                     self.auto_detect_model(force=False, probe=False)
                 except PermissionError:
                     raise
-                except Exception:
-                    pass
+                except Exception as exc_det:
+                    logger.debug(
+                        f"Auto-detecção prévia no ping Anthropic ignorada: "
+                        f"{sanitize_error_message(str(exc_det), self.api_key)}"
+                    )
 
                 endpoint, headers = self._build_generation_endpoint_and_headers(self.model)
                 ping_payload = json.dumps({
@@ -870,11 +947,9 @@ class ExternalAPIProvider(BaseAIProvider):
         low = (err_msg or "").lower()
         if "http 404" in low:
             return True
-        if "http 400" in low and any(
+        return "http 400" in low and any(
             k in low for k in ("model", "not found", "not supported", "invalid_argument", "unexpected model")
-        ):
-            return True
-        return False
+        )
 
     @staticmethod
     def _is_quota_or_demand_error(err_msg: str) -> bool:
@@ -976,7 +1051,7 @@ class ExternalAPIProvider(BaseAIProvider):
                 failed_model = self.model
                 self._exhausted_models.add(failed_model.lower())
                 self.skipped_models[failed_model] = str(err)[:160]
-                tried: Set[str] = {failed_model.lower()} | set(self._exhausted_models)
+                tried: set[str] = {failed_model.lower()} | set(self._exhausted_models)
                 known_models = list(self.detected_models or [])
 
             if not known_models:
@@ -985,8 +1060,8 @@ class ExternalAPIProvider(BaseAIProvider):
                 except Exception as det_ex:
                     logger.debug(f"Falha ao listar modelos alternativos: {sanitize_error_message(str(det_ex), self.api_key)}")
 
-            candidate_queue: List[str] = []
-            seen_lower: Set[str] = set()
+            candidate_queue: list[str] = []
+            seen_lower: set[str] = set()
             fallback_list = FALLBACK_CANDIDATE_MODELS.get(self.provider_type, [])
             for m in list(known_models) + list(fallback_list):
                 clean_m = (m or "").strip()
@@ -1009,7 +1084,7 @@ class ExternalAPIProvider(BaseAIProvider):
                 )
                 try:
                     return self._dispatch_transcribe(
-                        b64_img, prompt_text, system_instruction, mime_type=mime_type, thinking_mode=thinking_mode
+                        b64_img, prompt_text, system_instruction, mime_type=mime_type, thinking_mode=eff_thinking
                     )
                 except RuntimeError as fb_err:
                     last_err = fb_err
@@ -1023,7 +1098,7 @@ class ExternalAPIProvider(BaseAIProvider):
 
             with self._lock:
                 self.model = orig_model
-            raise last_err
+            raise last_err from err
 
     def _transcribe_gemini(
         self,
@@ -1035,7 +1110,7 @@ class ExternalAPIProvider(BaseAIProvider):
     ) -> str:
         endpoint, headers = self._build_generation_endpoint_and_headers(self.model)
 
-        gen_cfg: Dict[str, Any] = {
+        gen_cfg: dict[str, Any] = {
             "temperature": 0.4 if thinking_mode else 0.2,
             "maxOutputTokens": 4096,
         }
@@ -1061,16 +1136,25 @@ class ExternalAPIProvider(BaseAIProvider):
         }
 
         resp_data = self._send_request_with_retries(endpoint, headers, payload)
-        feedback = resp_data.get("promptFeedback") or {}
-        if feedback.get("blockReason"):
+        if not isinstance(resp_data, dict):
+            return ""
+        feedback = resp_data.get("promptFeedback")
+        if isinstance(feedback, dict) and feedback.get("blockReason"):
             raise RuntimeError(f"Conteúdo bloqueado pelo provedor Gemini: {feedback.get('blockReason')}")
-        candidates = resp_data.get("candidates", [])
-        if candidates:
+        candidates = resp_data.get("candidates") or []
+        if isinstance(candidates, list) and candidates and isinstance(candidates[0], dict):
             finish_reason = str(candidates[0].get("finishReason") or "").upper()
             if finish_reason in ("SAFETY", "RECITATION", "PROHIBITED_CONTENT"):
                 raise RuntimeError(f"Resposta bloqueada pelo filtro Gemini ({finish_reason}).")
-            parts = candidates[0].get("content", {}).get("parts", [])
-            text_parts = [p.get("text", "") for p in parts if "text" in p]
+            content_obj = candidates[0].get("content")
+            parts = content_obj.get("parts") if isinstance(content_obj, dict) else []
+            if not isinstance(parts, list):
+                parts = []
+            text_parts = [
+                str(p.get("text") or "")
+                for p in parts
+                if isinstance(p, dict) and "text" in p and p.get("text") is not None and not p.get("thought")
+            ]
             return "\n".join(text_parts).strip()
         return ""
 
@@ -1100,6 +1184,8 @@ class ExternalAPIProvider(BaseAIProvider):
         }
 
         resp_data = self._send_request_with_retries(endpoint, headers, payload)
+        if not isinstance(resp_data, dict):
+            return ""
         choices = resp_data.get("choices")
         if isinstance(choices, list) and choices:
             first_choice = choices[0]
@@ -1143,6 +1229,8 @@ class ExternalAPIProvider(BaseAIProvider):
         }
 
         resp_data = self._send_request_with_retries(endpoint, headers, payload)
+        if not isinstance(resp_data, dict):
+            return ""
         if str(resp_data.get("stop_reason") or "").lower() == "refusal":
             raise RuntimeError("Provedor Anthropic recusou a transcrição (refusal).")
         content_blocks = resp_data.get("content", [])
@@ -1157,13 +1245,13 @@ class ExternalAPIProvider(BaseAIProvider):
             return content_blocks.strip()
         return ""
 
-    def locate_regions(self, image_bytes: bytes) -> List[Dict[str, Any]]:
+    def locate_regions(self, image_bytes: bytes) -> list[dict[str, Any]]:
         """Mapeamento de regiões via API externa (delega para OCR de página completa)."""
         return []
 
     def _send_request_with_retries(
-        self, endpoint: str, headers: Dict[str, str], payload: Dict[str, Any]
-    ) -> Dict[str, Any]:
+        self, endpoint: str, headers: dict[str, str], payload: dict[str, Any]
+    ) -> dict[str, Any]:
         _enforce_offline_lock()
         validate_external_url(endpoint)
         json_data = json.dumps(payload).encode("utf-8")
@@ -1181,6 +1269,19 @@ class ExternalAPIProvider(BaseAIProvider):
                 with self._open_url(req, timeout=self.timeout_seconds) as resp:
                     raw_body = _read_bounded(resp, MAX_RESPONSE_BYTES, raise_on_overflow=True).decode("utf-8")
                     return json.loads(raw_body)
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc_parse:
+                last_err = exc_parse
+                logger.warning(
+                    f"Resposta JSON truncada/inválida de {safe_endpoint} na tentativa {attempt}: "
+                    f"{sanitize_error_message(str(exc_parse), self.api_key)}"
+                )
+                if attempt < self.max_retries:
+                    time.sleep(min(2.0 * attempt, 5.0))
+                    continue
+                raise RuntimeError(
+                    f"Resposta inválida da API externa após {self.max_retries} tentativas: "
+                    f"{sanitize_error_message(str(exc_parse), self.api_key)}"
+                ) from exc_parse
             except (PermissionError, ValueError):
                 raise
             except urllib.error.HTTPError as he:
@@ -1191,8 +1292,11 @@ class ExternalAPIProvider(BaseAIProvider):
                     error_body = _read_bounded(he, MAX_ERROR_BODY_BYTES, raise_on_overflow=False).decode(
                         "utf-8", errors="replace"
                     )
-                except Exception:
-                    pass
+                except Exception as exc_read:
+                    logger.debug(
+                        f"Falha ao ler corpo de erro HTTP {status}: "
+                        f"{sanitize_error_message(str(exc_read), self.api_key)}"
+                    )
                 safe_he = sanitize_error_message(str(he), self.api_key)
                 safe_body = sanitize_error_message(error_body, self.api_key)
                 logger.warning(

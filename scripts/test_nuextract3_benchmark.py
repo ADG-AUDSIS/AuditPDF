@@ -21,12 +21,12 @@ Avalia dinamicamente os modelos GGUF com projetor multimodal disponíveis na pas
 
 Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 """
-import sys
-import time
 import json
 import logging
+import sys
+import time
 from pathlib import Path
-from typing import Dict, Any, List
+from typing import Any
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -36,9 +36,9 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from src.config.constants import get_available_vlm_models
-from src.core.memory_governor import MemoryGovernor
-from src.engines.local_ai_engine import (
+from src.config.constants import get_available_vlm_models  # noqa: E402
+from src.core.memory_governor import MemoryGovernor  # noqa: E402
+from src.engines.local_ai_engine import (  # noqa: E402
     VLMSession,
     resolve_mmproj_path,
 )
@@ -60,11 +60,16 @@ def create_synthetic_audit_crop() -> np.ndarray:
     img = Image.new("RGB", (img_w, img_h), color="#ffffff")
     draw = ImageDraw.Draw(img)
 
-    try:
-        font_title = ImageFont.truetype("arial.ttf", 20)
-        font_body = ImageFont.truetype("arial.ttf", 16)
-        font_stamp = ImageFont.truetype("arial.ttf", 18)
-    except Exception:
+    font_title = font_body = font_stamp = None
+    for font_name in ("arial.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf"):
+        try:
+            font_title = ImageFont.truetype(font_name, 20)
+            font_body = ImageFont.truetype(font_name, 16)
+            font_stamp = ImageFont.truetype(font_name, 18)
+            break
+        except Exception:
+            continue
+    if font_title is None:
         font_title = ImageFont.load_default()
         font_body = ImageFont.load_default()
         font_stamp = ImageFont.load_default()
@@ -94,7 +99,7 @@ def create_synthetic_audit_crop() -> np.ndarray:
     return np.array(img)
 
 
-def evaluate_transcription(text: str) -> Dict[str, Any]:
+def evaluate_transcription(text: str) -> dict[str, Any]:
     """Avalia conformidade, extração de entidades-chave e detecção de tags proibidas."""
     text_upper = text.upper()
 
@@ -129,12 +134,16 @@ def run_benchmark_configuration(
     mmproj_path: str,
     thinking_mode: bool,
     crop_rgb: np.ndarray,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Executa a inferência e coleta métricas de desempenho e acurácia para uma configuração."""
     logger.info(f"--- Iniciando teste: {name} ---")
 
     m_file = Path(model_path) if model_path else None
+    if m_file is not None and not m_file.is_absolute():
+        m_file = ROOT_DIR / m_file
     p_file = Path(mmproj_path) if mmproj_path else None
+    if p_file is not None and not p_file.is_absolute():
+        p_file = ROOT_DIR / p_file
     if m_file is None or p_file is None or not m_file.is_file() or not p_file.is_file():
         logger.warning(f"Arquivos do modelo ausentes para {name}: {m_file} ou {p_file}")
         return {
@@ -202,7 +211,7 @@ def run_benchmark_configuration(
         }
 
 
-def run_all_benchmarks() -> List[Dict[str, Any]]:
+def run_all_benchmarks() -> list[dict[str, Any]]:
     """Executa a suíte comparativa completa A/B sobre os modelos descobertos em models/."""
     crop_rgb = create_synthetic_audit_crop()
 
@@ -215,7 +224,7 @@ def run_all_benchmarks() -> List[Dict[str, Any]]:
         logger.warning("Nenhum modelo VLM completo (.gguf + mmproj) encontrado em models/.")
         return []
 
-    configs: List[Dict[str, Any]] = []
+    configs: list[dict[str, Any]] = []
     for label, rel_path in discovered:
         resolved_mmproj = resolve_mmproj_path(rel_path)
         if resolved_mmproj is None:
@@ -255,7 +264,7 @@ def run_all_benchmarks() -> List[Dict[str, Any]]:
     return results
 
 
-def print_comparison_table(results: List[Dict[str, Any]]) -> str:
+def print_comparison_table(results: list[dict[str, Any]]) -> str:
     """Formata e imprime a tabela comparativa."""
     header = (
         "| Configuração | Status | Inferência (s) | RAM Modelo (MB) | Entidades (Score) | Sem HTML Tags | Sem Think Tags |\n"

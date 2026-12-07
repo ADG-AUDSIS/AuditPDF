@@ -20,11 +20,11 @@ Controladoria Geral do Município do Rio de Janeiro (CGM-Rio).
 Baseado nas diretrizes do DESIGN.md e no Guia de Identidade Visual da CGM-Rio.
 """
 import logging
-from typing import Dict, Any, Tuple
+from typing import Any
 
 from PySide6.QtGui import QFontDatabase
 
-from src.config.constants import FONTS_DIR, STYLES_DIR, ICONS_DIR
+from src.config.constants import FONTS_DIR, ICONS_DIR, STYLES_DIR
 
 logger = logging.getLogger("AuditPDF.Theme")
 
@@ -65,7 +65,7 @@ TYPOGRAPHY = {
 }
 
 # --- 4. Paleta Semântica de Overlays no Visualizador A4 ---
-OVERLAY_PALETTE: Dict[str, Tuple[Tuple[int, int, int, int], Tuple[int, int, int, int], str]] = {
+OVERLAY_PALETTE: dict[str, tuple[tuple[int, int, int, int], tuple[int, int, int, int], str]] = {
     "PROCESSO_SEI": ((214, 200, 65, 75), (180, 165, 30, 180), "SEI"),
     "CPF": ((220, 38, 38, 70), (220, 38, 38, 200), "CPF/LGPD"),
     "CNPJ": ((252, 129, 74, 70), (237, 112, 56, 200), "CNPJ"),
@@ -74,19 +74,20 @@ OVERLAY_PALETTE: Dict[str, Tuple[Tuple[int, int, int, int], Tuple[int, int, int,
     "TELEFONE": ((255, 172, 129, 75), (217, 96, 43, 200), "TEL"),
     "PESSOA_LGPD": ((220, 38, 38, 55), (220, 38, 38, 170), "PESSOA"),
     "DATA": ((61, 90, 128, 50), (61, 90, 128, 150), "DATA"),
+    "TARJA_MANUAL": ((41, 50, 65, 115), (252, 129, 74, 230), "MANUAL"),
 }
-DEFAULT_OVERLAY_STYLE: Tuple[Tuple[int, int, int, int], Tuple[int, int, int, int], str] = (
+DEFAULT_OVERLAY_STYLE: tuple[tuple[int, int, int, int], tuple[int, int, int, int], str] = (
     (61, 90, 128, 55),
     (61, 90, 128, 160),
     "AUDIT",
 )
-USER_HIGHLIGHT_STYLE: Tuple[Tuple[int, int, int, int], Tuple[int, int, int, int]] = (
+USER_HIGHLIGHT_STYLE: tuple[tuple[int, int, int, int], tuple[int, int, int, int]] = (
     (214, 200, 65, 110),
     (180, 165, 30, 210),
 )
 
 # --- 5. Dicionário Unificado de Tokens QSS (@token@) ---
-DESIGN_TOKENS: Dict[str, str] = {
+DESIGN_TOKENS: dict[str, str] = {
     # Superfícies e Fundos
     "@bg-app@": NEUTROS_DERIVADOS["bg_app"],
     "@bg-surface@": NEUTROS_DERIVADOS["white"],
@@ -135,13 +136,22 @@ DESIGN_TOKENS: Dict[str, str] = {
     "@summary-value@": "#ffffff",
     "@summary-label@": PALETA["azul_claro"],
     "@toast-bg@": PALETA["grafite"],
+    "@toast-text@": "#ffffff",
     "@btn-dark-bg@": PALETA["grafite"],
     "@btn-dark-text@": "#ffffff",
+    "@on-primary@": "#ffffff",
     "@on-accent-dark@": PALETA["grafite"],
+    "@badge-rec-bg@": PALETA["laranja"],
+    "@badge-rec-text@": PALETA["grafite"],
+    "@accent-info@": PALETA["azul"],
     "@orange-text@": "#c2410c",
+    "@status-running-text@": PALETA["azul"],
     "@status-ok-text@": "#15803d",
     "@status-warn-text@": "#b45309",
     "@danger-text@": "#b91c1c",
+    "@danger-icon@": "#e53e3e",
+    "@auditner-icon@": "#d97706",
+    "@table-border@": "#e2e8f0",
     "@chevron-down-icon@": "@icons-dir@/chevron-down.svg",
 
     # Tokens da Paleta Institucional CGM-Rio
@@ -165,7 +175,7 @@ DESIGN_TOKENS: Dict[str, str] = {
     "@font_mono@": TYPOGRAPHY["font_mono"],
 }
 
-DARK_DESIGN_TOKENS: Dict[str, str] = dict(DESIGN_TOKENS)
+DARK_DESIGN_TOKENS: dict[str, str] = dict(DESIGN_TOKENS)
 DARK_DESIGN_TOKENS.update({
     "@bg-app@": "#13161c",
     "@bg-surface@": "#1c202a",
@@ -199,9 +209,14 @@ DARK_DESIGN_TOKENS.update({
     "@danger-hover@": "#451a19",
     "@orange-soft@": "#2e1e16",
     "@orange-text@": "#fdba74",
+    "@accent-info@": "#7da2d4",
+    "@status-running-text@": "#7da2d4",
     "@status-ok-text@": "#4ade80",
     "@status-warn-text@": "#fbbf24",
     "@danger-text@": "#f87171",
+    "@danger-icon@": "#f87171",
+    "@auditner-icon@": "#fbbf24",
+    "@table-border@": "#2c3340",
     "@chevron-down-icon@": "@icons-dir@/chevron-down-light.svg",
     "@summary-bg@": "#131720",
     "@summary-box-bg@": "#1c2230",
@@ -209,9 +224,13 @@ DARK_DESIGN_TOKENS.update({
     "@summary-value@": "#f1f5f9",
     "@summary-label@": "#aab9cf",
     "@toast-bg@": "#1e2533",
+    "@toast-text@": "#ffffff",
     "@btn-dark-bg@": "#3d5a80",
     "@btn-dark-text@": "#ffffff",
+    "@on-primary@": "#ffffff",
     "@on-accent-dark@": "#293241",
+    "@badge-rec-bg@": PALETA["laranja"],
+    "@badge-rec-text@": "#293241",
     "@scroll-thumb@": "#334155",
     "@scroll-thumb-hover@": "#475569",
     "@control-border@": "#475569",
@@ -219,10 +238,10 @@ DARK_DESIGN_TOKENS.update({
 })
 
 
-_FONTS_CACHE: Dict[str, Any] = {}
+_FONTS_CACHE: dict[str, Any] = {}
 
 
-def load_application_fonts() -> Dict[str, Any]:
+def load_application_fonts() -> dict[str, Any]:
     """
     Registra as famílias tipográficas institucionais oficiais da CGM-Rio no QFontDatabase.
     Idempotente: evita re-registrar arquivos .ttf em chamadas subsequentes.
@@ -259,7 +278,25 @@ def load_application_fonts() -> Dict[str, Any]:
     return result
 
 
-_THEME_STYLESHEET_CACHE: Dict[Tuple[str, int], str] = {}
+def get_theme_tokens(theme_name: str | None = None) -> dict[str, str]:
+    """Retorna o dicionário de tokens para o tema informado ('light' ou 'dark')."""
+    if theme_name is None:
+        try:
+            from src.config.settings import settings
+            theme_name = getattr(settings, "theme", "light")
+        except Exception:
+            theme_name = "light"
+    norm_theme = "dark" if str(theme_name or "").strip().lower() == "dark" else "light"
+    return DARK_DESIGN_TOKENS if norm_theme == "dark" else DESIGN_TOKENS
+
+
+def get_token(token_name: str, theme_name: str | None = None, default: str = "") -> str:
+    """Resolve um token '@nome@' ou 'nome' para sua string de cor/valor no tema ativo."""
+    key = token_name if token_name.startswith("@") else f"@{token_name}@"
+    return get_theme_tokens(theme_name).get(key, default)
+
+
+_THEME_STYLESHEET_CACHE: dict[tuple[str, int], str] = {}
 
 
 def get_theme_stylesheet(theme_name: str = "light") -> str:
@@ -278,7 +315,7 @@ def get_theme_stylesheet(theme_name: str = "light") -> str:
             if cache_key in _THEME_STYLESHEET_CACHE:
                 return _THEME_STYLESHEET_CACHE[cache_key]
 
-            with open(qss_path, "r", encoding="utf-8") as f:
+            with open(qss_path, encoding="utf-8") as f:
                 stylesheet = f.read()
 
             tokens = DARK_DESIGN_TOKENS if norm_theme == "dark" else DESIGN_TOKENS

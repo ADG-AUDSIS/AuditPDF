@@ -23,7 +23,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
-from typing import Optional, Union, List, Tuple
+from typing import Optional, Union
 
 logger = logging.getLogger("AuditPDF.Constants")
 
@@ -33,6 +33,8 @@ APP_SUBTITLE = "OCR Inteligente e Análise Documental com IA Local"
 APP_VERSION = "1.0.0"
 INSTITUTION = "Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)"
 SECTOR = "Auditoria-Geral (ADG) / Subcontroladoria de Auditoria e Conformidade (SUBAC)"
+BRAND_COLOR_GRAFITE = "#293241"
+EXCEL_HEADER_FONT_FAMILY = "Segoe UI"
 
 # --- Limites de Hardware e Recursos do Sistema (Orçamento Adaptativo em Dois Níveis) ---
 RAM_HARD_LIMIT_MB = 2048        # Teto de referência para buffers do pipeline (sem pesos VLM)
@@ -79,6 +81,14 @@ BUNDLED_TESSERACT_DIR = (
 GLYPHLESS_FONT_PATH = FONTS_DIR / "GlyphLessFont.ttf"
 VLM_MIN_FREE_RAM_MB = 5120       # Mínimo de 5 GB livres exigidos para carregar o VLM + mmproj
 VLM_CTX = 8192                   # Janela de contexto multimodal para suportar tokens de imagem + saída
+VLM_DEFAULT_TEMPERATURE = 0.1
+VLM_DEFAULT_THINKING_TEMPERATURE = 0.6
+VLM_DEFAULT_TOP_P = 0.9
+VLM_DEFAULT_TOP_K = 20
+VLM_DEFAULT_MIN_P = 0.05
+VLM_DEFAULT_TYPICAL_P = 1.0
+VLM_DEFAULT_REPEAT_PENALTY = 1.0
+VLM_DEFAULT_PRESENCE_PENALTY = 0.6
 
 # --- Parâmetros de Orçamento Adaptativo de GPU/VRAM (Universal Multi-Vendor) ---
 VLM_MIN_REAL_MODEL_MB = 10.0     # Abaixo disso trata-se de placeholder sintético de teste
@@ -94,13 +104,14 @@ KNOWN_GPU_BACKENDS = ("vulkan", "cuda", "rocm", "metal", "sycl", "opencl")
 ROUTER_BLOCK_CONF = 80.0         # Limiar de confiança média do bloco abaixo do qual o bloco é enviado ao VLM
 ROUTER_LOW_WORD_CONF = 60.0      # Limiar de confiança individual de palavra considerada incerta
 ROUTER_LOW_WORD_RATIO = 0.15     # Proporção máxima de palavras incertas antes de enviar o bloco ao VLM
+ROUTER_NUMERIC_WORD_CONF = 80.0  # Limiar individual mínimo para tokens numéricos/monetários longos (>= 4 dígitos)
 
 # --- Diretórios de Persistência e Execução Local (RNF01 / RNF04) ---
 def resolve_platform_user_dirs(
     platform_name: Optional[str] = None,
     env: Optional[dict] = None,
     home: Optional[Path] = None,
-) -> Tuple[Path, Path]:
+) -> tuple[Path, Path]:
     """
     Resolve (USER_PROFILE_DIR, TEMP_DIR) conforme o padrão nativo de cada SO:
       - Windows: %APPDATA%\\CGM-Rio\\AuditPDF e %LOCALAPPDATA%\\Temp\\AuditPDF
@@ -165,7 +176,7 @@ TOOLS_CATALOG = {
     },
 }
 
-SUPPORTED_IMAGE_EXTENSIONS: Tuple[str, ...] = (
+SUPPORTED_IMAGE_EXTENSIONS: tuple[str, ...] = (
     ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"
 )
 
@@ -177,7 +188,7 @@ def is_image_file(file_path: Union[str, Path]) -> bool:
     return Path(file_path).suffix.lower() in SUPPORTED_IMAGE_EXTENSIONS
 
 
-def get_available_vlm_models() -> List[Tuple[str, str]]:
+def get_available_vlm_models() -> list[tuple[str, str]]:
     """
     Retorna dinamicamente os modelos VLM disponíveis em MODELS_DIR (e USER_MODELS_DIR se existir).
     """
@@ -341,7 +352,7 @@ def resolve_tessdata_dir(tesseract_cmd: Optional[str] = None) -> Optional[Path]:
     priorizando a pasta tessdata vizinha ao binário (essencial para runtime embutido).
     """
     cmd = tesseract_cmd or resolve_tesseract_cmd()
-    candidates: List[Path] = []
+    candidates: list[Path] = []
     if cmd:
         try:
             exe_dir = Path(cmd).resolve().parent

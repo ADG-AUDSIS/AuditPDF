@@ -1,11 +1,11 @@
 # AuditPDF — OCR Inteligente e Análise Documental com IA Local
 
-**Leitura inteligente, transcrição com IA local e proteção de dados sensíveis em documentos PDF — Versão para Windows 10/11 (64-bit).**
+**Leitura inteligente, transcrição com IA local e proteção de dados sensíveis em documentos PDF — Versão para Windows 10/11 e Linux x86_64.**
 
 [![Licença: GNU AGPL v3+](https://img.shields.io/badge/Licen%C3%A7a-GNU%20AGPL%20v3%2B-blue.svg)](LICENSE)
 [![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-green.svg)](pyproject.toml)
 [![Interface: PySide6 (Qt6)](https://img.shields.io/badge/Interface-PySide6%20(Qt6)-orange.svg)](src/ui/)
-[![Plataforma: Windows 10/11](https://img.shields.io/badge/Plataforma-Windows%2010%20%7C%2011%20(64--bit)-lightgrey.svg)](#requisitos-do-sistema)
+[![Plataforma: Windows 10/11 | Linux x86_64](https://img.shields.io/badge/Plataforma-Windows%2010%2F11%20%7C%20Linux%20x86__64-lightgrey.svg)](#requisitos-do-sistema)
 
 ---
 
@@ -30,7 +30,7 @@ Por padrão, todo o processamento ocorre **100% localmente** no computador do us
    Interpreta despachos manuscritos, recibos antigos e documentos complexos, gerando uma transcrição limpa e estruturada em **Markdown (`.md`)** visualizável dentro do próprio aplicativo. Oferece 8 diretrizes configuráveis de formatação (como preservar tabelas, remover cabeçalhos repetitivos e padronizar valores monetários) e suporte a instruções personalizadas.
 
 3. **AuditNER & LGPD (`auditner`)**  
-   Identifica automaticamente dados sensíveis e informações relevantes no documento: CPFs e CNPJs (com validação matemática dos dígitos verificadores para reduzir falsos positivos), valores em Reais, datas (numéricas e por extenso), números de processo, e-mails, telefones e nomes. Permite destacar ocorrências na tela, exportar um inventário em Excel (com CPFs mascarados) ou gerar uma cópia do PDF com **tarjamento digital definitivo** sobre os dados selecionados.
+   Opera em **2 etapas interativas**: primeiro mapeia automaticamente dados sensíveis (CPFs, CNPJs, valores em Reais, datas, números de processo, e-mails, telefones e nomes) sobre a prancha A4, permitindo remover falsos positivos, desenhar **tarjas manuais** sobre qualquer área (inclusive imagens) e desfazer ações (`Ctrl+Z`); depois gera o **PDF com tarjamento digital definitivo** (incluindo ocultação parcial de CPF conforme LGPD) e/ou exporta o inventário sanitizado em **Excel (`.xlsx`)**.
 
 ### Recursos práticos para o dia a dia
 
@@ -63,7 +63,7 @@ Por padrão, todo o processamento ocorre **100% localmente** no computador do us
 
 | Requisito | Modo Rápido (somente Tesseract) | Modo Híbrido / IA Local (VLM) |
 |---|---|---|
-| **Sistema Operacional** | Windows 10/11 (64-bit) ou Linux x86_64 (Ubuntu 22.04+, Debian 12+, Mint 21+) | Windows 10/11 (64-bit) ou Linux x86_64 (Ubuntu 22.04+, Debian 12+, Mint 21+) |
+| **Sistema Operacional** | Windows 10/11 (64-bit) ou Linux x86_64 (`glibc 2.39+`: Ubuntu 24.04+, Debian 13+, Mint 22+) | Windows 10/11 (64-bit) ou Linux x86_64 (`glibc 2.39+`: Ubuntu 24.04+, Debian 13+, Mint 22+) |
 | **Processador** | Intel Core i5 / AMD Ryzen 5 ou equivalente (x86_64) | Intel Core i5 / AMD Ryzen 5+ com instruções AVX2 |
 | **Memória RAM** | 4 GB de RAM física | Mínimo de **5 GB de RAM livre** ao carregar o modelo |
 | **Espaço em Disco** | ~2 GB livres | ~6 GB livres (incluindo pesos GGUF em `models/`) |
@@ -74,54 +74,32 @@ Por padrão, todo o processamento ocorre **100% localmente** no computador do us
 
 ## Instalação e inicialização
 
-> **Distribuição pronta para Usuários Finais (Zero Configuração):** Baixe na aba **Releases** do GitHub:
-> - **Windows:** `AuditPDF-Setup-1.0.0-Online.exe` (instalador Inno Setup sem privilégios de administrador, com Tesseract 5 `por/eng/osd` e `llama-cpp` Vulkan/CPU embutidos e download opcional de modelos VLM).
-> - **Linux (x86_64):** `AuditPDF-v1.0.0-bin-Ubuntu-x64.tar.xz` (pacote portátil auto-contido com Tesseract 5 `por/eng/osd` e `llama-cpp` embutidos; extraia com `tar -xf AuditPDF-v1.0.0-bin-Ubuntu-x64.tar.xz` e execute `./AuditPDF`, além dos scripts opcionais `./instalar-atalho.sh` e `./baixar-modelos-ia.sh`).
->
-> Para desenvolvimento a partir do código-fonte no Windows, utilize [`iniciar_auditpdf.bat`](iniciar_auditpdf.bat). Para gerar os pacotes de distribuição localmente, utilize [`packaging/build_release.ps1`](packaging/build_release.ps1) (Windows) ou [`packaging/linux/build_linux.sh`](packaging/linux/build_linux.sh) / [`packaging/linux/Dockerfile.build`](packaging/linux/Dockerfile.build) (Linux).
+### Forma Oficial de Uso (Recomendado — Pacotes Prontos / Build)
 
-### Método Recomendado: Inicializador Automático no Windows (`iniciar_auditpdf.bat`)
+A forma oficial de instalar e executar o **AuditPDF** é através dos pacotes de distribuição gerados pelo pipeline de build (disponíveis na aba **Releases** do GitHub), que já embutem Python, PySide6, PyMuPDF, **Tesseract OCR 5** (`por`, `eng`, `osd`) e `llama-cpp` (CPU + GPU Vulkan) — **zero configuração**:
 
-O script [`iniciar_auditpdf.bat`](iniciar_auditpdf.bat) verifica Python 3.12+ e Tesseract OCR 5, cria o ambiente virtual `.venv`, instala todas as dependências (utilizando o pacote pré-compilado universal **CPU + GPU Vulkan** de `llama-cpp-python` em `resources/wheels/`) e abre o aplicativo automaticamente.
+- **Windows 10/11 (x64):** baixe e execute `AuditPDF-Setup-1.0.0-Online.exe` (instalador Inno Setup sem privilégios de administrador, com download opcional integrado de **NuExtract3** e/ou **Qwen3.5-4B**).
+- **Linux (`x86_64`, glibc 2.39+):** baixe `AuditPDF-v1.0.0-bin-Ubuntu-x64.tar.xz`, extraia e execute:
+  ```bash
+  tar -xf AuditPDF-v1.0.0-bin-Ubuntu-x64.tar.xz
+  cd AuditPDF-v1.0.0-bin-Ubuntu-x64
+  ./AuditPDF
+  ```
+  Scripts opcionais sem `sudo` incluídos no pacote Linux: `./instalar-atalho.sh` (atalho no menu de aplicativos) e `./baixar-modelos-ia.sh` (download validado por SHA-256 dos modelos VLM).
 
-#### Passo 1: Obter o projeto
-Clone o repositório (ou baixe o código-fonte em `.zip` e extraia em uma pasta de sua preferência):
+### Como gerar os pacotes de build localmente
 
-```powershell
-git clone https://github.com/ADG-AUDISIS/AuditPDF.git
-cd AuditPDF
-```
-
-#### Passo 2: Executar o inicializador
-Dê duplo clique em `iniciar_auditpdf.bat` no Explorador de Arquivos ou execute via terminal:
-
-```cmd
-:: Iniciar a aplicação (instala dependências automaticamente na primeira vez)
-.\iniciar_auditpdf.bat
-
-:: Verificar ambiente sem abrir a interface gráfica
-.\iniciar_auditpdf.bat --check
-
-:: Forçar reinstalação das dependências (padrão universal CPU + GPU Vulkan)
-.\iniciar_auditpdf.bat --reinstall
-
-:: Alternar explicitamente o backend do motor de IA local (Vulkan, CUDA ou CPU puro)
-.\iniciar_auditpdf.bat --gpu
-.\iniciar_auditpdf.bat --cuda
-.\iniciar_auditpdf.bat --cpu
-
-:: Executar a suíte rápida de testes automatizados
-.\iniciar_auditpdf.bat --test
-```
-
-#### Passo 3: Conferir o Tesseract OCR 5 (idioma português `por`)
-Caso o Tesseract não esteja instalado no sistema, o script tenta instalá-lo via `winget`. Se preferir instalar manualmente:
-
-```powershell
-winget install UB-Mannheim.TesseractOCR
-```
-
-Certifique-se de incluir o pacote de idioma português (`por.traineddata`). Caso o Tesseract esteja em uma pasta personalizada, aponte o executável `tesseract.exe` na tela de **Configurações Locais** do aplicativo ou defina a variável `TESSERACT_CMD` em um arquivo `.env` na raiz (use [`.env.example`](.env.example) como referência).
+- **Windows (PyInstaller + Inno Setup 6):**
+  ```powershell
+  .\packaging\build_release.ps1 -Target Online
+  ```
+- **Linux (PyInstaller + `.tar.xz` portátil):**
+  ```bash
+  bash packaging/linux/build_linux.sh
+  # ou via Docker reproduzível (Ubuntu 24.04):
+  docker build -f packaging/linux/Dockerfile.build -t auditpdf-linux-builder packaging/linux
+  docker run --rm -v "${PWD}:/src" auditpdf-linux-builder
+  ```
 
 ---
 
@@ -129,39 +107,41 @@ Certifique-se de incluir o pacote de idioma português (`por.traineddata`). Caso
 
 Os arquivos de pesos neurais (`.gguf`) não são versionados no Git por excederem os limites de tamanho do repositório. Se não houver modelos na pasta [`models/`](models/), o AuditPDF funciona normalmente no **Modo Rápido (Tesseract OCR 5)**.
 
-Para ativar o **Modo Híbrido** e a ferramenta **Transcrição com IA** localmente, coloque o modelo base e seu projetor multimodal (`mmproj`) diretamente dentro da pasta `models/`:
+Para ativar o **Modo Híbrido** e a ferramenta **Transcrição com IA** localmente, coloque o modelo base e seu projetor multimodal (`mmproj`) diretamente dentro da pasta `models/` (ambos os modelos funcionam nas duas ferramentas):
 
 **Estrutura esperada da pasta `models/`:**
 ```text
 AuditPDF/
 └── models/
-    ├── NuExtract3-Q5_K_M.gguf                                                ← Padrão recomendado (modelo base)
+    ├── NuExtract3-Q5_K_M.gguf                                                ← Recomendado p/ Transcrição com IA e Thinking Mode
     ├── NuExtract3-Q5_K_M-mmproj-BF16.gguf                                    ← Projetor de visão do NuExtract3
-    ├── Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf                   ← Alternativo: Qwen3-VL-4B-Instruct
-    └── Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M-mmproj-F16.gguf        ← Projetor de visão do Qwen3-VL-4B-Instruct
+    ├── Qwen3.5-4B-UD-Q4_K_XL.gguf                                            ← Recomendado p/ OCR Inteligente
+    └── Qwen3.5-4B-UD-Q4_K_XL-mmproj-BF16.gguf                                ← Projetor de visão do Qwen3.5-4B
 ```
 
-#### Modelo 1: NuExtract3 → Padrão Recomendado
+#### Modelo 1: NuExtract3 → Recomendado para Transcrição com IA (e Thinking Mode)
+- Melhor desempenho em **Transcrição com IA** (manuscritos, carimbos e páginas complexas) e com **Modo de Raciocínio (Thinking Mode)** ativado.
 - Link: https://huggingface.co/numind/NuExtract3-GGUF
 - Baixe e salve em `models/`:
   - `NuExtract3-Q5_K_M.gguf`
   - `mmproj-NuExtract3-BF16.gguf` → renomeie para **`NuExtract3-Q5_K_M-mmproj-BF16.gguf`**
 
-#### Modelo 2: Qwen3-VL-4B-Instruct → Alternativo
-- Link: https://huggingface.co/noctrex/Huihui-Qwen3-VL-4B-Instruct-abliterated-GGUF
+#### Modelo 2: Qwen3.5-4B → Recomendado para OCR Inteligente
+- Mais ágil e direto no **OCR Inteligente Híbrido** (blocos degradados e carimbos). Quando usado na Transcrição com IA, recomenda-se manter o **Thinking Mode desmarcado** (o aplicativo desmarca automaticamente ao selecionar `Qwen3.5`).
+- Link: https://huggingface.co/unsloth/Qwen3.5-4B-GGUF
 - Baixe e salve em `models/` mantendo o nome original do modelo:
-  - `Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf`
-  - `mmproj-F16.gguf` (ou `mmproj-BF16.gguf`) → renomeie para **`Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M-mmproj-F16.gguf`** (ou `-mmproj-BF16.gguf`)
+  - `Qwen3.5-4B-UD-Q4_K_XL.gguf`
+  - `mmproj-BF16.gguf` (ou `mmproj-F16.gguf`) → renomeie para **`Qwen3.5-4B-UD-Q4_K_XL-mmproj-BF16.gguf`** (ou `-mmproj-F16.gguf`)
 
-**Dica:** A quantização `Q5_K_M` oferece o melhor equilíbrio entre qualidade de leitura e velocidade em CPU. O AuditPDF possui detecção automática (*Auto-Discovery*) na pasta `models/`: qualquer outro par válido `{Nome}.gguf` + `{Nome}-mmproj*.gguf` também é reconhecido automaticamente (veja mais detalhes em [`models/README.md`](models/README.md)).
+**Dica:** A quantização `Q5_K_M` (no NuExtract3) e a `UD-Q4_K_XL` (Unsloth Dynamic no Qwen3.5-4B) oferecem ótimo equilíbrio entre qualidade de leitura e velocidade em CPU/GPU. O AuditPDF possui detecção automática (*Auto-Discovery*) na pasta `models/`: qualquer outro par válido `{Nome}.gguf` + `{Nome}-mmproj*.gguf` também é reconhecido automaticamente (veja mais detalhes em [`models/README.md`](models/README.md)).
 
 ---
 
-### Método Alternativo: Instalação manual via Código Python
+### Ambiente de Desenvolvimento (A partir do Código-Fonte)
 
-Caso prefira configurar o ambiente manualmente (por exemplo, para desenvolvimento):
+Para contribuidores e desenvolvedores que desejam executar testes ou gerar builds a partir do código-fonte:
 
-1. Tenha **Python 3.12+** e **Tesseract OCR 5** (com `por`) instalados.
+1. Tenha **Python 3.12+** e **Tesseract OCR 5** (com pacote `por`) instalados (`winget install UB-Mannheim.TesseractOCR` no Windows ou `sudo apt-get install tesseract-ocr tesseract-ocr-por tesseract-ocr-eng tesseract-ocr-osd` no Ubuntu/Debian).
 2. Execute no terminal:
 
 ```powershell
@@ -176,14 +156,14 @@ python -m venv .venv
 # 3. Instalar dependências principais e ferramentas de desenvolvimento
 pip install -e ".[dev]"
 
-# 4. Instalar o motor de IA local via wheel pré-compilado universal (CPU + GPU Vulkan para NVIDIA, AMD e Intel, sem precisar de CMake)
-pip install resources\wheels\llama_cpp_python-0.3.37-py3-none-win_amd64.whl
+# 4. (Opcional — IA Local) Instalar llama-cpp-python pré-compilado (Vulkan CPU+GPU ou CPU)
+pip install --prefer-binary --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/vulkan "llama-cpp-python>=0.3.20"
 
-# 5. Iniciar a aplicação
+# 5. Executar a aplicação em modo desenvolvimento
 python main.py
 ```
 
-**Obs.:** Se desejar instalar o `llama-cpp-python` diretamente via `pip` em vez do wheel local, utilize `pip install -e ".[ai,dev]"` (requer ferramentas de compilação C++ caso não haja binário pré-compilado compatível no índice).
+**Obs.:** Caso o Tesseract esteja em uma pasta personalizada, aponte `tesseract.exe` nas **Configurações Locais** ou defina `TESSERACT_CMD` em um arquivo `.env` (use [`.env.example`](.env.example) como referência).
 
 ---
 
@@ -198,7 +178,7 @@ Ao iniciar o programa, a interface gráfica abrirá automaticamente:
 - **Primeira execução com VLM:** carregar o modelo GGUF na memória pode levar alguns segundos na primeira chamada; execuções seguintes na mesma sessão reutilizam a sessão carregada.
 - **Interrupções e retomada:** em documentos extensos, os checkpoints gravados a cada 20 páginas permitem retomar o trabalho sem perder o progresso já processado.
 - **Uso opcional de API externa (somente documentos não sigilosos):** em equipamentos sem memória suficiente para modelos locais, você pode ativar nas **Configurações Locais** provedores como **Google Gemini**, **OpenAI**, **Anthropic Claude**, **Ollama / vLLM** ou endpoints compatíveis com OpenAI.
-  - As chaves de API são armazenadas no cofre de credenciais do Windows (Windows Credential Manager, com fallback local cifrado via DPAPI).
+  - As chaves de API são armazenadas de forma segura no cofre do sistema operacional (**Windows Credential Manager** com fallback cifrado via DPAPI no Windows, ou **Linux Secret Service** via `secretstorage`).
   - Antes de qualquer envio externo na sessão, o aplicativo exibe um aviso explícito solicitando consentimento.
   - Para ambientes com política estrita de isolamento de rede, mantenha ativa a opção **"Travar modo 100% Offline"** nas configurações (habilitada por padrão), que oculta e bloqueia qualquer comunicação externa.
 
@@ -209,13 +189,15 @@ Ao iniciar o programa, a interface gráfica abrirá automaticamente:
 ```text
 AuditPDF/
 ├── main.py                     # Ponto de entrada da aplicação desktop
-├── pyproject.toml              # Metadados, dependências e configuração do pytest
-├── iniciar_auditpdf.bat        # Script de instalação e inicialização no Windows
+├── pyproject.toml              # Metadados, dependências e configuração do pytest/ruff
 ├── .env.example                # Modelo opcional de variáveis de ambiente
+├── CHANGELOG.md                # Histórico de versões e mudanças
 ├── LICENSE                     # Texto integral da GNU AGPL v3
 ├── THIRD_PARTY_NOTICES.md      # Avisos legais e licenças de componentes de terceiros
+├── .github/workflows/          # CI multiplataforma (ci.yml) e releases (release.yml)
+├── packaging/                  # PyInstaller (auditpdf.spec), Inno Setup Windows e scripts Linux
 ├── models/                     # Diretório para pesos GGUF locais (ver models/README.md)
-├── resources/                  # Ícones SVG, fontes, identidade visual, tema QSS e wheel Windows
+├── resources/                  # Ícones SVG, fontes, identidade visual e tema QSS
 ├── src/
 │   ├── config/                 # Constantes, settings.json (Pydantic) e cofre de credenciais
 │   ├── core/                   # Controlador de jobs, streaming em lotes, checkpoints e memória
@@ -289,7 +271,7 @@ O texto integral da licença está disponível em [`LICENSE`](LICENSE).
 ---
 
 **Pronto!**  
-Com o inicializador automático você tem um ambiente de OCR e análise documental pronto para operar localmente com privacidade no Windows.
+Com os pacotes de distribuição oficiais (Windows e Linux), você tem um ambiente completo de OCR e análise documental pronto para operar localmente com privacidade e zero configuração.
 
 Encontrou algum bug? Tem sugestão ou melhoria?  
 → Por favor, abra uma [issue](https://github.com/ADG-AUDISIS/AuditPDF/issues) ou mande sua ideia!

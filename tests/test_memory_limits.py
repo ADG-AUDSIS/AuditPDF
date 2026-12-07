@@ -18,9 +18,10 @@
 Testes de estresse e conformidade com limites de memória RAM (< 2,0 GB).
 Garante conformidade com SAD v1.0 / RNF03 / RF06.
 """
+from src.config.constants import RAM_HARD_LIMIT_MB
 from src.core.chunk_streamer import ChunkStreamer
 from src.core.memory_governor import MemoryGovernor
-from src.config.constants import RAM_HARD_LIMIT_MB
+
 
 class TestMemoryLimits:
     """Verifica fatiamento em streaming e monitoramento de memória."""

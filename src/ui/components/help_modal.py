@@ -15,30 +15,35 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 """
-Modal de Documentação, Atalhos de Teclado e Suporte Técnico CGM (help_modal).
+Modal de Documentação, Guia Didático de Uso, Atalhos de Teclado e Avisos Legais (help_modal).
 AuditPDF - CGM-Rio.
 """
-from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QLabel, QPushButton,
-    QTabWidget, QTextBrowser
-)
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QTabWidget, QTextBrowser, QVBoxLayout
 
 from src.config.constants import APP_NAME, APP_VERSION
-from src.config.settings import settings
+from src.ui.theme import get_theme_tokens
 
 
 class HelpModal(QDialog):
-    """Diálogo de ajuda, conformidade LGPD e guia prático institucional."""
+    """Diálogo de ajuda didática, guia de ferramentas/modelos, atalhos, LGPD e licença."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("help-modal")
-        self.setWindowTitle("Documentação e Suporte Técnico CGM — AuditPDF")
-        self.setMinimumSize(580, 420)
-        self.resize(680, 480)
+        self.setWindowTitle("Documentação e Ajuda — AuditPDF")
+        self.setMinimumSize(620, 460)
+        self.resize(760, 560)
 
         self._init_ui()
+
+    @staticmethod
+    def _make_browser(html_content: str) -> QTextBrowser:
+        browser = QTextBrowser()
+        browser.setOpenExternalLinks(False)
+        browser.setOpenLinks(False)
+        browser.setHtml(html_content)
+        return browser
 
     def _init_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -46,95 +51,216 @@ class HelpModal(QDialog):
         layout.setSpacing(14)
 
         # Cabeçalho
-        title = QLabel("Documentação e Suporte Técnico CGM")
+        title = QLabel("Documentação e Guia de Uso")
         title.setObjectName("HelpModalTitle")
         layout.addWidget(title)
 
-        sub = QLabel("Sistema de OCR Inteligente Híbrido (Tesseract + VLM Local) e Análise Documental Local")
+        sub = QLabel(
+            "Guia prático para leitura inteligente (OCR com Tesseract + IA Visual VLM Local), "
+            "transcrição e proteção de dados (LGPD)"
+        )
         sub.setObjectName("HelpModalSubtitle")
+        sub.setWordWrap(True)
         layout.addWidget(sub)
+
+        tokens = get_theme_tokens()
+        tbl_border = tokens["@table-border@"]
+        tbl_hdr_bg = tokens["@bg-elevated@"]
+        tbl_hdr_fg = tokens["@text-primary@"]
+        box_info_bg = tokens["@primary-soft@"]
+        box_info_bd = tokens["@primary-border@"]
+        box_warn_bg = tokens["@warning-soft@"]
+        box_warn_bd = tokens["@warning-border@"]
+        box_ok_bg = tokens["@success-soft@"]
+        box_ok_bd = tokens["@success-border@"]
+        muted_fg = tokens["@text-muted@"]
 
         # Abas de Conteúdo
         self.tabs = QTabWidget()
 
-        # Aba 1: Guia Rápido
-        guide_browser = QTextBrowser()
-        guide_browser.setOpenExternalLinks(False)
-        guide_browser.setOpenLinks(False)
-        guide_browser.setHtml("""
-            <h3>Como utilizar o AuditPDF:</h3>
+        # ------------------------------------------------------------------
+        # Aba 1: Guia de Uso (Passo a Passo)
+        # ------------------------------------------------------------------
+        guide_html = f"""
+            <h3>Como usar o AuditPDF em 4 passos simples</h3>
+            <p>O <b>AuditPDF</b> transforma documentos digitalizados em PDFs pesquisáveis, transcreve páginas difíceis
+            (como manuscritos e carimbos) e ajuda a ocultar dados pessoais (LGPD) — tudo <b>direto no seu computador</b>,
+            sem precisar enviar arquivos para a internet.</p>
+
             <ol>
-                <li><b>Abrir Processo:</b> Arraste um arquivo PDF, Markdown (.md) ou imagem (PNG, JPG, TIFF, BMP, WEBP) para a prancha central ou clique em <i>Selecionar Arquivo</i> (Ctrl+O).</li>
-                <li><b>Escolher Ferramenta:</b> Selecione uma das ferramentas oficiais especializadas:
+                <li><b>Abra um documento ou uma pasta inteira:</b>
                     <ul>
-                        <li><b>OCR Inteligente:</b> Reconhecimento óptico híbrido (Tesseract + modelo VLM local em <code>models/</code>) e geração de PDF/A pesquisável.</li>
-                        <li><b>Transcrição com IA:</b> Transcrição de alta fidelidade para manuscritos e carimbos ilegíveis com o modelo VLM configurado (recomendações testadas: NuExtract3 ou Qwen3-VL).</li>
-                        <li><b>AuditNER &amp; LGPD:</b> Identificação e tarjamento de dados pessoais e sensíveis (CPF, CNPJ, Processo SEI, valores BRL, datas, e-mails, telefones e nomes LGPD) com validação Módulo 11.</li>
+                        <li><b>Um arquivo:</b> arraste um <b>PDF</b>, uma <b>imagem</b> (PNG, JPG, TIFF, BMP, WEBP) ou
+                        um arquivo <b>Markdown (.md)</b> para o centro da tela, ou clique em <i>Abrir Processo</i> (<b>Ctrl+O</b>).</li>
+                        <li><b>Vários arquivos de uma vez (Lote):</b> clique em <i>Processar Pasta Inteira</i> ou arraste uma
+                        pasta para a tela inicial. O programa processa todos os arquivos em sequência e mostra o status de cada um.</li>
                     </ul>
                 </li>
-                <li><b>Configurar e Executar:</b> Ajuste o intervalo de folhas, o modelo de IA (.gguf) e parâmetros na gaveta e clique em <b>[Executar Tarefa]</b>.</li>
-                <li><b>Acompanhar Telemetria:</b> O progresso em lotes com checkpoint seguro opera com teto de 2.048 MB de RAM para buffers do pipeline.</li>
+                <li><b>Escolha a ferramenta na gaveta à direita:</b> clique em <b>OCR Inteligente</b>,
+                <b>Transcrição com IA</b> ou <b>AuditNER &amp; LGPD</b>.</li>
+                <li><b>Ajuste as opções (se precisar):</b> escolha se deseja processar <i>todas as páginas</i>,
+                <i>apenas a folha atual</i> ou um <i>intervalo</i> (ex.: <code>1-5, 8</code>), e clique no botão laranja
+                no rodapé da gaveta para iniciar.</li>
+                <li><b>Confira e salve o resultado:</b> ao terminar, clique em <i>Abrir Arquivo</i> na notificação.
+                Por padrão, o novo arquivo é salvo <b>na mesma pasta do original</b> (com um sufixo no nome, sem apagar
+                seu documento original).</li>
             </ol>
-        """)
-        self.tabs.addTab(guide_browser, "Guia Rápido")
 
-        # Aba 2: Atalhos de Teclado
-        is_dark = str(getattr(settings, "theme", "light") or "light").strip().lower() == "dark"
-        tbl_border = "#2c3340" if is_dark else "#e2e8f0"
-        tbl_hdr_bg = "#242936" if is_dark else "#f1f5f9"
-        tbl_hdr_fg = "#f1f5f9" if is_dark else "#293241"
-        shortcuts_browser = QTextBrowser()
-        shortcuts_browser.setOpenExternalLinks(False)
-        shortcuts_browser.setOpenLinks(False)
-        shortcuts_browser.setHtml(f"""
-            <h3>Atalhos Rápidos de Produtividade:</h3>
+            <div style="background-color: {box_info_bg}; border: 1px solid {box_info_bd}; padding: 10px; border-radius: 6px; margin-top: 8px;">
+                <b>Conhecendo a tela do AuditPDF:</b>
+                <ul style="margin-top: 4px; margin-bottom: 2px;">
+                    <li><b>Barra Superior:</b> busca rápida (<b>Ctrl+K</b> / <b>Ctrl+F</b>), indicador <i>100% Offline</i>,
+                    monitor de memória RAM e botão <i>Abrir Processo</i>.</li>
+                    <li><b>Menu Esquerdo:</b> alterna entre <i>Início</i>, <i>Biblioteca</i> (arquivos abertos recentemente),
+                    <i>Configurações</i> e esta <i>Ajuda</i>. No rodapé, mostra se o Tesseract e a IA local estão prontos.</li>
+                    <li><b>Área Central:</b> exibe o documento aberto com controles de página, zoom e botão <i>Ver Grid</i>
+                    (miniaturas de todas as folhas).</li>
+                    <li><b>Gaveta Direita:</b> reúne o catálogo das 3 ferramentas e os parâmetros de cada uma.</li>
+                </ul>
+            </div>
+        """
+        self.tabs.addTab(self._make_browser(guide_html), "Guia de Uso")
+
+        # ------------------------------------------------------------------
+        # Aba 2: Ferramentas e Modelos de IA
+        # ------------------------------------------------------------------
+        tools_html = f"""
+            <h3>1. OCR Inteligente Híbrido (PDF Pesquisável)</h3>
+            <p>Deixa PDFs escaneados ou fotos prontos para <b>buscar palavras (Ctrl+F) e copiar texto</b>,
+            mantendo a aparência original das páginas sem perda de qualidade (padrão PDF/A).</p>
+            <p><b>Qual motor de reconhecimento escolher?</b> (passe o mouse sobre os botões na tela para lembrar):</p>
+            <table border="1" cellpadding="6" style="border-collapse: collapse; border-color: {tbl_border}; width: 100%;">
+                <tr style="background-color: {tbl_hdr_bg}; color: {tbl_hdr_fg};">
+                    <th>Motor</th><th>Como funciona</th><th>Quando usar</th>
+                </tr>
+                <tr>
+                    <td><b>Híbrido (IA)</b><br><span style="color: {muted_fg}; font-size: 11px;">Recomendado</span></td>
+                    <td><b>Tesseract + IA Visual (VLM)</b></td>
+                    <td>Uso geral: lê textos impressos com rapidez e aciona a IA só onde há manuscritos, carimbos ou partes borradas.</td>
+                </tr>
+                <tr>
+                    <td><b>Rápido</b></td>
+                    <td><b>Somente Tesseract 5</b></td>
+                    <td>Documentos digitados ou escaneados nítidos, sem manuscritos — máxima velocidade e pouca RAM.</td>
+                </tr>
+                <tr>
+                    <td><b>Precisão</b></td>
+                    <td><b>IA Visual (VLM) prioritária</b></td>
+                    <td>Digitalizações muito degradadas ou com muitos trechos manuscritos (mais lento, porém mais detalhado).</td>
+                </tr>
+            </table>
+
+            <h3>2. Transcrição com IA (Texto Estruturado em Markdown)</h3>
+            <p>Gera um arquivo de texto organizado (<code>.md</code>) com a transcrição fiel de despachos manuscritos,
+            carimbos, notas fiscais e tabelas difíceis. Você pode ativar diretrizes automáticas (como preservar layout ou
+            padronizar valores em R$) e escrever instruções extras no campo <i>Prompt Customizado</i>.</p>
+
+            <h3>3. AuditNER &amp; LGPD (Localizar e Tarjar Dados Sensíveis)</h3>
+            <p>Funciona em <b>2 etapas simples</b> para você revisar tudo antes de gerar o documento final:</p>
+            <ol>
+                <li><b>Etapa 1 — Mapear e Revisar:</b> escolha quais dados procurar (CPF, CNPJ, valores em R$, datas,
+                processos, e-mail, telefone ou nomes) e clique em <b>Mapear Entidades</b>. Os itens aparecem destacados
+                sobre a página. Você pode <b>remover</b> qualquer item que não queira tarjar, ativar
+                <b>Desenhar Tarja Manual</b> para cobrir qualquer área livre na folha (inclusive imagens) e usar
+                <b>Desfazer (Ctrl+Z)</b>.</li>
+                <li><b>Etapa 2 — Exportar:</b> clique em <b>Gerar PDF Tarjado (LGPD)</b> para aplicar tarjas pretas
+                permanentes (removendo o texto por baixo e ocultando parcialmente CPFs) e/ou em
+                <b>Exportar Relatório Excel (.xlsx)</b> para salvar a planilha de conferência.</li>
+            </ol>
+            <p style="color: {muted_fg};"><i>Dica sobre validação de CPF/CNPJ:</i> deixe a opção
+            <i>"Validar CPFs e CNPJs na regra da Receita"</i> <b>desmarcada</b> para proteção máxima na LGPD
+            (inclui até CPFs com erro de leitura do OCR ou simulados); marque-a se quiser filtrar apenas números matematicamente válidos.</p>
+
+            <h3>Qual modelo de IA local escolher?</h3>
+            <table border="1" cellpadding="6" style="border-collapse: collapse; border-color: {tbl_border}; width: 100%;">
+                <tr style="background-color: {tbl_hdr_bg}; color: {tbl_hdr_fg};">
+                    <th>Modelo (em <code>models/</code>)</th><th>Melhor uso recomendado</th><th>Modo de Raciocínio (Thinking Mode)</th>
+                </tr>
+                <tr>
+                    <td><b>NuExtract3</b></td>
+                    <td><b>Recomendado para Transcrição com IA</b> (manuscritos, carimbos e páginas complexas).</td>
+                    <td><b>Funciona melhor neste modelo.</b> Pode deixar marcado na Transcrição quando houver trechos difíceis.</td>
+                </tr>
+                <tr>
+                    <td><b>Qwen3.5-4B</b></td>
+                    <td><b>Recomendado para OCR Inteligente</b> (mais rápido e direto em blocos e carimbos).</td>
+                    <td><b>Mantenha desmarcado</b> (desmarcado automaticamente na Transcrição para evitar cortes em páginas longas).</td>
+                </tr>
+            </table>
+            <div style="background-color: {box_ok_bg}; border: 1px solid {box_ok_bd}; padding: 8px 10px; border-radius: 6px; margin-top: 8px;">
+                <b>Liberdade de escolha:</b> ambos os modelos podem ser usados em qualquer ferramenta (OCR ou Transcrição).
+                Em documentos apenas digitados (sem manuscrito), desmarcar o <i>Thinking Mode</i> deixa a transcrição mais rápida e direta.
+                Para instalar novos modelos <code>.gguf</code>, copie-os para a pasta <code>models/</code> e clique em
+                <b>Atualizar Pasta models/</b> nas Configurações.
+            </div>
+        """
+        self.tabs.addTab(self._make_browser(tools_html), "Ferramentas e IA")
+
+        # ------------------------------------------------------------------
+        # Aba 3: Atalhos e Dicas Práticas
+        # ------------------------------------------------------------------
+        shortcuts_html = f"""
+            <h3>Atalhos de Teclado</h3>
             <table border="1" cellpadding="6" style="border-collapse: collapse; border-color: {tbl_border}; width: 100%;">
                 <tr style="background-color: {tbl_hdr_bg}; color: {tbl_hdr_fg};"><th>Atalho</th><th>Ação</th></tr>
                 <tr><td><b>Ctrl + O</b></td><td>Abrir documento PDF, imagem ou Markdown</td></tr>
-                <tr><td><b>Ctrl + P</b></td><td>Abrir gaveta de OCR Inteligente (quando houver PDF ativo)</td></tr>
-                <tr><td><b>Ctrl + I</b></td><td>Abrir gaveta de Transcrição com IA (quando houver PDF ativo)</td></tr>
-                <tr><td><b>Ctrl + K / Ctrl + F</b></td><td>Ativar barra de busca global no catálogo ou texto do documento</td></tr>
-                <tr><td><b>F3 / Shift + F3</b></td><td>Avançar ou retornar entre ocorrências da busca no documento</td></tr>
-                <tr><td><b>Ctrl + + / Ctrl + - / Ctrl + 0</b></td><td>Aumentar / Diminuir / Redefinir zoom do visualizador</td></tr>
-                <tr><td><b>Esc</b></td><td>Retornar ao catálogo de ferramentas / Fechar gaveta ativa</td></tr>
+                <tr><td><b>Ctrl + P</b></td><td>Abrir a ferramenta OCR Inteligente (com documento aberto)</td></tr>
+                <tr><td><b>Ctrl + I</b></td><td>Abrir a ferramenta Transcrição com IA (com documento aberto)</td></tr>
+                <tr><td><b>Ctrl + K</b> ou <b>Ctrl + F</b></td><td>Focar na busca (filtra ferramentas ou pesquisa palavras no PDF aberto)</td></tr>
+                <tr><td><b>F3</b> / <b>Shift + F3</b></td><td>Ir para a próxima ocorrência ou ocorrência anterior da busca</td></tr>
+                <tr><td><b>Ctrl + +</b> / <b>Ctrl + -</b> / <b>Ctrl + 0</b></td><td>Aumentar, diminuir ou restaurar o zoom (100%)</td></tr>
+                <tr><td><b>Ctrl + Z</b></td><td>Desfazer a última remoção ou tarja manual no AuditNER</td></tr>
+                <tr><td><b>Esc</b></td><td>Voltar ao catálogo de ferramentas / sair do modo de tarja manual</td></tr>
             </table>
-        """)
-        self.tabs.addTab(shortcuts_browser, "Atalhos de Teclado")
 
-        # Aba 3: Privacidade e LGPD
-        privacy_browser = QTextBrowser()
-        privacy_browser.setOpenExternalLinks(False)
-        privacy_browser.setOpenLinks(False)
-        privacy_browser.setHtml("""
-            <h3>Garantia de Soberania de Dados e LGPD (Lei nº 13.709/2018):</h3>
-            <p>O <b>AuditPDF</b> foi concebido sob o princípio de soberania de dados e privacidade por design:</p>
+            <h3>Dicas Práticas do Dia a Dia</h3>
             <ul>
-                <li><b>Operação Offline por Padrão:</b> Nenhuma telemetria ou envio em nuvem ocorre sem solicitação explícita, desbloqueio de trava offline e consentimento por sessão.</li>
-                <li><b>Execução Local sem Nuvem:</b> O motor Tesseract OCR e os modelos VLM locais (.gguf em <code>models/</code>, ex.: recomendações testadas NuExtract3 ou Qwen3-VL) operam estritamente no hardware local.</li>
-                <li><b>Conformidade Regulatória LGPD:</b> Detecção nativa de dados pessoais e sensíveis (CPF/CNPJ Módulo 11, e-mails, telefones e nomes) com suporte a tarjamento digital.</li>
-                <li><b>Trilha de Auditoria Local:</b> Operações são registradas em SQLite WAL local com proteção de imutabilidade por triggers e referência de hash SHA-256 dos arquivos.</li>
+                <li><b>Salvar sempre na mesma pasta de destino:</b> abra <i>Configurações</i> (ícone de engrenagem) e,
+                no card <b>Lotes e Destino de Exportação</b>, escolha uma pasta padrão. Todas as ferramentas e o
+                Processamento em Lote passam a sugerir esse destino automaticamente.</li>
+                <li><b>Documentos muito grandes (centenas de páginas):</b> o AuditPDF salva progresso automático
+                (<i>checkpoint</i>) a cada 20 páginas. Se você pausar ou o computador desligar, ao reabrir o mesmo PDF
+                o sistema pergunta se deseja continuar de onde parou.</li>
+                <li><b>Computador com pouca memória RAM livre:</b> os modelos de IA local precisam de pelo menos 5 GB livres.
+                Se não houver memória suficiente, o OCR alterna automaticamente para o motor <b>Rápido (Tesseract)</b> sem perder seu trabalho.</li>
+                <li><b>Tema Claro ou Escuro:</b> alterne a qualquer momento em <i>Configurações → Aparência e Interface</i>.</li>
+                <li><b>PDF protegido por senha:</b> ao abrir um arquivo individual, o programa solicita a senha.
+                No Processamento em Lote, arquivos com senha são sinalizados na tabela e pulados sem travar a fila.</li>
             </ul>
-        """)
-        self.tabs.addTab(privacy_browser, "Privacidade e LGPD")
+        """
+        self.tabs.addTab(self._make_browser(shortcuts_html), "Atalhos e Dicas")
 
-        # Aba 4: Suporte Técnico CGM
-        support_browser = QTextBrowser()
-        support_browser.setOpenExternalLinks(False)
-        support_browser.setOpenLinks(False)
-        support_browser.setHtml("""
-            <h3>Suporte Técnico Institucional:</h3>
-            <p><b>Assessoria de Dados e Gestão da Informação (ADG)</b><br>
-            Auditoria-Geral / Subcontroladoria de Auditoria e Conformidade (SUBAC)<br>
-            Controladoria Geral do Município do Rio de Janeiro (CGM-Rio)</p>
-            <p>Para dúvidas, reporte de problemas ou sugestões de melhoria em modelos de auditoria, entre em contato via chamado interno ou canal institucional.</p>
-        """)
-        self.tabs.addTab(support_browser, "Suporte Técnico CGM")
+        # ------------------------------------------------------------------
+        # Aba 4: Privacidade e LGPD
+        # ------------------------------------------------------------------
+        privacy_html = f"""
+            <h3>Privacidade por Padrão e Conformidade LGPD (Lei nº 13.709/2018)</h3>
+            <p>O <b>AuditPDF</b> foi projetado para trabalhar com documentos sensíveis e processos administrativos
+            com segurança máxima:</p>
+            <ul>
+                <li><b>100% Offline por Padrão:</b> nenhuma página, texto ou estatística é enviada para a internet.
+                A barra superior exibe o selo verde <b>100% Offline</b> confirmando o isolamento.</li>
+                <li><b>Processamento Local no Seu Computador:</b> tanto o Tesseract OCR quanto os modelos de IA visual
+                local (VLM em <code>models/</code>, como <b>NuExtract3</b> e <b>Qwen3.5-4B</b>) rodam inteiramente na sua máquina.</li>
+                <li><b>Uso Opcional de API Externa (Nuvem):</b> vem <b>travado de fábrica</b>. Só pode ser ativado se você
+                destravar manualmente em <i>Configurações</i>, informar sua própria chave (guardada criptografada no cofre do
+                sistema operacional) e aceitar o <b>Termo de Consentimento</b> antes do envio de documentos.</li>
+                <li><b>Tarjamento Permanente (LGPD):</b> no AuditNER, as tarjas pretas apagam tanto a imagem quanto o texto
+                por baixo do PDF (impedindo copiar/colar os dados ocultados), e os relatórios Excel já mascaram dados pessoais por padrão.</li>
+                <li><b>Trilha de Auditoria Local:</b> todas as operações ficam registradas no banco local (acessível em
+                <i>Configurações → Ver Trilha de Auditoria SQLite</i>) com data, arquivo e assinatura digital SHA-256.</li>
+            </ul>
+            <div style="background-color: {box_warn_bg}; border: 1px solid {box_warn_bd}; padding: 8px 10px; border-radius: 6px; margin-top: 8px;">
+                <b>Importante:</b> nunca envie documentos com dados pessoais sensíveis ou sigilosos para APIs externas em nuvem.
+                Para esses casos, mantenha sempre marcada a trava <b>Modo 100% Offline</b> nas Configurações.
+            </div>
+        """
+        self.tabs.addTab(self._make_browser(privacy_html), "Privacidade e LGPD")
 
+        # ------------------------------------------------------------------
         # Aba 5: Licença e Avisos Legais (GNU AGPL v3 - Appropriate Legal Notices)
-        license_browser = QTextBrowser()
-        license_browser.setOpenExternalLinks(False)
-        license_browser.setOpenLinks(False)
-        license_browser.setHtml(f"""
+        # ------------------------------------------------------------------
+        license_html = f"""
             <h3>Licença e Avisos Legais — {APP_NAME} v{APP_VERSION}</h3>
             <p><b>Copyright (C) 2026 AUDSIS-ADG-SUBAC-Controladoria Geral do Município | Prefeitura da Cidade do Rio de Janeiro</b></p>
             <p>Este programa é software livre: você pode redistribuí-lo e/ou modificá-lo sob os termos da
@@ -149,8 +275,8 @@ class HelpModal(QDialog):
                 <li><b>Código-fonte oficial:</b> <code>https://github.com/ADG-AUDISIS/AuditPDF</code>.</li>
                 <li><b>Marcas e símbolos oficiais (Seção 7(e)):</b> esta licença não autoriza o uso de brasões, emblemas ou marcas institucionais da Prefeitura da Cidade do Rio de Janeiro ou da CGM-Rio para promover versões derivadas de terceiros.</li>
             </ul>
-        """)
-        self.tabs.addTab(license_browser, "Licença e Avisos Legais")
+        """
+        self.tabs.addTab(self._make_browser(license_html), "Licença e Avisos Legais")
 
         layout.addWidget(self.tabs, stretch=1)
 

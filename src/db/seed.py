@@ -19,6 +19,7 @@ Carga inicial (Seed) das 8 Diretrizes Oficiais de Inteligência Artificial da CG
 Herdadas do projeto OCR-IA e formalizadas no SAD v1.0.
 """
 import logging
+
 from src.db.connection import get_db_cursor
 
 logger = logging.getLogger("AuditPDF.Seed")
@@ -28,7 +29,7 @@ BUILTIN_PROMPT_RULES = [
         "code": "KEEP_LAYOUT",
         "title": "Preservar Layout de Tabelas",
         "description": "Obriga a IA a respeitar rigorosamente o alinhamento visual de colunas e dados contábeis.",
-        "system_prompt": "Strictly preserve column alignment, spacing, and the original tabular structure without breaking data rows.",
+        "system_prompt": "Preserve rigorosamente o alinhamento de colunas, espaçamentos e a estrutura tabular original sem quebrar linhas de dados.",
         "is_builtin": 1,
         "is_active": 1,
     },
@@ -36,7 +37,7 @@ BUILTIN_PROMPT_RULES = [
         "code": "STRIP_HEADERS",
         "title": "Ignorar Cabeçalhos e Rodapés",
         "description": "Remove repetições desnecessárias de brasões, numeração de páginas e cabeçalhos de processos.",
-        "system_prompt": "Ignore repetitive public agency headers, institutional coats of arms, and page numbering.",
+        "system_prompt": "Ignore cabeçalhos repetitivos de órgãos públicos, brasões institucionais e numeração de páginas.",
         "is_builtin": 1,
         "is_active": 1,
     },
@@ -44,7 +45,7 @@ BUILTIN_PROMPT_RULES = [
         "code": "TRANSCRIBE_HAND",
         "title": "Transcrever Manuscritos e Selos",
         "description": "Força o modelo de visão a decifrar anotações marginais feitas à caneta e despachos manuais.",
-        "system_prompt": "Carefully identify and transcribe marginal handwritten notes, protocol stamps, and inspector signatures.",
+        "system_prompt": "Identifique e transcreva cuidadosamente anotações manuscritas marginais, carimbos de protocolo e assinaturas de fiscais.",
         "is_builtin": 1,
         "is_active": 1,
     },
@@ -52,7 +53,7 @@ BUILTIN_PROMPT_RULES = [
         "code": "ASCII_DIAGRAMS",
         "title": "Converter Fluxos em ASCII",
         "description": "Transcreve organogramas e diagramas processuais para representação textual limpa em caixas ASCII.",
-        "system_prompt": "Represent organization charts, process flowcharts, and decision boxes using clean ASCII text boxes and connectors.",
+        "system_prompt": "Represente organogramas, fluxogramas processuais e caixas de decisão usando caixas de texto ASCII limpas e conectores.",
         "is_builtin": 1,
         "is_active": 0,
     },
@@ -60,7 +61,7 @@ BUILTIN_PROMPT_RULES = [
         "code": "FIX_PUNCTUATION",
         "title": "Normalizar Pontuação e Quebras",
         "description": "Corrige quebras de linha artificiais geradas pela margem estreita de autos digitalizados.",
-        "system_prompt": "Rejoin words hyphenated across scan line breaks and normalize accounting punctuation.",
+        "system_prompt": "Reagrupe palavras hifenizadas em quebras de linha de digitalização e normalize a pontuação contábil.",
         "is_builtin": 1,
         "is_active": 1,
     },
@@ -68,7 +69,7 @@ BUILTIN_PROMPT_RULES = [
         "code": "HIGHLIGHT_SIGNS",
         "title": "Mapear Assinaturas e Carimbos",
         "description": "Identifica a presença de carimbos de órgãos municipais e assinaturas de fiscais de contrato.",
-        "system_prompt": "Clearly indicate in brackets the presence of [Assinatura de Fiscal] and [Carimbo Oficial de Protocolo].",
+        "system_prompt": "Indique claramente entre colchetes a presença de [Assinatura de Fiscal] e [Carimbo Oficial de Protocolo].",
         "is_builtin": 1,
         "is_active": 0,
     },
@@ -76,7 +77,7 @@ BUILTIN_PROMPT_RULES = [
         "code": "STANDARDIZE_CURR",
         "title": "Padronização de Moeda",
         "description": "Unifica a grafia de valores monetários para o formato oficial brasileiro (R$ 1.234,56).",
-        "system_prompt": "Standardize all national currency financial values in the official Brazilian format: R$ #.##0,00.",
+        "system_prompt": "Padronize todos os valores financeiros em moeda nacional no formato oficial brasileiro: R$ #.##0,00.",
         "is_builtin": 1,
         "is_active": 1,
     },
@@ -84,7 +85,7 @@ BUILTIN_PROMPT_RULES = [
         "code": "CONSOLIDATE_MD",
         "title": "Consolidação Estruturada",
         "description": "Gera marcações de títulos (H1, H2, H3) coerentes com a hierarquia dos autos do processo.",
-        "system_prompt": "Format the output in clean Markdown using hierarchical headings (# Termo, ## Cláusulas, ### Valores) while preserving legal semantics.",
+        "system_prompt": "Formate a saída em Markdown limpo usando hierarquia de títulos (#, ##, ###) estritamente fiel aos títulos existentes no documento, sem inventar cabeçalhos ausentes.",
         "is_builtin": 1,
         "is_active": 1,
     },

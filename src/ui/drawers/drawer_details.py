@@ -20,22 +20,32 @@ AuditPDF - CGM-Rio.
 Design alinhado ao protótipo Bento Modular com botão de voltar, opções, pasta de destino e rodapé com cancelar e executar.
 """
 from typing import Optional
+
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QScrollArea, QFrame, QLineEdit, QFileDialog
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtCore import Qt, Signal, QSize
 
 from src.config.constants import TOOLS_CATALOG
 from src.config.settings import settings
-from src.ui.drawers.tool_options import create_tool_options_widget, BaseToolOptionsWidget
 from src.ui.components.icon_provider import IconProvider
+from src.ui.drawers.tool_options import BaseToolOptionsWidget, create_tool_options_widget
+from src.ui.theme import get_token
 
 
 class DrawerDetails(QWidget):
     """Painel de opções e disparo de ação para a ferramenta selecionada."""
     back_clicked = Signal()
     execute_clicked = Signal(str, dict)  # tool_id, options_dict
+    tool_loaded = Signal(str, object)  # tool_id, options_widget
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -121,7 +131,9 @@ class DrawerDetails(QWidget):
         self.btn_fallback_browse = QPushButton(self.fallback_output_frame)
         self.btn_fallback_browse.setObjectName("BtnFallbackBrowse")
         self.btn_fallback_browse.setProperty("class", "btn-icon-folder")
-        self.btn_fallback_browse.setIcon(IconProvider.get_icon("folder-open", color="#293241", size=16))
+        self.btn_fallback_browse.setIcon(
+            IconProvider.get_icon("folder-open", color=get_token("@text-primary@"), size=16)
+        )
         self.btn_fallback_browse.setCursor(Qt.PointingHandCursor)
         self.btn_fallback_browse.setToolTip("Escolher pasta de destino")
         self.btn_fallback_browse.clicked.connect(self._browse_fallback_output)
@@ -149,7 +161,9 @@ class DrawerDetails(QWidget):
         self.btn_execute = QPushButton(" Executar Tarefa", footer_frame)
         self.btn_execute.setObjectName("BtnDrawerExecute")
         self.btn_execute.setProperty("class", "btn-apply-config")
-        self.btn_execute.setIcon(IconProvider.get_icon("play", color="#ffffff", size=13))
+        self.btn_execute.setIcon(
+            IconProvider.get_icon("play", color=get_token("@on-accent-dark@"), size=13)
+        )
         self.btn_execute.setIconSize(QSize(13, 13))
         self.btn_execute.setCursor(Qt.PointingHandCursor)
         self.btn_execute.setMinimumHeight(36)
@@ -171,7 +185,7 @@ class DrawerDetails(QWidget):
 
         self.lbl_title.setText(tool_data["name"].upper())
         self.lbl_desc.setText(tool_data["desc"])
-        self._default_btn_label = " Executar Tarefa"
+        self._default_btn_label = " Mapear Entidades" if tool_id == "auditner" else " Executar Tarefa"
         self.btn_execute.setText(self._default_btn_label)
         self.btn_execute.setEnabled(True)
 
@@ -200,16 +214,19 @@ class DrawerDetails(QWidget):
 
         self.options_layout.addStretch(1)
         self.update_theme_icons(getattr(settings, "theme", "light"))
+        self.tool_loaded.emit(tool_id, self.options_widget)
         return True
 
     def update_theme_icons(self, theme_name: str = "light") -> None:
         """Atualiza cores dos ícones de pasta e ação da gaveta conforme o tema ativo."""
-        is_dark = str(theme_name or "").strip().lower() == "dark"
-        folder_color = "#f1f5f9" if is_dark else "#293241"
+        folder_color = get_token("@text-primary@", theme_name)
+        accent_dark = get_token("@on-accent-dark@", theme_name)
         if hasattr(self, "btn_fallback_browse"):
             self.btn_fallback_browse.setIcon(IconProvider.get_icon("folder-open", color=folder_color, size=16))
         if hasattr(self, "btn_execute"):
-            self.btn_execute.setIcon(IconProvider.get_icon("play", color="#ffffff", size=13))
+            self.btn_execute.setIcon(
+                IconProvider.get_icon("play", color=accent_dark, size=13)
+            )
         if self.options_widget is not None and hasattr(self.options_widget, "btn_browse_output"):
             self.options_widget.btn_browse_output.setIcon(
                 IconProvider.get_icon("folder-open", color=folder_color, size=16)

@@ -71,8 +71,14 @@ Além dos módulos da biblioteca padrão do Python (licenciados sob a **Python S
 - **pytesseract** — Matthias Lee, Samuel Hoffstaetter e contribuidores  
   Interface Python para invocação do executável Tesseract OCR 5 via hOCR/TSV e extração textual. Licenciada sob `Apache-2.0`. Veja em: <https://github.com/madmaze/pytesseract>.
 
-- **Pydantic e Pydantic-Settings** — Samuel Colvin e contribuidores Pydantic  
-  Validação de esquemas e persistência tipada das configurações locais em `settings.json`. Licenciadas sob `MIT`. Veja em: <https://docs.pydantic.dev/>.
+- **Pydantic** — Samuel Colvin e contribuidores Pydantic  
+  Validação de esquemas e persistência tipada das configurações locais em `settings.json`. Licenciada sob `MIT`. Veja em: <https://docs.pydantic.dev/>.
+
+- **Jinja2 e MarkupSafe** — Pallets Projects  
+  Motor de templates utilizado em nível de módulo pelos formatadores de chat do `llama-cpp-python` (empacotados nos binários de distribuição). Licenciadas sob `BSD-3-Clause`. Veja em: <https://palletsprojects.com/p/jinja/>.
+
+- **diskcache** — Grant Jenks  
+  Cache local utilizado pelo `llama-cpp-python` (empacotado nos binários de distribuição). Licenciada sob `Apache-2.0`. Veja em: <https://grantjenks.com/docs/diskcache/>.
 
 - **psutil** — Giampaolo Rodola, Jay Loden, Dave Daeschler e contribuidores  
   Monitoramento em tempo real do uso de memória RAM do processo e da memória disponível no sistema (`MemoryGovernor`). Licenciada sob `BSD-3-Clause`. Veja em: <https://github.com/giampaolo/psutil>.
@@ -80,8 +86,8 @@ Além dos módulos da biblioteca padrão do Python (licenciados sob a **Python S
 - **Pillow (PIL Fork)** — Jeffrey A. Clark (Alex) e contribuidores do Pillow  
   Conversão e redimensionamento de imagens rasterizadas para pré-processamento e inferência multimodal. Licenciada sob `MIT-CMU` (*Historical Permission Notice and Disclaimer — HPND / Pillow License*). Veja em: <https://python-pillow.org/>.
 
-- **keyring** — Jason R. Coombs e contribuidores  
-  Armazenamento seguro de chaves de API opcionais no cofre de credenciais do sistema operacional (Windows Credential Manager). Licenciada sob `MIT`. Veja em: <https://github.com/jaraco/keyring>.
+- **keyring** *(e backends de plataforma `pywin32-ctypes`, `SecretStorage` e `jeepney`)* — Jason R. Coombs e contribuidores  
+  Armazenamento seguro de chaves de API opcionais no cofre de credenciais do sistema operacional (Windows Credential Manager via `pywin32-ctypes` [`BSD-3-Clause`]; Linux Secret Service via `SecretStorage` [`BSD-3-Clause`] e `jeepney` [`MIT`]). `keyring` é licenciada sob `MIT`. Veja em: <https://github.com/jaraco/keyring>.
 
 - **NumPy** — NumPy Developers  
   Computação numérica com arrays multidimensionais utilizada no pré-processamento e alinhamento de imagens de OCR (dependência do OpenCV). Licenciada sob `BSD-3-Clause`. Veja em: <https://numpy.org/>.
@@ -90,17 +96,17 @@ Além dos módulos da biblioteca padrão do Python (licenciados sob a **Python S
 
 ## 5. Motor de OCR e Backend de IA Local
 
-### 5.1. Tesseract OCR 5 (dependência externa do sistema)
-- **Mantenedores:** Ray Smith, Google LLC, comunidade Tesseract OCR e mantenedores de binários Windows (UB-Mannheim).
-- **Licença (SPDX):** `Apache-2.0`.
-- **Links:** <https://github.com/tesseract-ocr/tesseract> e <https://tesseract-ocr.github.io>.
-- **Observação:** Não é embutido no repositório Git; deve ser instalado separadamente no sistema operacional pelo usuário ou administrador da estação de trabalho (com pacote de idioma `por`).
+### 5.1. Tesseract OCR 5 e Leptonica
+- **Mantenedores:** Ray Smith, Google LLC, comunidade Tesseract OCR e mantenedores de binários Windows (UB-Mannheim); biblioteca subjacente **Leptonica** (Dan Bloomberg).
+- **Licenças (SPDX):** `Apache-2.0` (Tesseract OCR 5) e `BSD-2-Clause` (Leptonica, mais bibliotecas permissivas de imagem empacotadas junto ao runtime, como `zlib`, `libpng` e `libtiff`).
+- **Links:** <https://github.com/tesseract-ocr/tesseract>, <https://tesseract-ocr.github.io> e <http://www.leptonica.org/>.
+- **Observação:** Não são embutidos no código-fonte Git, mas **são empacotados nos releases oficiais** Windows (Inno Setup) e Linux (`.tar.xz`) com os dados de idioma `por`, `eng` e `osd`. Em execução direta via código-fonte, devem estar instalados no sistema operacional.
 
 ### 5.2. `llama-cpp-python` e `llama.cpp` (`[project.optional-dependencies].ai`)
 - **Mantenedores:** Andrei Betlen (`llama-cpp-python`) / Georgi Gerganov e contribuidores (`llama.cpp`).
 - **Licença (SPDX):** `MIT`.
 - **Links:** <https://github.com/abetlen/llama-cpp-python>.
-- **Uso no Projeto:** Inferência local em CPU/GPU (Vulkan/CUDA) de modelos multimodais em formato GGUF. Para facilitar a instalação no Windows x64 sem compilador C++, o repositório inclui o pacote binário pré-compilado universal (CPU + GPU Vulkan) em [`resources/wheels/llama_cpp_python-0.3.37-py3-none-win_amd64.whl`](resources/wheels/llama_cpp_python-0.3.37-py3-none-win_amd64.whl), redistribuído sob os mesmos termos da licença MIT original.
+- **Uso no Projeto:** Inferência local em CPU/GPU (Vulkan/CUDA) de modelos multimodais em formato GGUF. Empacotado nos releases oficiais Windows e Linux (ou instalado via `pip` em ambiente de desenvolvimento sob os mesmos termos da licença MIT original).
 
 ### 5.3. Modelos Multimodais Locais Opcionais (`models/`)
 Os pesos binários em formato `.gguf` **não são distribuídos neste repositório Git** (ignorados no [`.gitignore`](.gitignore)) e devem ser obtidos separadamente pelo usuário conforme os termos de cada projeto:
@@ -109,9 +115,9 @@ Os pesos binários em formato `.gguf` **não são distribuídos neste repositór
   - Repositório: <https://huggingface.co/numind/NuExtract3-GGUF>
   - Arquivos esperados em `models/`: `NuExtract3-Q5_K_M.gguf` e `NuExtract3-Q5_K_M-mmproj-BF16.gguf` (renomeado a partir de `mmproj-NuExtract3-BF16.gguf`).
 
-- **Qwen3-VL-4B-Instruct (Alternativo)** — Alibaba Cloud / Equipe Qwen (versão *abliterated* por `huihui-ai` e quantização GGUF por `noctrex`) · Licença: `Apache-2.0`
-  - Repositório: <https://huggingface.co/noctrex/Huihui-Qwen3-VL-4B-Instruct-abliterated-GGUF>
-  - Arquivos esperados em `models/`: `Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf` e `Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M-mmproj-F16.gguf` (ou `-mmproj-BF16.gguf`, renomeado a partir do arquivo `mmproj` correspondente).
+- **Qwen3.5-4B (Alternativo)** — Alibaba Cloud / Equipe Qwen (quantização GGUF dinâmica por `unsloth`) · Licença: `Apache-2.0`
+  - Repositório: <https://huggingface.co/unsloth/Qwen3.5-4B-GGUF>
+  - Arquivos esperados em `models/`: `Qwen3.5-4B-UD-Q4_K_XL.gguf` e `Qwen3.5-4B-UD-Q4_K_XL-mmproj-BF16.gguf` (ou `-mmproj-F16.gguf`, renomeado a partir do arquivo `mmproj` correspondente).
 
 **Nota:** Modelos de terceiros adicionados manualmente pelo usuário na pasta `models/` permanecem regidos pelas licenças definidas por seus respectivos autores. Caso o usuário habilite provedores externos opcionais (Google Gemini, OpenAI, Anthropic Claude ou Ollama/vLLM), o uso dessas APIs sujeita-se aos termos de serviço do respectivo provedor.
 
@@ -129,7 +135,9 @@ Os pesos binários em formato `.gguf` **não são distribuídos neste repositór
 ## 7. Ferramentas de Desenvolvimento e Empacotamento (`[project.optional-dependencies].dev`)
 
 - **pytest** — Holger Krekel e equipe pytest-dev. Execução da suíte de testes automatizados em `tests/`. Licenciada sob `MIT`. Veja em: <https://docs.pytest.org/>.
-- **PyInstaller** — PyInstaller Development Team. Ferramenta opcional declarada para futuro empacotamento standalone em Windows. Licenciada sob `GPL-2.0-or-later WITH Bootloader-exception` (com exceção explícita do bootloader permitindo a distribuição sob a licença principal do aplicativo, `AGPL-3.0-or-later`). Veja em: <https://pyinstaller.org/en/stable/license.html>.
+- **Ruff** — Astral Software Inc. Análise estática e checagem de estilo Python em desenvolvimento e CI. Licenciada sob `MIT`. Veja em: <https://docs.astral.sh/ruff/>.
+- **PyInstaller** — PyInstaller Development Team. Ferramenta de empacotamento standalone para geração das distribuições Windows e Linux (`packaging/auditpdf.spec`). Licenciada sob `GPL-2.0-or-later WITH Bootloader-exception` (com exceção explícita do bootloader permitindo a distribuição sob a licença principal do aplicativo, `AGPL-3.0-or-later`). Veja em: <https://pyinstaller.org/en/stable/license.html>.
+- **Inno Setup 6** — Jordan Russell / Martijn Laan. Gerador dos instaladores Windows (`.exe`) a partir de `packaging/auditpdf.iss`. Licenciada sob a **Inno Setup License** (licença permissiva de redistribuição gratuita para instaladores comerciais e open-source). Veja em: <https://jrsoftware.org/files/is/license.txt>.
 
 ---
 
@@ -140,15 +148,16 @@ Os pesos binários em formato `.gguf` **não são distribuídos neste repositór
 | **AuditPDF** | Aplicação Principal | `AGPL-3.0-or-later` | Copyleft de rede; uso público aberto |
 | **PyMuPDF (`fitz`)** | Biblioteca Python/C | `AGPL-3.0-or-later` | Copyleft recíproco compatível |
 | **PySide6 (Qt6)** | Interface Gráfica | `LGPL-3.0-only` | Copyleft restrito à biblioteca dinâmica |
-| **PyInstaller** *(dev)* | Empacotador *(opcional)* | `GPL-2.0-or-later WITH Bootloader-exception` | Exceção explícita para distribuição |
-| **OpenCV** | Visão Computacional | `Apache-2.0` | Permissiva com concessão de patentes |
-| **pytesseract** | Wrapper OCR | `Apache-2.0` | Permissiva com concessão de patentes |
-| **Tesseract OCR 5** *(ext.)* | Binário do Sistema | `Apache-2.0` | Instalado separadamente |
+| **PyInstaller** *(dev)* | Empacotador | `GPL-2.0-or-later WITH Bootloader-exception` | Exceção explícita para distribuição |
+| **OpenCV / pytesseract / diskcache** | Visão / OCR / Cache | `Apache-2.0` | Permissiva com concessão de patentes |
+| **Tesseract OCR 5** | Motor OCR (embutido em releases) | `Apache-2.0` | Permissiva com concessão de patentes |
+| **Leptonica** | Biblioteca de Imagem (Tesseract) | `BSD-2-Clause` | Permissiva |
 | **GlyphLessFont** | Fonte Embutida | `Apache-2.0` | Permissiva |
-| **llama-cpp-python** *(ai)* | Inferência GGUF | `MIT` | Permissiva (inclui wheel Win64) |
-| **openpyxl / Pydantic / keyring / pytest** | Bibliotecas Python | `MIT` | Permissiva |
+| **llama-cpp-python** *(ai)* | Inferência GGUF | `MIT` | Permissiva (embutido em releases) |
+| **openpyxl / Pydantic / keyring / jeepney / pytest / Ruff** | Bibliotecas Python e Lint | `MIT` | Permissiva |
+| **Inno Setup 6** *(packaging)* | Instalador Windows | `Inno Setup License` | Permissiva para redistribuição de instaladores |
 | **Pillow** | Processamento de Imagem | `MIT-CMU` | Permissiva |
-| **psutil / NumPy** | Telemetria / Computação Numérica | `BSD-3-Clause` | Permissiva |
+| **psutil / NumPy / Jinja2 / MarkupSafe / pywin32-ctypes / SecretStorage** | Telemetria / Numérica / Templates / Cofre | `BSD-3-Clause` | Permissiva |
 | **Ícones SVG** | Ativos Visuais | `ISC` / `MIT` | Permissiva |
 | **Barlow Semi Condensed / Hepta Slab** | Fontes Embutidas | `OFL-1.1` | Livre para uso e incorporação em software |
-| **NuExtract3 / Qwen3-VL-4B-Instruct** *(ext.)* | Pesos VLM GGUF | `Apache-2.0` | Obtidos separadamente pelo usuário |
+| **NuExtract3 / Qwen3.5-4B** *(ext.)* | Pesos VLM GGUF | `Apache-2.0` | Obtidos separadamente pelo usuário |

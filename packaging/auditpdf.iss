@@ -91,6 +91,9 @@ Name: "{app}\models"
 [Files]
 ; Binários e runtime completos gerados pelo PyInstaller (inclui Tesseract 5 + por/eng/osd + llama-cpp Vulkan)
 Source: "{#DistDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Textos legais acessíveis diretamente na raiz da instalação (AGPL-3.0-or-later)
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 ; Guia da pasta models/
 Source: "..\models\README.md"; DestDir: "{app}\models"; Flags: ignoreversion
 #if BuildMode == "offline"
@@ -113,19 +116,24 @@ var
   ModelSelectPage: TInputOptionWizardPage;
   DownloadPage: TDownloadWizardPage;
   WantNuExtract3: Boolean;
-  WantQwen3VL: Boolean;
+  WantQwen35: Boolean;
   DownloadSucceeded: Boolean;
 
 const
   URL_NUEXTRACT_BASE   = 'https://huggingface.co/numind/NuExtract3-GGUF/resolve/main/NuExtract3-Q5_K_M.gguf';
   URL_NUEXTRACT_MMPROJ = 'https://huggingface.co/numind/NuExtract3-GGUF/resolve/main/mmproj-NuExtract3-BF16.gguf';
-  URL_QWEN_BASE        = 'https://huggingface.co/noctrex/Huihui-Qwen3-VL-4B-Instruct-abliterated-GGUF/resolve/main/Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf';
-  URL_QWEN_MMPROJ      = 'https://huggingface.co/noctrex/Huihui-Qwen3-VL-4B-Instruct-abliterated-GGUF/resolve/main/mmproj-BF16.gguf';
+  URL_QWEN_BASE        = 'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-UD-Q4_K_XL.gguf';
+  URL_QWEN_MMPROJ      = 'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/mmproj-BF16.gguf';
 
   FILE_NUEXTRACT_BASE   = 'NuExtract3-Q5_K_M.gguf';
   FILE_NUEXTRACT_MMPROJ = 'NuExtract3-Q5_K_M-mmproj-BF16.gguf';
-  FILE_QWEN_BASE        = 'Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf';
-  FILE_QWEN_MMPROJ      = 'Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M-mmproj-BF16.gguf';
+  FILE_QWEN_BASE        = 'Qwen3.5-4B-UD-Q4_K_XL.gguf';
+  FILE_QWEN_MMPROJ      = 'Qwen3.5-4B-UD-Q4_K_XL-mmproj-BF16.gguf';
+
+  SHA256_NUEXTRACT_BASE   = '1e6792f3402347785eb54e965255329e96204233b4bbf717c67a99f267736383';
+  SHA256_NUEXTRACT_MMPROJ = '9a506ce43544691f4f56f1533768f43e1887ef69b8cd74b2e7a46c4d9a155a01';
+  SHA256_QWEN_BASE        = 'b252c5610a42ca82d20fe2a12813e9d069eed89292907e26c783eeb0bc961bc7';
+  SHA256_QWEN_MMPROJ      = '302b92d565080b9cc0281186979ae75a7429ec23d14f6f7607a035539b21f3a6';
 
 function OnDownloadProgress(const Url, FileName: String; const Progress, ProgressMax: Int64): Boolean;
 begin
@@ -145,8 +153,8 @@ begin
     False,
     False
   );
-  ModelSelectPage.Add('NuExtract3 Q5_K_M + Visão (Recomendado — ~3,6 GB)');
-  ModelSelectPage.Add('Qwen3-VL-4B Q5_K_M + Visão (Alternativo — ~3,5 GB)');
+  ModelSelectPage.Add('NuExtract3 Q5_K_M + Visão (Recomendado p/ Transcrição com IA e Thinking Mode — ~3,6 GB)');
+  ModelSelectPage.Add('Qwen3.5-4B UD-Q4_K_XL + Visão (Recomendado p/ OCR Inteligente — ~3,4 GB)');
   ModelSelectPage.Values[0] := False;
   ModelSelectPage.Values[1] := False;
 
@@ -187,10 +195,10 @@ begin
   if CurPageID = wpReady then
   begin
     WantNuExtract3 := ModelSelectPage.Values[0];
-    WantQwen3VL := ModelSelectPage.Values[1];
+    WantQwen35 := ModelSelectPage.Values[1];
     DownloadSucceeded := False;
 
-    if not WantNuExtract3 and not WantQwen3VL then
+    if not WantNuExtract3 and not WantQwen35 then
       Exit;
 
     ModelsDir := ExpandConstant('{app}\models\');
@@ -201,26 +209,26 @@ begin
     begin
       if not FileExists(ModelsDir + FILE_NUEXTRACT_BASE) then
       begin
-        DownloadPage.Add(URL_NUEXTRACT_BASE, FILE_NUEXTRACT_BASE, '');
+        DownloadPage.Add(URL_NUEXTRACT_BASE, FILE_NUEXTRACT_BASE, SHA256_NUEXTRACT_BASE);
         NeedAny := True;
       end;
       if not FileExists(ModelsDir + FILE_NUEXTRACT_MMPROJ) then
       begin
-        DownloadPage.Add(URL_NUEXTRACT_MMPROJ, FILE_NUEXTRACT_MMPROJ, '');
+        DownloadPage.Add(URL_NUEXTRACT_MMPROJ, FILE_NUEXTRACT_MMPROJ, SHA256_NUEXTRACT_MMPROJ);
         NeedAny := True;
       end;
     end;
 
-    if WantQwen3VL then
+    if WantQwen35 then
     begin
       if not FileExists(ModelsDir + FILE_QWEN_BASE) then
       begin
-        DownloadPage.Add(URL_QWEN_BASE, FILE_QWEN_BASE, '');
+        DownloadPage.Add(URL_QWEN_BASE, FILE_QWEN_BASE, SHA256_QWEN_BASE);
         NeedAny := True;
       end;
       if not FileExists(ModelsDir + FILE_QWEN_MMPROJ) then
       begin
-        DownloadPage.Add(URL_QWEN_MMPROJ, FILE_QWEN_MMPROJ, '');
+        DownloadPage.Add(URL_QWEN_MMPROJ, FILE_QWEN_MMPROJ, SHA256_QWEN_MMPROJ);
         NeedAny := True;
       end;
     end;
@@ -274,7 +282,7 @@ begin
       MoveOrCopyModelFile(FILE_NUEXTRACT_BASE, FILE_NUEXTRACT_BASE);
       MoveOrCopyModelFile(FILE_NUEXTRACT_MMPROJ, FILE_NUEXTRACT_MMPROJ);
     end;
-    if WantQwen3VL then
+    if WantQwen35 then
     begin
       MoveOrCopyModelFile(FILE_QWEN_BASE, FILE_QWEN_BASE);
       MoveOrCopyModelFile(FILE_QWEN_MMPROJ, FILE_QWEN_MMPROJ);

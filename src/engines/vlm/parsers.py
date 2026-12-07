@@ -23,14 +23,65 @@ import json
 import logging
 import math
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 from src.engines.ocr.models import BBox, VlmRegion
 
 logger = logging.getLogger("AuditPDF.VLM.Parsers")
 
 
-def get_document_language_spec(lang: str = "por") -> Tuple[str, str]:
+def is_portuguese_lang(lang: str = "por") -> bool:
+    """Retorna True quando o código de idioma representa Português (pt-BR/por)."""
+    code = (lang or "por").strip().lower()
+    return code in ("por", "pt", "pt-br", "pt_br", "portuguese", "português", "portugues")
+
+
+_SUSPECTED_EN_CODESWITCH_WORDS: frozenset[str] = frozenset(
+    {
+        "completeness",
+        "summary",
+        "overview",
+        "handwritten",
+        "signature",
+        "stamp",
+        "header",
+        "footer",
+        "invoice",
+        "government",
+        "municipality",
+        "department",
+        "assessment",
+        "compliance",
+        "requirements",
+        "therefore",
+        "however",
+        "regarding",
+        "although",
+        "whereas",
+        "irregularities",
+        "construction",
+        "taxpayers",
+        "property",
+    }
+)
+
+
+def detect_suspected_english_codeswitch(text: str, lang: str = "por") -> list[str]:
+    """
+    Detecta vocábulos comuns em inglês não-técnicos em saídas que deveriam estar
+    estritamente em português (apenas para diagnóstico/log, sem alterar o texto).
+    """
+    if not text or not is_portuguese_lang(lang):
+        return []
+    found: set[str] = set()
+    for raw_tok in text.split():
+        cleaned = re.sub(r"^[^\w]+|[^\w]+$", "", raw_tok, flags=re.UNICODE).lower()
+        if cleaned in _SUSPECTED_EN_CODESWITCH_WORDS:
+            found.add(cleaned)
+    return sorted(found)
+
+
+def get_document_language_spec(lang: str = "por") -> tuple[str, str]:
     """
     Resolve o nome do idioma em inglês (para prompts de sistema) e o marcador
     de trecho ilegível correspondente ao idioma do documento.
@@ -38,7 +89,7 @@ def get_document_language_spec(lang: str = "por") -> Tuple[str, str]:
     code = (lang or "por").strip().lower()
     if code in ("eng", "en", "english"):
         return ("English", "[illegible]")
-    if code in ("por", "pt", "pt-br", "portuguese"):
+    if is_portuguese_lang(code):
         return ("Brazilian Portuguese (pt-BR)", "[ilegível]")
     iso_names = {
         "spa": ("Spanish", "[ilegible]"),
@@ -60,7 +111,7 @@ def parse_vlm_regions_json(
     raw_response: str,
     image_width: int,
     image_height: int,
-) -> List[VlmRegion]:
+) -> list[VlmRegion]:
     """
     Interpreta a saída textual de detecção do VLM e extrai as caixas delimitadoras.
     Converte as coordenadas normalizadas (0 a 1000 padrão Qwen-VL) para pixels reais da imagem.
@@ -142,11 +193,12 @@ def parse_vlm_regions_json(
 
     if parsed_data is None:
         logger.warning(
-            f"Resposta do VLM não pôde ser interpretada como JSON estruturado: {clean_text[:120]}..."
+            "Resposta do VLM não pôde ser interpretada como JSON estruturado (%d caracteres).",
+            len(clean_text),
         )
         return []
 
-    items: List[Dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
     if isinstance(parsed_data, list):
         items = parsed_data
     elif isinstance(parsed_data, dict):
@@ -158,7 +210,7 @@ def parse_vlm_regions_json(
             if "bbox_2d" in parsed_data or "bbox" in parsed_data:
                 items = [parsed_data]
 
-    regions: List[VlmRegion] = []
+    regions: list[VlmRegion] = []
     w_float = float(image_width)
     h_float = float(image_height)
 
@@ -180,7 +232,7 @@ def parse_vlm_regions_json(
             continue
 
         max_coord = max(abs(x1), abs(y1), abs(x2), abs(y2))
-        has_fraction = any(0.0 < abs(v - round(v)) for v in (x1, y1, x2, y2))
+        has_fraction = any(abs(v - round(v)) > 0.0 for v in (x1, y1, x2, y2))
         if max_coord <= 1.0 and max_coord > 0.0 and has_fraction:
             px0 = x1 * w_float
             py0 = y1 * h_float
@@ -264,11 +316,16 @@ def strip_thinking_content(text: str, thinking_mode: bool = False) -> str:
 
     result = text
 
-    if _RE_OPEN_THINK.search(result) and _RE_CLOSE_THINK.search(result):
+    had_full_think = bool(_RE_OPEN_THINK.search(result) and _RE_CLOSE_THINK.search(result))
+    if had_full_think:
         result = _RE_FULL_THINK_BLOCK.sub("", result)
 
     if _RE_CLOSE_THINK.search(result):
-        result = _RE_CLOSE_THINK.split(result)[-1]
+        if had_full_think:
+            # Tag </think> órfã após remoção de bloco completo: remove apenas a tag sem apagar texto válido
+            result = _RE_CLOSE_THINK.sub("", result)
+        else:
+            result = _RE_CLOSE_THINK.split(result)[-1]
 
     if _RE_OPEN_THINK.search(result):
         logger.warning("Resposta truncada antes do fechamento da tag </think>.")
@@ -338,7 +395,7 @@ def strip_markdown_fences(text: str) -> str:
     return unwrap_markdown_fences(text, strip_inline_code_blocks=False)
 
 
-def _extract_choice_text(response: Any) -> Tuple[str, Optional[str]]:
+def _extract_choice_text(response: Any) -> tuple[str, Optional[str]]:
     """
     Extrai defensivamente `(content_text, finish_reason)` da resposta JSON/dict do chat completion.
     Tolera respostas malformadas, `choices` vazio, `content=None` ou lista multimodal.
@@ -359,7 +416,7 @@ def _extract_choice_text(response: Any) -> Tuple[str, Optional[str]]:
     if isinstance(raw_content, str):
         return (raw_content, finish_reason)
     if isinstance(raw_content, list):
-        parts: List[str] = []
+        parts: list[str] = []
         for item in raw_content:
             if isinstance(item, str) and item:
                 parts.append(item)

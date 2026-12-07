@@ -92,16 +92,32 @@ def test_zero_external_network_calls_guarantee(tmp_path, qapp, monkeypatch):
     assert isinstance(entities, list)
     assert any(e.entity_type == "CPF" for e in entities)
 
-    # 4. OCR Fast local sem rede
+    # 4. OCR Fast local sem rede (incluindo force_ocr=True para exercitar Tesseract e text_layer)
     ocr_out = tmp_path / "offline_ocr.pdf"
     res_ocr = OCREngine.generate_searchable_pdf(
         input_path=str(test_pdf),
         output_path=str(ocr_out),
         mode="fast",
-        force_ocr=False,
+        force_ocr=True,
     )
     assert res_ocr == str(ocr_out)
     assert ocr_out.is_file()
+
+    # 5. Visualizador Markdown bloqueia incondicionalmente recursos remotos, file:// e UNC
+    from PySide6.QtCore import QUrl
+    from src.ui.components.markdown_viewer import _OfflineMarkdownBrowser
+
+    browser = _OfflineMarkdownBrowser()
+    try:
+        for blocked_url in (
+            "https://example.com/pixel.png",
+            "http://127.0.0.1/leak.png",
+            "file:///C:/Windows/win.ini",
+            r"file://attacker/share/ntlm.png",
+        ):
+            assert browser.loadResource(0, QUrl(blocked_url)) is None
+    finally:
+        browser.close()
 
     # 6. Inicialização da MainWindow sem rede
     initialize_database()

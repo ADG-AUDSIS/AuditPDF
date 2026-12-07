@@ -22,6 +22,7 @@ import gc
 import os
 import shutil
 import tempfile
+
 import pytest
 
 # Isola diretórios de perfil (Windows/POSIX) e temporários antes de importar módulos do app
@@ -35,8 +36,8 @@ os.environ["TMPDIR"] = _TEST_PROFILE_DIR
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QCoreApplication, QEvent  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -56,10 +57,25 @@ def qapp():
 
 
 @pytest.fixture(autouse=True)
-def _cleanup_top_level_widgets(qapp, monkeypatch, tmp_path):
-    """Isola keyring/vault/estado global e fecha janelas órfãs entre testes."""
+def _cleanup_top_level_widgets(request, qapp, monkeypatch, tmp_path):
+    """Isola keyring/vault/estado global, bloqueia carga GGUF real em testes rápidos e fecha janelas órfãs."""
+    import copy
     import sys
     import types
+
+    # Impede carregamento acidental de pesos GGUF reais em testes sem @pytest.mark.slow
+    if request.node.get_closest_marker("slow") is None:
+        try:
+            import llama_cpp
+
+            def _block_real_llama(*_args, **_kwargs):
+                raise RuntimeError(
+                    "Carregamento real de llama_cpp.Llama bloqueado em teste rápido (use mock ou @pytest.mark.slow)."
+                )
+
+            monkeypatch.setattr(llama_cpp, "Llama", _block_real_llama)
+        except ImportError:
+            pass
 
     fake_kr_store: dict = {}
     fake_kr = types.ModuleType("keyring")
@@ -73,7 +89,22 @@ def _cleanup_top_level_widgets(qapp, monkeypatch, tmp_path):
         monkeypatch.setattr(sec_mod, "_IN_MEMORY_SECRETS", {})
         monkeypatch.setattr(sec_mod, "_get_vault_file", lambda: tmp_path / ".vault_default.dat")
 
+    settings_mod = sys.modules.get("src.config.settings")
+    settings_snapshot = None
+    if settings_mod is not None and hasattr(settings_mod, "settings"):
+        try:
+            settings_snapshot = copy.deepcopy(settings_mod.settings.model_dump())
+        except Exception:
+            settings_snapshot = None
+
     yield
+
+    if settings_mod is not None and settings_snapshot is not None and hasattr(settings_mod, "settings"):
+        for k, v in settings_snapshot.items():
+            try:
+                setattr(settings_mod.settings, k, copy.deepcopy(v))
+            except Exception:
+                pass
 
     jc_mod = sys.modules.get("src.core.job_controller")
     if jc_mod is not None and hasattr(jc_mod, "JobController"):

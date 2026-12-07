@@ -21,16 +21,16 @@ blocos, linhas e palavras com coordenadas BBox exatas e ordenação natural de l
 
 AuditPDF - CGM-Rio.
 """
-import os
 import logging
-from typing import List, Dict, Optional, Tuple
+from typing import Optional
+
 import cv2
 import numpy as np
 import pytesseract
 from PIL import Image
 
 from src.config.constants import configure_tesseract_runtime
-from src.engines.ocr.models import BBox, OcrWord, OcrLine, OcrBlock
+from src.engines.ocr.models import BBox, OcrBlock, OcrLine, OcrWord
 
 logger = logging.getLogger("AuditPDF.OCRTesseractLayout")
 
@@ -43,8 +43,8 @@ _ensure_tesseract_cmd()
 
 
 def sort_blocks_reading_order(
-    blocks: List[OcrBlock], y_tolerance: Optional[float] = None
-) -> List[OcrBlock]:
+    blocks: list[OcrBlock], y_tolerance: Optional[float] = None
+) -> list[OcrBlock]:
     """
     Ordena os blocos de texto seguindo a ordem natural de leitura humana ocidental:
     1. Agrupa os blocos em faixas horizontais de cima para baixo (top-down) usando
@@ -68,8 +68,8 @@ def sort_blocks_reading_order(
     # Ordenação preliminar pelas coordenadas superiores (y0, x0)
     sorted_by_y = sorted(blocks, key=lambda b: (b.bbox.y0, b.bbox.x0))
 
-    bands: List[List[OcrBlock]] = []
-    current_band: List[OcrBlock] = []
+    bands: list[list[OcrBlock]] = []
+    current_band: list[OcrBlock] = []
     current_band_y = -1.0
 
     for block in sorted_by_y:
@@ -94,7 +94,7 @@ def sort_blocks_reading_order(
         bands.append(current_band)
 
     # Ordena cada faixa horizontal da esquerda para a direita por x0
-    ordered_blocks: List[OcrBlock] = []
+    ordered_blocks: list[OcrBlock] = []
     for band in bands:
         band.sort(key=lambda b: b.bbox.x0)
         ordered_blocks.extend(band)
@@ -103,19 +103,19 @@ def sort_blocks_reading_order(
 
 
 def _parse_tesseract_data_dict(
-    data: Dict,
+    data: dict,
     offset_x: float = 0.0,
     offset_y: float = 0.0,
     min_conf: float = 0.0,
     require_alnum: bool = False,
     start_block_id: int = 0,
-) -> List[OcrBlock]:
+) -> list[OcrBlock]:
     """Converte o dicionário retornado por `pytesseract.image_to_data` em `List[OcrBlock]`."""
     n_boxes = len(data.get("level", []))
     if n_boxes == 0:
         return []
 
-    line_words_map: Dict[Tuple[int, int, int], List[OcrWord]] = {}
+    line_words_map: dict[tuple[int, int, int], list[OcrWord]] = {}
 
     for i in range(n_boxes):
         level = int(data["level"][i])
@@ -165,7 +165,7 @@ def _parse_tesseract_data_dict(
             )
         )
 
-    block_lines_map: Dict[int, List[OcrLine]] = {}
+    block_lines_map: dict[int, list[OcrLine]] = {}
     for (b_num, _p_num, _l_num), words in line_words_map.items():
         if not words:
             continue
@@ -176,11 +176,11 @@ def _parse_tesseract_data_dict(
             OcrLine(words=words, bbox=line_bbox, line_index=0)
         )
 
-    blocks: List[OcrBlock] = []
+    blocks: list[OcrBlock] = []
     for b_num, lines in block_lines_map.items():
         if not lines:
             continue
-        lines.sort(key=lambda l: (l.bbox.y0, l.bbox.x0))
+        lines.sort(key=lambda ln: (ln.bbox.y0, ln.bbox.x0))
         for l_idx, line in enumerate(lines):
             line.line_index = l_idx
             for w_obj in line.words:
@@ -208,9 +208,9 @@ def _parse_tesseract_data_dict(
 
 def _rescue_missed_text_blocks(
     rgb_img: np.ndarray,
-    existing_blocks: List[OcrBlock],
+    existing_blocks: list[OcrBlock],
     lang: str,
-) -> List[OcrBlock]:
+) -> list[OcrBlock]:
     """
     Passada de resgate com CLAHE para recuperar blocos impressos de baixo contraste,
     quadros sombreados ou cabeçalhos omitidos pelo `--psm 3` do Tesseract.
@@ -256,7 +256,7 @@ def _rescue_missed_text_blocks(
         grouped = cv2.dilate(residual_ink, dilate_k, iterations=1)
         num_labels, _lbls, stats, _ = cv2.connectedComponentsWithStats(grouped, connectivity=8)
 
-        candidates: List[Tuple[int, int, int, int]] = []
+        candidates: list[tuple[int, int, int, int]] = []
         for idx in range(1, num_labels):
             cx = int(stats[idx, cv2.CC_STAT_LEFT])
             cy = int(stats[idx, cv2.CC_STAT_TOP])
@@ -275,7 +275,7 @@ def _rescue_missed_text_blocks(
 
         _ensure_tesseract_cmd()
         candidates.sort(key=lambda c: (c[1], c[0]))
-        rescued_blocks: List[OcrBlock] = []
+        rescued_blocks: list[OcrBlock] = []
         next_block_id = max((b.block_id for b in existing_blocks), default=0) + 100
 
         for cx, cy, cw, ch in candidates[:8]:
@@ -292,6 +292,7 @@ def _rescue_missed_text_blocks(
                 lang=lang,
                 config="--oem 1 --psm 6",
                 output_type=pytesseract.Output.DICT,
+                timeout=20,
             )
             sub_blocks = _parse_tesseract_data_dict(
                 sub_data,
@@ -333,7 +334,7 @@ def extract_tesseract_layout(
     lang: str = "por",
     psm: int = 3,
     enable_rescue: bool = True,
-) -> List[OcrBlock]:
+) -> list[OcrBlock]:
     """
     Executa a extração estruturada de layout no Tesseract 5 utilizando image_to_data.
     Filtra elementos vazios, agrupa geometricamente palavras em linhas e linhas em blocos,
@@ -355,7 +356,8 @@ def extract_tesseract_layout(
             pil_img,
             lang=lang,
             config=f"--oem 1 --psm {psm}",
-            output_type=pytesseract.Output.DICT
+            output_type=pytesseract.Output.DICT,
+            timeout=60,
         )
     except pytesseract.TesseractNotFoundError:
         raise

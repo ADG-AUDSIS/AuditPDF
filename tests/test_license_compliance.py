@@ -34,7 +34,6 @@ NON_PY_CODE_FILES = [
     ROOT / "packaging" / "linux" / "instalar-atalho.sh",
     ROOT / "packaging" / "linux" / "baixar-modelos-ia.sh",
     ROOT / "packaging" / "linux" / "Dockerfile.build",
-    ROOT / "iniciar_auditpdf.bat",
     ROOT / "resources" / "styles" / "theme.qss",
 ]
 
