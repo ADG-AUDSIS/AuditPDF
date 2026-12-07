@@ -26,7 +26,7 @@ import logging
 import os
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
@@ -47,13 +47,15 @@ logger = logging.getLogger("AuditPDF.AuditNER")
 
 @dataclass
 class NEREntity:
-    entity_type: str         # "CPF", "CNPJ", "VALOR_BRL", "DATA", "PROCESSO_SEI", "EMAIL", "TELEFONE", "PESSOA_LGPD"
+    entity_type: str         # "CPF", "CNPJ", "VALOR_BRL", "DATA", "PROCESSO_SEI", "EMAIL", "TELEFONE", "PESSOA_LGPD", "TARJA_MANUAL"
     raw_value: str
     normalized_value: str
     is_valid_mod11: bool
     page_number: int         # 1-based
     bbox: tuple[float, float, float, float]  # (x0, y0, x1, y1) em pontos do PDF
     bboxes: tuple[tuple[float, float, float, float], ...] = ()
+    entity_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    is_manual: bool = False
 
 
 class AuditNER:
@@ -167,7 +169,8 @@ class AuditNER:
             pix = page.get_pixmap(matrix=mat, colorspace=fitz.csRGB, alpha=False)
             rgb = cv2.cvtColor(pixmap_to_opencv(pix), cv2.COLOR_BGR2RGB)
             blocks = extract_tesseract_layout(rgb, lang=eff_lang)
-            scale = float(rect.width) / float(max(1, pix.width))
+            scale_x = float(rect.width) / float(max(1, pix.width))
+            scale_y = float(rect.height) / float(max(1, pix.height))
             ocr_words: list[tuple[float, float, float, float, str]] = []
             lines_txt: list[str] = []
             for blk in blocks:
@@ -179,10 +182,10 @@ class AuditNER:
                             continue
                         line_tokens.append(txt)
                         ocr_words.append((
-                            w.bbox.x0 * scale + float(rect.x0),
-                            w.bbox.y0 * scale + float(rect.y0),
-                            w.bbox.x1 * scale + float(rect.x0),
-                            w.bbox.y1 * scale + float(rect.y0),
+                            w.bbox.x0 * scale_x + float(rect.x0),
+                            w.bbox.y0 * scale_y + float(rect.y0),
+                            w.bbox.x1 * scale_x + float(rect.x0),
+                            w.bbox.y1 * scale_y + float(rect.y0),
                             txt,
                         ))
                     if line_tokens:
@@ -358,6 +361,19 @@ class AuditNER:
                     if target_clean in acc:
                         # Agrupa palavras por linha para não cruzar toda a largura da página em quebra de linha
                         line_boxes: list[tuple[float, float, float, float]] = []
+                        if end_i == start_i and len(w_txt) > len(target_clean):
+                            pos_sub = w_txt.find(target_clean)
+                            pw0 = page_words[start_i]
+                            bx0, by0, bx1, by1 = float(pw0[0]), float(pw0[1]), float(pw0[2]), float(pw0[3])
+                            if pos_sub >= 0 and bx1 > bx0:
+                                bw = bx1 - bx0
+                                sub_x0 = bx0 + bw * (float(pos_sub) / float(len(w_txt)))
+                                sub_x1 = bx0 + bw * (float(pos_sub + len(target_clean)) / float(len(w_txt)))
+                                line_boxes.append((sub_x0, by0, max(sub_x0 + 1.0, sub_x1), by1))
+                            else:
+                                line_boxes.append((bx0, by0, bx1, by1))
+                            used.add(pair_key)
+                            return tuple(line_boxes)
                         cur_words = [page_words[start_i]]
                         for k in range(start_i + 1, end_i + 1):
                             pw = page_words[k]
@@ -813,17 +829,155 @@ class AuditNER:
         return all_entities
 
     @classmethod
+    def _compute_cpf_partial_redaction_boxes(
+        cls,
+        page: fitz.Page,
+        ent: NEREntity,
+        box: tuple[float, float, float, float],
+    ) -> list[tuple[float, float, float, float]]:
+        """
+        Calcula duas sub-caixas de tarjamento parcial para CPF (padrão Portal da Transparência / CGU):
+        oculta os 3 primeiros dígitos e os 2 últimos dígitos, preservando os 6 dígitos centrais.
+        """
+        x0, y0, x1, y1 = (float(c) for c in box)
+        if x1 <= x0 or y1 <= y0:
+            return []
+
+        target_digits = re.sub(r"\D", "", str(getattr(ent, "raw_value", "") or ""))
+        if len(target_digits) != 11:
+            target_digits = re.sub(r"\D", "", str(getattr(ent, "normalized_value", "") or ""))
+
+        # Caminho A: inspeção precisa em nível de glifo (rawdict) quando há camada de texto nativa
+        saw_native_chars = False
+        try:
+            clip_rect = fitz.Rect(x0 - 2.0, y0 - 2.0, x1 + 2.0, y1 + 2.0)
+            raw_dict = page.get_text("rawdict", clip=clip_rect)
+            box_cy = 0.5 * (y0 + y1)
+            box_h = max(4.0, y1 - y0)
+            line_candidates: list[list[tuple[str, tuple[float, float, float, float]]]] = []
+            for blk in raw_dict.get("blocks", []):
+                if blk.get("type", 0) != 0:
+                    continue
+                for line in blk.get("lines", []):
+                    ldir = line.get("dir", (1.0, 0.0))
+                    # Em texto rotacionado (vertical/inclinado), falha fechado tarjando o CPF inteiro
+                    line_chars: list[tuple[str, tuple[float, float, float, float]]] = []
+                    for span in line.get("spans", []):
+                        for ch in span.get("chars", []):
+                            cb = ch.get("bbox")
+                            c_txt = str(ch.get("c", ""))
+                            if not cb or len(cb) != 4 or not c_txt:
+                                continue
+                            cx = 0.5 * (float(cb[0]) + float(cb[2]))
+                            cy = 0.5 * (float(cb[1]) + float(cb[3]))
+                            if (x0 - 2.0) <= cx <= (x1 + 2.0) and (y0 - 2.0) <= cy <= (y1 + 2.0):
+                                saw_native_chars = True
+                                if abs(float(ldir[0])) < 0.7:
+                                    return [(x0, y0, x1, y1)]
+                                if abs(cy - box_cy) <= max(3.0, box_h * 0.65):
+                                    line_chars.append((
+                                        c_txt,
+                                        (float(cb[0]), float(cb[1]), float(cb[2]), float(cb[3])),
+                                    ))
+                    if line_chars:
+                        line_chars.sort(key=lambda item: item[1][0])
+                        line_candidates.append(line_chars)
+
+            chosen_line: Optional[list[tuple[str, tuple[float, float, float, float]]]] = None
+            chosen_digits = None
+            if len(target_digits) == 11:
+                for lc in line_candidates:
+                    d_items = [(idx, txt, b) for idx, (txt, b) in enumerate(lc) if txt.isdigit()]
+                    if len(d_items) < 11:
+                        continue
+                    all_d_str = "".join(t for _, t, _ in d_items)
+                    pos = all_d_str.find(target_digits)
+                    if pos >= 0:
+                        chosen_line = lc
+                        chosen_digits = d_items[pos : pos + 11]
+                        break
+
+            if chosen_line is not None and chosen_digits is not None:
+                # Sub-caixa esquerda: 3 primeiros dígitos (índices 0..2)
+                d0_char_idx = chosen_digits[0][0]
+                d2_char_idx = chosen_digits[2][0]
+                left_x0 = min(chosen_digits[i][2][0] for i in range(3))
+                left_y0 = min(chosen_digits[i][2][1] for i in range(3))
+                left_x1 = max(chosen_digits[i][2][2] for i in range(3))
+                left_y1 = max(chosen_digits[i][2][3] for i in range(3))
+                # Garante folga segura antes do 4º dígito sem encolher para dentro do 3º dígito
+                d3_x0 = chosen_digits[3][2][0]
+                d2_x1 = chosen_digits[2][2][2]
+                if d2_char_idx + 1 < len(chosen_line):
+                    next_char_x0 = chosen_line[d2_char_idx + 1][1][0]
+                    guard_x1 = min(next_char_x0, d3_x0) - 0.25
+                    if guard_x1 >= d2_x1 - 0.1 and guard_x1 > left_x0 + 1.0:
+                        left_x1 = min(left_x1, guard_x1)
+                elif d3_x0 - 0.25 >= d2_x1 - 0.1 and d3_x0 - 0.25 > left_x0 + 1.0:
+                    left_x1 = min(left_x1, d3_x0 - 0.25)
+
+                # Sub-caixa direita: 2 últimos dígitos (índices 9..10)
+                d9_char_idx = chosen_digits[9][0]
+                right_x0 = min(chosen_digits[i][2][0] for i in (9, 10))
+                right_y0 = min(chosen_digits[i][2][1] for i in (9, 10))
+                right_x1 = max(chosen_digits[i][2][2] for i in (9, 10))
+                right_y1 = max(chosen_digits[i][2][3] for i in (9, 10))
+                # Garante folga segura após o 9º dígito sem encolher para dentro do 10º dígito
+                d8_x1 = chosen_digits[8][2][2]
+                d9_x0 = chosen_digits[9][2][0]
+                if d9_char_idx - 1 >= 0:
+                    prev_char_x1 = chosen_line[d9_char_idx - 1][1][2]
+                    guard_x0 = max(prev_char_x1, d8_x1) + 0.25
+                    if guard_x0 <= d9_x0 + 0.1 and guard_x0 < right_x1 - 1.0:
+                        right_x0 = max(right_x0, guard_x0)
+                elif d8_x1 + 0.25 <= d9_x0 + 0.1 and d8_x1 + 0.25 < right_x1 - 1.0:
+                    right_x0 = max(right_x0, d8_x1 + 0.25)
+
+                if d0_char_idx >= 0 and left_x1 > left_x0 and right_x1 > right_x0:
+                    return [
+                        (left_x0, left_y0, left_x1, left_y1),
+                        (right_x0, right_y0, right_x1, right_y1),
+                    ]
+            if saw_native_chars:
+                # Falha fechado (LGPD): camada nativa existe mas sequência exata de 11 dígitos não casou
+                return [(x0, y0, x1, y1)]
+        except Exception as exc:
+            logger.debug(f"Fallback proporcional para tarjamento parcial de CPF: {exc}")
+
+        # Caminho B: fallback proporcional calibrado para documentos escaneados/imagem ou caixas sintéticas
+        raw = str(getattr(ent, "raw_value", "") or "").strip()
+        if not raw or sum(1 for ch in raw if ch.isdigit()) != 11:
+            raw = "123.456.789-01"
+        # Pesos proporcionais: dígitos (~1.0) são mais largos que pontos/hífens (~0.38)
+        weights = [1.0 if ch.isdigit() else 0.38 for ch in raw]
+        total_w = max(1.0, sum(weights))
+        digit_positions = [idx for idx, ch in enumerate(raw) if ch.isdigit()]
+        left_w = sum(weights[: digit_positions[2] + 1])
+        right_w = sum(weights[: digit_positions[9]])
+        # Margem de segurança (+1.5%) para evitar exposição parcial do 3º e 10º dígitos em fontes proporcionais
+        left_frac = min(0.36, max(0.18, (left_w / total_w) + 0.015))
+        right_frac = max(0.64, min(0.88, (right_w / total_w) - 0.015))
+
+        w = x1 - x0
+        left_box = (x0, y0, x0 + w * left_frac, y1)
+        right_box = (x0 + w * right_frac, y0, x1, y1)
+        return [left_box, right_box]
+
+    @classmethod
     def apply_redactions_to_pdf(
         cls,
         input_path: str,
         output_path: str,
         entities: list[NEREntity],
         redact_types: Optional[set[str]] = None,
+        partial_cpf: bool = True,
     ) -> str:
         """
         Aplica tarjamento digital permanente (LGPD) sobre as entidades mapeadas,
         removendo glifos de texto e destruindo irreversivelmente os pixels das imagens
         sob as caixas tarjadas (PDF_REDACT_IMAGE_PIXELS), preservando o restante da folha.
+        Quando `partial_cpf=True`, oculta os 3 primeiros e os 2 últimos dígitos do CPF,
+        mantendo os 6 dígitos centrais visíveis (padrão Portal da Transparência / CGU).
         """
         import math
 
@@ -832,7 +986,7 @@ class AuditNER:
             if redact_types is not None
             else set(PII_ENTITY_TYPES)
         )
-        by_page: dict[int, list[tuple[float, float, float, float]]] = {}
+        by_page: dict[int, list[tuple[NEREntity, list[tuple[float, float, float, float]]]]] = {}
         invalid_bbox_count = 0
         for ent in entities:
             ent_type_norm = str(getattr(ent, "entity_type", "")).strip().upper()
@@ -846,7 +1000,7 @@ class AuditNER:
                     and box[3] > box[1]
                 ]
                 if valid_boxes:
-                    by_page.setdefault(ent.page_number, []).extend(valid_boxes)
+                    by_page.setdefault(ent.page_number, []).append((ent, valid_boxes))
                 else:
                     invalid_bbox_count += 1
 
@@ -864,23 +1018,51 @@ class AuditNER:
 
         try:
             with PDFStructuralEngine.open_document_as_pdf(input_path) as doc:
-                # Remove anotações pré-existentes e metadados que possam conter PII residual
+                # Remove anotações, widgets de formulário AcroForm e arquivos embutidos que possam conter PII residual
                 for pg in doc:
                     for annot in list(pg.annots() or []):
                         try:
                             pg.delete_annot(annot)
                         except Exception:
                             pass
-                for p_num, page_boxes in by_page.items():
+                    for widget in list(pg.widgets() or []):
+                        try:
+                            pg.delete_widget(widget)
+                        except Exception:
+                            pass
+                try:
+                    for emb_name in list(doc.embfile_names() or []):
+                        try:
+                            doc.embfile_del(emb_name)
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+
+                from src.core.memory_governor import MemoryGovernor
+                processed_pages = 0
+                for p_num, page_entries in by_page.items():
                     idx = p_num - 1
                     if 0 <= idx < len(doc):
                         page = doc[idx]
-                        for box in page_boxes:
-                            page.add_redact_annot(fitz.Rect(box), fill=(0, 0, 0))
+                        for ent, valid_boxes in page_entries:
+                            ent_type_norm = str(getattr(ent, "entity_type", "")).strip().upper()
+                            # Em CPF quebrado em múltiplas linhas (len > 1), falha fechado tarjando todas as caixas
+                            can_partial = partial_cpf and ent_type_norm == "CPF" and len(valid_boxes) == 1
+                            for box in valid_boxes:
+                                if can_partial:
+                                    sub_boxes = cls._compute_cpf_partial_redaction_boxes(page, ent, box)
+                                    for sub_box in sub_boxes:
+                                        page.add_redact_annot(fitz.Rect(sub_box), fill=(0, 0, 0))
+                                else:
+                                    page.add_redact_annot(fitz.Rect(box), fill=(0, 0, 0))
                         page.apply_redactions(
                             images=fitz.PDF_REDACT_IMAGE_PIXELS,
                             graphics=fitz.PDF_REDACT_LINE_ART_NONE,
                         )
+                        processed_pages += 1
+                        if processed_pages % 25 == 0:
+                            MemoryGovernor.check_and_reclaim()
                 try:
                     doc.set_metadata({})
                 except Exception:
@@ -904,6 +1086,12 @@ class AuditNER:
                 except OSError:
                     pass
             raise
+        finally:
+            try:
+                from src.core.memory_governor import MemoryGovernor
+                MemoryGovernor.enforce_clean_cycle()
+            except Exception:
+                pass
         logger.info(f"Tarjamento LGPD aplicado em {len(by_page)} folha(s): {out_file}")
         return str(out_file)
 
@@ -949,11 +1137,14 @@ class AuditNER:
                 ent_type_norm = ent_type.upper()
                 is_pii = ent_type_norm in PII_ENTITY_TYPES
                 lgpd_val = mask_pii_value(ent_type_norm, ent.normalized_value) if is_pii else ent.normalized_value
-                found_val = (
-                    ent.raw_value
-                    if (include_raw_pii or not is_pii)
-                    else mask_pii_value(ent_type_norm, ent.raw_value)
-                )
+                if ent_type_norm == "TARJA_MANUAL" and not ent.raw_value:
+                    found_val = "Região tarjada manualmente"
+                else:
+                    found_val = (
+                        ent.raw_value
+                        if (include_raw_pii or not is_pii)
+                        else mask_pii_value(ent_type_norm, ent.raw_value)
+                    )
                 mod11_txt = (
                     "Válido" if ent.is_valid_mod11 else "Dígito Inválido / Simulado"
                 ) if ent_type_norm in ("CPF", "CNPJ") else "N/A"
@@ -979,7 +1170,8 @@ class AuditNER:
             with open(tmp_file, "r+b") as _f:
                 os.fsync(_f.fileno())
             wb.close()
-            os.replace(str(tmp_file), str(out_file))
+            from src.utils.atomic_io import replace_file_atomic
+            replace_file_atomic(tmp_file, out_file)
         except Exception:
             try:
                 wb.close()

@@ -45,6 +45,22 @@ logger = logging.getLogger("AuditPDF.APIProvider")
 MAX_RESPONSE_BYTES = 10 * 1024 * 1024   # 10 MB para payloads JSON de resposta
 MAX_ERROR_BODY_BYTES = 256 * 1024       # 256 KB para corpos de erro HTTP
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_BLOCKED_METADATA_HOSTS = frozenset({
+    "metadata.google.internal",
+    "metadata.goog",
+    "metadata",
+    "instance-data",
+    "169.254.169.254",
+})
+_SENSITIVE_REDIRECT_HEADERS = frozenset({
+    "authorization",
+    "x-api-key",
+    "x-goog-api-key",
+    "api-key",
+    "cookie",
+    "proxy-authorization",
+})
+_NUMERIC_OR_SHORT_IPV4_RE = re.compile(r"^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$", re.IGNORECASE)
 
 DEFAULT_ENDPOINTS = {
     "gemini": "https://generativelanguage.googleapis.com",
@@ -166,11 +182,26 @@ def sanitize_error_message(msg: str, secret: str = "") -> str:
     return sanitized
 
 
-def validate_external_url(url: str) -> str:
+def _validate_resolved_ip(ip_obj: ipaddress._BaseAddress, host: str) -> None:
+    """Valida um endereço IP resolvido contra regras anti-SSRF (bloqueia privados, CGNAT, link-local/IMDS, etc.)."""
+    if getattr(ip_obj, "ipv4_mapped", None) is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    if ip_obj.is_link_local or ip_obj.is_unspecified or ip_obj.is_multicast or ip_obj.is_reserved:
+        raise ValueError(f"Endereço IP não permitido para API externa: '{host}'.")
+    if ip_obj.is_loopback:
+        if host not in _LOOPBACK_HOSTS:
+            raise ValueError(f"Endereço loopback não autorizado: '{host}'.")
+        return
+    if ip_obj.is_private or not ip_obj.is_global:
+        raise ValueError(f"Endereço IP privado ou não-público não permitido para API externa: '{host}'.")
+
+
+def validate_external_url(url: str, *, resolve_dns: bool = False) -> str:
     """
     Valida o esquema e o host da URL antes de qualquer abertura de socket.
     - Bloqueia esquemas locais/inseguros (file://, ftp://, data://, etc.).
-    - Bloqueia credenciais embutidas (userinfo) e IPs link-local/IMDS/privados não-loopback.
+    - Bloqueia credenciais embutidas (userinfo), zone IDs IPv6, IPs numéricos/abreviados e hosts de metadados.
+    - Bloqueia IPs link-local/IMDS/privados/CGNAT (100.64.0.0/10) e valida DNS quando `resolve_dns=True`.
     - Exige HTTPS para qualquer host remoto; permite HTTP apenas para loopback local.
     """
     raw = (url or "").strip()
@@ -178,7 +209,7 @@ def validate_external_url(url: str) -> str:
         raise ValueError("URL da API externa não pode ser vazia.")
     parsed = urlparse(raw)
     scheme = (parsed.scheme or "").lower()
-    host = (parsed.hostname or "").lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
     if scheme not in ("https", "http"):
         raise ValueError(
             f"Esquema de URL não permitido ('{scheme or 'vazio'}'). Use apenas 'https://' (ou 'http://' em localhost)."
@@ -187,21 +218,39 @@ def validate_external_url(url: str) -> str:
         raise ValueError("URL da API externa não pode conter credenciais (userinfo).")
     if not parsed.netloc or not host:
         raise ValueError(f"URL da API externa inválida (host ausente): {mask_url(raw)}")
+    if "%" in host or "%" in parsed.netloc:
+        raise ValueError(f"Host com identificador de zona/escape inválido não permitido: '{host}'.")
+    if host in _BLOCKED_METADATA_HOSTS or host.endswith((".internal", ".local")):
+        raise ValueError(f"Host interno ou de metadados não permitido para API externa: '{host}'.")
 
+    clean_host = host.strip("[]")
     try:
-        ip = ipaddress.ip_address(host.strip("[]"))
+        ip = ipaddress.ip_address(clean_host)
     except ValueError:
         ip = None
 
+    if ip is None and _NUMERIC_OR_SHORT_IPV4_RE.match(clean_host):
+        try:
+            packed = socket.inet_aton(clean_host)
+            ip = ipaddress.IPv4Address(packed)
+        except OSError as exc_ip:
+            raise ValueError(f"Formato numérico de endereço IP inválido/não permitido: '{host}'.") from exc_ip
+
     if ip is not None:
-        if getattr(ip, "ipv4_mapped", None) is not None:
-            ip = ip.ipv4_mapped
-        if ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
-            raise ValueError(f"Endereço IP não permitido para API externa: '{host}'.")
-        if ip.is_private and not ip.is_loopback:
-            raise ValueError(f"Endereço IP privado não permitido para API externa: '{host}'.")
-        if ip.is_loopback and host not in _LOOPBACK_HOSTS:
-            raise ValueError(f"Endereço loopback não autorizado: '{host}'.")
+        _validate_resolved_ip(ip, host)
+    elif resolve_dns and host not in _LOOPBACK_HOSTS:
+        port = parsed.port or (443 if scheme == "https" else 80)
+        try:
+            addr_infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError:
+            addr_infos = []
+        for _fam, _type, _proto, _canon, sockaddr in addr_infos:
+            resolved_ip_str = str(sockaddr[0]).split("%", 1)[0]
+            try:
+                resolved_ip = ipaddress.ip_address(resolved_ip_str)
+            except ValueError:
+                continue
+            _validate_resolved_ip(resolved_ip, host)
 
     if scheme == "http" and host not in _LOOPBACK_HOSTS:
         raise ValueError(
@@ -214,12 +263,31 @@ _ORIG_URLOPEN = urllib.request.urlopen
 
 
 class _ValidatedRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Revalida qualquer destino de redirecionamento HTTP (anti-SSRF / offline lock)."""
+    """Revalida redirecionamentos HTTP (anti-SSRF, bloqueio de downgrade e remoção de credenciais cross-origin)."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         _enforce_offline_lock()
-        validate_external_url(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        validate_external_url(newurl, resolve_dns=True)
+        orig_parsed = urlparse(req.full_url)
+        new_parsed = urlparse(newurl)
+        orig_scheme = (orig_parsed.scheme or "").lower()
+        new_scheme = (new_parsed.scheme or "").lower()
+        if orig_scheme == "https" and new_scheme != "https":
+            raise ValueError("Redirecionamento com downgrade HTTPS -> HTTP bloqueado por segurança.")
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None:
+            same_origin = (
+                orig_scheme == new_scheme
+                and (orig_parsed.netloc or "").lower() == (new_parsed.netloc or "").lower()
+            )
+            if not same_origin:
+                for hdr_name in list(new_req.headers.keys()):
+                    if hdr_name.lower() in _SENSITIVE_REDIRECT_HEADERS:
+                        del new_req.headers[hdr_name]
+                for hdr_name in list(new_req.unredirected_hdrs.keys()):
+                    if hdr_name.lower() in _SENSITIVE_REDIRECT_HEADERS:
+                        del new_req.unredirected_hdrs[hdr_name]
+        return new_req
 
 
 _SAFE_HTTP_OPENER = urllib.request.build_opener(_ValidatedRedirectHandler())
@@ -357,7 +425,7 @@ class ExternalAPIProvider(BaseAIProvider):
 
     @property
     def provider_name(self) -> str:
-        return f"API Externa [{self.provider_type.upper()}] ({self.model} @ {self.base_url})"
+        return f"API Externa [{self.provider_type.upper()}] ({self.model} @ {mask_url(self.base_url)})"
 
     def _models_endpoint_and_headers(self) -> tuple[str, dict[str, str]]:
         """Monta endpoint GET /models e cabeçalhos conforme o provedor configurado."""
@@ -505,10 +573,11 @@ class ExternalAPIProvider(BaseAIProvider):
         return filtered[0]
 
     def _open_url(self, req: urllib.request.Request, timeout: float):
-        """Fronteira única de saída HTTP: valida trava offline e esquema/host antes de abrir socket."""
+        """Fronteira única de saída HTTP: valida trava offline e esquema/host/DNS antes de abrir socket."""
         _enforce_offline_lock()
-        validate_external_url(req.full_url)
-        if urllib.request.urlopen is not _ORIG_URLOPEN:
+        use_real_socket = urllib.request.urlopen is _ORIG_URLOPEN
+        validate_external_url(req.full_url, resolve_dns=use_real_socket)
+        if not use_real_socket:
             return urllib.request.urlopen(req, timeout=timeout)
         return _SAFE_HTTP_OPENER.open(req, timeout=timeout)
 
@@ -523,8 +592,9 @@ class ExternalAPIProvider(BaseAIProvider):
         page_token: Optional[str] = None
         try:
             for _page in range(5):
+                sep = "&" if "?" in base_endpoint else "?"
                 endpoint = (
-                    f"{base_endpoint}?pageToken={quote(page_token, safe='')}"
+                    f"{base_endpoint}{sep}pageToken={quote(page_token, safe='')}"
                     if page_token
                     else base_endpoint
                 )
@@ -551,6 +621,9 @@ class ExternalAPIProvider(BaseAIProvider):
                 with self._lock:
                     self.detected_models = list(collected)
             return collected
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc_parse:
+            logger.warning(f"Resposta inválida ao listar modelos em {mask_url(base_endpoint)}: {sanitize_error_message(str(exc_parse), self.api_key)}")
+            return []
         except (PermissionError, ValueError):
             raise
         except Exception as exc:
@@ -1063,16 +1136,25 @@ class ExternalAPIProvider(BaseAIProvider):
         }
 
         resp_data = self._send_request_with_retries(endpoint, headers, payload)
-        feedback = resp_data.get("promptFeedback") or {}
-        if feedback.get("blockReason"):
+        if not isinstance(resp_data, dict):
+            return ""
+        feedback = resp_data.get("promptFeedback")
+        if isinstance(feedback, dict) and feedback.get("blockReason"):
             raise RuntimeError(f"Conteúdo bloqueado pelo provedor Gemini: {feedback.get('blockReason')}")
-        candidates = resp_data.get("candidates", [])
-        if candidates:
+        candidates = resp_data.get("candidates") or []
+        if isinstance(candidates, list) and candidates and isinstance(candidates[0], dict):
             finish_reason = str(candidates[0].get("finishReason") or "").upper()
             if finish_reason in ("SAFETY", "RECITATION", "PROHIBITED_CONTENT"):
                 raise RuntimeError(f"Resposta bloqueada pelo filtro Gemini ({finish_reason}).")
-            parts = candidates[0].get("content", {}).get("parts", [])
-            text_parts = [p.get("text", "") for p in parts if "text" in p and not p.get("thought")]
+            content_obj = candidates[0].get("content")
+            parts = content_obj.get("parts") if isinstance(content_obj, dict) else []
+            if not isinstance(parts, list):
+                parts = []
+            text_parts = [
+                str(p.get("text") or "")
+                for p in parts
+                if isinstance(p, dict) and "text" in p and p.get("text") is not None and not p.get("thought")
+            ]
             return "\n".join(text_parts).strip()
         return ""
 
@@ -1102,6 +1184,8 @@ class ExternalAPIProvider(BaseAIProvider):
         }
 
         resp_data = self._send_request_with_retries(endpoint, headers, payload)
+        if not isinstance(resp_data, dict):
+            return ""
         choices = resp_data.get("choices")
         if isinstance(choices, list) and choices:
             first_choice = choices[0]
@@ -1145,6 +1229,8 @@ class ExternalAPIProvider(BaseAIProvider):
         }
 
         resp_data = self._send_request_with_retries(endpoint, headers, payload)
+        if not isinstance(resp_data, dict):
+            return ""
         if str(resp_data.get("stop_reason") or "").lower() == "refusal":
             raise RuntimeError("Provedor Anthropic recusou a transcrição (refusal).")
         content_blocks = resp_data.get("content", [])
@@ -1183,6 +1269,19 @@ class ExternalAPIProvider(BaseAIProvider):
                 with self._open_url(req, timeout=self.timeout_seconds) as resp:
                     raw_body = _read_bounded(resp, MAX_RESPONSE_BYTES, raise_on_overflow=True).decode("utf-8")
                     return json.loads(raw_body)
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc_parse:
+                last_err = exc_parse
+                logger.warning(
+                    f"Resposta JSON truncada/inválida de {safe_endpoint} na tentativa {attempt}: "
+                    f"{sanitize_error_message(str(exc_parse), self.api_key)}"
+                )
+                if attempt < self.max_retries:
+                    time.sleep(min(2.0 * attempt, 5.0))
+                    continue
+                raise RuntimeError(
+                    f"Resposta inválida da API externa após {self.max_retries} tentativas: "
+                    f"{sanitize_error_message(str(exc_parse), self.api_key)}"
+                ) from exc_parse
             except (PermissionError, ValueError):
                 raise
             except urllib.error.HTTPError as he:

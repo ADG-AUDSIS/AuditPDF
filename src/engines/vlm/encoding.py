@@ -28,7 +28,7 @@ import math
 from typing import Union
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 
 def encode_image_to_data_uri(
@@ -49,7 +49,9 @@ def encode_image_to_data_uri(
     if not math.isfinite(float(max_megapixels)) or float(max_megapixels) <= 0.0:
         raise ValueError(f"max_megapixels inválido: {max_megapixels}")
 
-    Image.MAX_IMAGE_PIXELS = 50_000_000
+    max_input_pixels = 50_000_000
+    if Image.MAX_IMAGE_PIXELS is None or Image.MAX_IMAGE_PIXELS > max_input_pixels:
+        Image.MAX_IMAGE_PIXELS = max_input_pixels
 
     def _to_rgb_white_bg(im: Image.Image) -> Image.Image:
         if im.mode in ("RGBA", "LA", "PA") or (
@@ -64,15 +66,17 @@ def encode_image_to_data_uri(
     if isinstance(image_input, bytes):
         if not image_input:
             raise ValueError("Imagem em bytes vazia.")
-        pil_img = Image.open(io.BytesIO(image_input))
-        w_chk, h_chk = pil_img.size
-        if (w_chk * h_chk) > 50_000_000:
-            raise ValueError(f"Imagem excede limite seguro de 50 MPx: {w_chk}x{h_chk}")
-        pil_img.load()
-        pil_img = _to_rgb_white_bg(pil_img)
+        with Image.open(io.BytesIO(image_input)) as opened:
+            w_chk, h_chk = opened.size
+            if (w_chk * h_chk) > max_input_pixels:
+                raise ValueError(f"Imagem excede limite seguro de 50 MPx: {w_chk}x{h_chk}")
+            opened.load()
+            pil_img = _to_rgb_white_bg(ImageOps.exif_transpose(opened))
     elif isinstance(image_input, np.ndarray):
         if image_input.size == 0:
             raise ValueError("Matriz de imagem vazia.")
+        if image_input.ndim < 2 or (int(image_input.shape[0]) * int(image_input.shape[1])) > max_input_pixels:
+            raise ValueError(f"Matriz de imagem excede limite seguro de 50 MPx ou dimensão inválida: {image_input.shape}")
         arr = image_input
         if arr.dtype != np.uint8:
             arr = np.clip(arr, 0, 255).astype(np.uint8)
@@ -85,6 +89,9 @@ def encode_image_to_data_uri(
         else:
             raise ValueError(f"Dimensão de matriz de imagem não suportada: {image_input.shape}")
     elif isinstance(image_input, Image.Image):
+        w_chk, h_chk = image_input.size
+        if (w_chk * h_chk) > max_input_pixels:
+            raise ValueError(f"Imagem PIL excede limite seguro de 50 MPx: {w_chk}x{h_chk}")
         pil_img = _to_rgb_white_bg(image_input)
     else:
         raise TypeError(f"Tipo de entrada não suportado para imagem: {type(image_input)}")

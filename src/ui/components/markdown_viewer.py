@@ -35,13 +35,11 @@ from PySide6.QtWidgets import QApplication, QFrame, QTextBrowser, QVBoxLayout, Q
 
 
 class _OfflineMarkdownBrowser(QTextBrowser):
-    """QTextBrowser isolado que bloqueia o carregamento de qualquer recurso externo remoto."""
+    """QTextBrowser isolado que bloqueia o carregamento de qualquer recurso externo ou local (HTTP/file/UNC)."""
 
     def loadResource(self, resource_type: int, name: QUrl):  # type: ignore[override]
-        scheme = (name.scheme() or "").lower()
-        if scheme in ("http", "https", "ftp", "ws", "wss"):
-            return None
-        return super().loadResource(resource_type, name)
+        # Fail-closed: bloqueia 100% de recursos remotos, file:// e caminhos UNC (evita vazamento SMB/NTLM)
+        return None
 
 
 class MarkdownDocumentViewer(QFrame):

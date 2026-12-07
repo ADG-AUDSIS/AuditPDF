@@ -103,12 +103,17 @@ class PDFStructuralEngine:
 
         pdf_doc = fitz.open()
         max_frames = 500
+        max_cumulative_pixels = MAX_RENDER_PIXELS * 40  # ~1 GPx acumulado
+        cumulative_pixels = 0
         try:
             with Image.open(file_path) as img:
                 for idx, frame in enumerate(ImageSequence.Iterator(img)):
                     if idx >= max_frames:
                         logger.warning(f"Imagem multipágina excedeu {max_frames} quadros; truncando leitura.")
                         break
+                    fw, fh = frame.size
+                    if (fw * fh) > 50_000_000:
+                        raise ValueError(f"Quadro {idx + 1} excede limite seguro de 50 MPx: {fw}x{fh}")
                     frame_copy = frame.copy()
                     frame_norm = ImageOps.exif_transpose(frame_copy)
 
@@ -134,6 +139,13 @@ class PDFStructuralEngine:
                             f"redimensionando para {new_w}x{new_h}."
                         )
                         rgb_img = rgb_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
+                        total_pixels = rgb_img.width * rgb_img.height
+
+                    cumulative_pixels += total_pixels
+                    if cumulative_pixels > max_cumulative_pixels:
+                        raise ValueError(
+                            f"Imagem multipágina excedeu orçamento acumulado de memória ({max_cumulative_pixels:,} px)."
+                        )
 
                     dpi_info = frame.info.get("dpi")
                     dpi_x, dpi_y = 96.0, 96.0
@@ -158,6 +170,9 @@ class PDFStructuralEngine:
                     rgb_img.save(buf, format="PNG")
                     page = pdf_doc.new_page(width=w_pt, height=h_pt)
                     page.insert_image(page.rect, stream=buf.getvalue())
+                    if (idx + 1) % 20 == 0:
+                        from src.core.memory_governor import MemoryGovernor
+                        MemoryGovernor.check_and_reclaim()
 
             if len(pdf_doc) == 0:
                 raise ValueError(f"Imagem sem quadros válidos: {file_path}")
@@ -189,6 +204,7 @@ class PDFStructuralEngine:
 
         with Image.open(file_path) as img:
             img_w, img_h = img.size
+            n_frames = int(getattr(img, "n_frames", 1) or 1)
             exif = img.getexif()
             orientation = exif.get(274, 1) if exif else 1
             is_webp = (
@@ -197,7 +213,8 @@ class PDFStructuralEngine:
             )
 
         oversized_px = (img_w * img_h) > MAX_RENDER_PIXELS
-        if is_webp or orientation != 1 or oversized_px:
+        # Imagens multipágina (TIFF/GIF/WebP) passam sempre pelo Pillow com limite de frames e pixels
+        if is_webp or orientation != 1 or oversized_px or n_frames > 1:
             pdf_bytes = cls._build_pdf_bytes_with_pillow(file_path)
         else:
             try:
@@ -255,7 +272,12 @@ class PDFStructuralEngine:
             if effective_pwd is None:
                 with cls._SESSION_PASSWORDS_LOCK:
                     effective_pwd = cls._SESSION_PASSWORDS.get(cls._normalize_path_key(file_path))
-            if not effective_pwd or doc.authenticate(effective_pwd) <= 0:
+            try:
+                auth_ok = bool(effective_pwd) and doc.authenticate(effective_pwd) > 0
+            except Exception:
+                doc.close()
+                raise
+            if not auth_ok:
                 doc.close()
                 raise PermissionError("Documento protegido por senha.")
         return doc
@@ -370,10 +392,10 @@ class PDFStructuralEngine:
         if status == PdfAccessStatus.EMPTY_DOCUMENT:
             raise ValueError("Documento PDF está vazio (0 páginas).")
 
-        p = Path(file_path)
-        size_bytes = p.stat().st_size
         assert doc is not None
         try:
+            p = Path(file_path)
+            size_bytes = p.stat().st_size
             return {
                 "file_name": p.name,
                 "file_path": str(p),
