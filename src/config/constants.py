@@ -104,6 +104,7 @@ KNOWN_GPU_BACKENDS = ("vulkan", "cuda", "rocm", "metal", "sycl", "opencl")
 ROUTER_BLOCK_CONF = 80.0         # Limiar de confiança média do bloco abaixo do qual o bloco é enviado ao VLM
 ROUTER_LOW_WORD_CONF = 60.0      # Limiar de confiança individual de palavra considerada incerta
 ROUTER_LOW_WORD_RATIO = 0.15     # Proporção máxima de palavras incertas antes de enviar o bloco ao VLM
+ROUTER_NUMERIC_WORD_CONF = 80.0  # Limiar individual mínimo para tokens numéricos/monetários longos (>= 4 dígitos)
 
 # --- Diretórios de Persistência e Execução Local (RNF01 / RNF04) ---
 def resolve_platform_user_dirs(

@@ -84,12 +84,15 @@ class MemoryGovernor:
     @classmethod
     def get_reserved_model_mb(cls) -> float:
         """Retorna o total de memória em MB reservado para o modelo VLM."""
-        return cls._reserved_model_mb
+        with cls._lock:
+            return cls._reserved_model_mb
 
     @classmethod
     def get_pipeline_rss_mb(cls) -> float:
         """Retorna o consumo RSS líquido do pipeline (descontando o modelo VLM reservado)."""
-        return max(0.0, round(cls.get_current_rss_mb() - cls._reserved_model_mb, 1))
+        with cls._lock:
+            reserved = cls._reserved_model_mb
+        return max(0.0, round(cls.get_current_rss_mb() - reserved, 1))
 
     @staticmethod
     def get_system_total_ram_mb() -> float:
@@ -151,17 +154,20 @@ class MemoryGovernor:
             reserved = cls._reserved_model_mb
             pipeline_mb = max(0.0, round(total_rss - reserved, 1))
             cooldown_elapsed = (now - cls._last_reclaim_ts) >= cls._RECLAIM_COOLDOWN_SEC
-            should_reclaim = pipeline_mb > RAM_HARD_LIMIT_MB or (
-                pipeline_mb > RAM_SOFT_LIMIT_MB and cooldown_elapsed
-            )
+            should_reclaim = pipeline_mb > RAM_SOFT_LIMIT_MB and cooldown_elapsed
             if should_reclaim:
                 cls._last_reclaim_ts = now
 
         if should_reclaim:
             logger.info(
                 f"Buffers do pipeline atingiram {pipeline_mb} MB (soft limit: {RAM_SOFT_LIMIT_MB} MB). "
-                "Executando store_shrink e gc.collect()..."
+                "Executando limpeza de cache de imagens, store_shrink e gc.collect()..."
             )
+            try:
+                from src.engines.pdf_structural import PDFStructuralEngine
+                PDFStructuralEngine.clear_image_cache()
+            except Exception:
+                pass
             _shrink_mupdf_store()
             gc.collect()
             total_rss = cls.get_current_rss_mb()

@@ -106,11 +106,10 @@ class SingleInstanceGuard:
                 self._notify_running_instance()
                 return False
             logger.error(
-                "Erro ao adquirir arquivo de lock '%s' (código=%s); operando sem trava exclusiva.",
+                "Erro ao adquirir arquivo de lock '%s' (código=%s); operando sem trava exclusiva e sem derrubar servidor IPC ativo.",
                 self.lock_file_path,
                 lock_err,
             )
-            self._start_ipc_server()
             return True
 
         # Lock adquirido com sucesso: configura servidor IPC local
@@ -172,8 +171,8 @@ class SingleInstanceGuard:
         self.server = QLocalServer()
         try:
             self.server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
-        except Exception:
-            pass
+        except Exception as exc_opt:
+            logger.warning(f"Não foi possível restringir socket IPC ao usuário atual: {exc_opt}")
         # Remove resquício de servidor órfão de execuções anteriores
         QLocalServer.removeServer(self.server_name)
         if self.server.listen(self.server_name):
@@ -200,6 +199,7 @@ class SingleInstanceGuard:
         client_socket.setParent(self.server)
         buffer = bytearray()
         is_done = False
+        oversized = False
         idle_timer = QTimer(client_socket)
         idle_timer.setSingleShot(True)
 
@@ -209,14 +209,12 @@ class SingleInstanceGuard:
                 return
             is_done = True
             idle_timer.stop()
-            msg = buffer.decode("utf-8", errors="replace").strip()
-            if msg:
-                logger.info(f"Mensagem recebida de outra instância via IPC: {msg}")
-                if self.on_message_callback:
-                    try:
-                        self.on_message_callback(msg)
-                    except Exception as e:
-                        logger.exception(f"Erro no callback de IPC da instância única: {e}")
+            msg = ""
+            if not oversized:
+                raw_line = bytes(buffer).split(b"\n", 1)[0]
+                msg = raw_line.decode("utf-8", errors="replace").strip()
+            else:
+                logger.warning("Payload IPC acima de %d bytes descartado por segurança.", MAX_IPC_PAYLOAD_BYTES)
             try:
                 client_socket.readyRead.disconnect()
             except Exception:
@@ -225,24 +223,38 @@ class SingleInstanceGuard:
                 client_socket.disconnected.disconnect()
             except Exception:
                 pass
+            try:
+                client_socket.disconnectFromServer()
+            except Exception:
+                pass
             client_socket.deleteLater()
+            if msg:
+                logger.info(f"Mensagem recebida de outra instância via IPC: {msg}")
+                if self.on_message_callback:
+                    try:
+                        self.on_message_callback(msg)
+                    except Exception as e:
+                        logger.exception(f"Erro no callback de IPC da instância única: {e}")
 
         def _read_data():
+            nonlocal oversized
             if is_done:
                 return
             try:
-                if client_socket.bytesAvailable() > 0:
-                    chunk = bytes(client_socket.readAll())
+                # Lê até MAX_IPC_PAYLOAD_BYTES + 1 para detectar estouro sem alocar memória ilimitada
+                remaining = (MAX_IPC_PAYLOAD_BYTES + 1) - len(buffer)
+                if remaining > 0 and client_socket.bytesAvailable() > 0:
+                    chunk = bytes(client_socket.read(remaining))
                     if chunk:
-                        remaining = MAX_IPC_PAYLOAD_BYTES - len(buffer)
-                        if remaining > 0:
-                            buffer.extend(chunk[:remaining])
+                        buffer.extend(chunk)
+                if len(buffer) > MAX_IPC_PAYLOAD_BYTES and b"\n" not in buffer[:MAX_IPC_PAYLOAD_BYTES]:
+                    oversized = True
             except Exception:
                 pass
 
         def _on_ready_read():
             _read_data()
-            if b"\n" in buffer or len(buffer) >= MAX_IPC_PAYLOAD_BYTES:
+            if oversized or b"\n" in buffer or len(buffer) >= MAX_IPC_PAYLOAD_BYTES:
                 _cleanup()
 
         def _on_disconnected():
@@ -258,11 +270,14 @@ class SingleInstanceGuard:
             _on_ready_read()
 
     def _extract_payload_from_argv(self) -> str:
-        """Identifica argumento de arquivo passado na linha de comando ou retorna 'ACTIVATE'."""
+        """Identifica argumento de arquivo suportado passado na linha de comando ou retorna 'ACTIVATE'."""
+        from src.config.constants import is_image_file
+
+        supported_exts = (".pdf", ".md", ".markdown")
         for arg in sys.argv[1:]:
             if not arg.startswith("-"):
                 cand = Path(arg)
-                if cand.is_file():
+                if cand.is_file() and (cand.suffix.lower() in supported_exts or is_image_file(cand)):
                     raw = str(cand.resolve())
                     return raw.replace("\r", "").replace("\n", "")
                 if arg.lower().endswith(".pdf"):

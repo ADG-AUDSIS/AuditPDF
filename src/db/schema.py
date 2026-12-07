@@ -116,7 +116,6 @@ END;
 
 -- Índices de Alta Performance (SAD 8.3)
 CREATE INDEX IF NOT EXISTS idx_pages_session_id ON pages(session_id);
-CREATE INDEX IF NOT EXISTS idx_pages_number ON pages(session_id, page_number);
 CREATE INDEX IF NOT EXISTS idx_jobs_session ON jobs(session_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
 CREATE INDEX IF NOT EXISTS idx_ner_page_id ON ner_entities(page_id);
@@ -160,8 +159,9 @@ def apply_schema_and_migrations(conn: sqlite3.Connection) -> None:
 
 
 def initialize_database() -> None:
-    """Cria tabelas, índices e migrações de esquema fora de transação ativa."""
-    from src.db.connection import get_connection
+    """Cria tabelas, índices e migrações de esquema de forma serializada e idempotente."""
+    from src.db.connection import _ensure_schema_initialized, get_connection
     conn = get_connection()
-    apply_schema_and_migrations(conn)
+    from src.config.constants import DB_PATH
+    _ensure_schema_initialized(conn, str(DB_PATH), force=False)
     logger.info("Esquema do banco de dados AuditPDF inicializado com sucesso.")

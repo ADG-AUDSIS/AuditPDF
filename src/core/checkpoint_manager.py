@@ -70,6 +70,12 @@ class CheckpointManager:
             job_dir = cls.get_job_dir(input_hash)
             state_file = job_dir / "state.json"
 
+            safe_options = {
+                k: v
+                for k, v in (options or {}).items()
+                if not any(s in str(k).lower() for s in ("api_key", "password", "token", "secret"))
+            }
+
             data = {
                 "version": "2.0",
                 "tool": tool,
@@ -82,7 +88,7 @@ class CheckpointManager:
                 "markdown_pages": list(markdown_pages) if markdown_pages is not None else [],
                 "last_completed_page": max(completed_pages) if completed_pages else 0,
                 "partial_pdf_path": str(partial_pdf_path),
-                "options": options or {},
+                "options": safe_options,
                 "updated_at_utc": datetime.now(UTC).isoformat(),
             }
 
@@ -137,9 +143,15 @@ class CheckpointManager:
 
             completed = data.get("completed_pages")
             total = data.get("total_pages", 0)
-            if not isinstance(completed, list) or not isinstance(total, int):
+            if (
+                not isinstance(completed, list)
+                or isinstance(total, bool)
+                or not isinstance(total, int)
+                or total <= 0
+                or not all(isinstance(p, int) and not isinstance(p, bool) and p > 0 for p in completed)
+            ):
                 return None
-            if not completed or (total > 0 and len(completed) >= total):
+            if not completed or len(completed) >= total:
                 return None
 
             return data

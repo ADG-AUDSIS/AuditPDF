@@ -110,6 +110,7 @@ def _classify_gpu_adapter(name: str) -> Optional[tuple[str, bool]]:
                     "radeon(tm) graphics" in low
                     or "amd radeon graphics" in low
                     or bool(re.search(r"\bvega\s*(?:[1-9]|1[01])\b", low))
+                    or bool(re.search(r"\bradeon\s*(?:6[168]0|7[468]0|8[689]0)m\b", low))
                     or "rx vega 8" in low
                     or "rx vega 10" in low
                     or "rx vega 11" in low
@@ -124,11 +125,13 @@ def _classify_gpu_adapter(name: str) -> Optional[tuple[str, bool]]:
 
 def _probe_nvidia_smi() -> list[dict[str, Any]]:
     """Consulta GPUs NVIDIA via nvidia-smi sem realizar conexões de rede."""
-    nvidia_smi = shutil.which("nvidia-smi")
-    if not nvidia_smi and sys.platform == "win32":
-        fallback = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "nvidia-smi.exe"
-        if fallback.is_file():
-            nvidia_smi = str(fallback)
+    nvidia_smi = None
+    if sys.platform == "win32":
+        sys32_cand = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "nvidia-smi.exe"
+        if sys32_cand.is_file():
+            nvidia_smi = str(sys32_cand)
+    if not nvidia_smi:
+        nvidia_smi = shutil.which("nvidia-smi")
     if not nvidia_smi:
         return []
 
@@ -183,19 +186,25 @@ def _probe_windows_video_controllers() -> list[dict[str, Any]]:
     """Lista adaptadores gráficos locais no Windows via CIM (PowerShell) como fallback multi-vendor."""
     if sys.platform != "win32":
         return []
-    ps_exe = shutil.which("powershell") or shutil.which("pwsh")
+    sysroot = Path(os.environ.get("SYSTEMROOT", r"C:\Windows"))
+    sys_ps = sysroot / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    ps_exe = str(sys_ps) if sys_ps.is_file() else (shutil.which("powershell") or shutil.which("pwsh"))
     if not ps_exe:
         return []
     try:
         cmd = (
             "$regMap = @{}; "
-            "Get-ItemProperty 'HKLM:\\SYSTEM\\ControlSet001\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\00*' -ErrorAction SilentlyContinue | "
+            "Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\00*' -ErrorAction SilentlyContinue | "
             "ForEach-Object { "
             "$qw = $_.'HardwareInformation.qwMemorySize'; "
+            "$val = 0.0; "
+            "if ($qw -is [byte[]] -and $qw.Length -ge 8) { $val = [double][BitConverter]::ToUInt64($qw, 0) } "
+            "elseif ($qw -is [byte[]] -and $qw.Length -ge 4) { $val = [double][BitConverter]::ToUInt32($qw, 0) } "
+            "elseif ($qw) { try { $val = [double]$qw } catch { $val = 0.0 } }; "
             "$desc = if ($_.'DriverDesc') { $_.'DriverDesc' } else { $_.'HardwareInformation.AdapterString' }; "
-            "if ($desc -and $qw -and [double]$qw -gt 0) { "
+            "if ($desc -and $val -gt 0) { "
             "$k = ([string]$desc).Trim().ToLowerInvariant(); "
-            "if (-not $regMap.ContainsKey($k) -or [double]$qw -gt [double]$regMap[$k]) { $regMap[$k] = [double]$qw } "
+            "if (-not $regMap.ContainsKey($k) -or $val -gt [double]$regMap[$k]) { $regMap[$k] = $val } "
             "} "
             "}; "
             "Get-CimInstance Win32_VideoController | "

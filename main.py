@@ -109,7 +109,6 @@ def excepthook(exc_type, exc_value, exc_traceback):
 def main():
     sys.excepthook = excepthook
     ensure_app_dirs()
-    configure_tesseract_runtime()
 
     if sys.platform == "win32":
         try:
@@ -123,17 +122,20 @@ def main():
     app.setApplicationVersion(APP_VERSION)
 
     window: Optional[MainWindow] = None
+    pending_ipc_messages: list[str] = []
 
     def handle_instance_message(message: str) -> None:
-        """Callback acionado quando outra instância tenta ser aberta."""
-        if window is not None:
-            window.showNormal()
-            window.activateWindow()
-            window.raise_()
-            if message and message != "ACTIVATE":
-                p = Path(message)
-                if _is_supported_open_file(p):
-                    window.load_pdf_file(str(p.resolve()))
+        """Callback acionado quando outra instância tenta ser aberta (enfileira se a janela ainda não existir)."""
+        if window is None:
+            pending_ipc_messages.append(message)
+            return
+        window.showNormal()
+        window.activateWindow()
+        window.raise_()
+        if message and message != "ACTIVATE":
+            p = Path(message)
+            if _is_supported_open_file(p):
+                window.load_pdf_file(str(p.resolve()))
 
     guard = SingleInstanceGuard()
     if not guard.try_acquire(handle_instance_message):
@@ -141,6 +143,7 @@ def main():
 
     configure_logging()
     app.aboutToQuit.connect(guard.release)
+    configure_tesseract_runtime()
 
     logger.info(f"Iniciando {APP_NAME} v{APP_VERSION}...")
 
@@ -158,6 +161,7 @@ def main():
             )
         except Exception:
             pass
+        guard.release()
         sys.exit(1)
 
     # 1. Carrega fontes corporativas da CGM (Barlow Semi Condensed e Hepta Slab)
@@ -175,6 +179,10 @@ def main():
     window = MainWindow()
     window.setWindowIcon(app_icon)
     window.show()
+
+    # Drena eventuais mensagens IPC recebidas durante o cold start
+    while pending_ipc_messages:
+        handle_instance_message(pending_ipc_messages.pop(0))
 
     # Carrega documento suportado (PDF, imagem ou Markdown) se passado como argumento
     for arg in sys.argv[1:]:

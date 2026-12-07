@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import shutil
+import threading
 from pathlib import Path
 from typing import Any, Literal
 
@@ -30,6 +31,7 @@ from pydantic import BaseModel, Field, ValidationError
 from src.config.constants import (
     BASE_DIR,
     SETTINGS_PATH,
+    VLM_CTX,
     VLM_DEFAULT_MIN_P,
     VLM_DEFAULT_PRESENCE_PENALTY,
     VLM_DEFAULT_REPEAT_PENALTY,
@@ -44,6 +46,7 @@ from src.config.constants import (
 from src.utils.atomic_io import write_text_atomic
 
 logger = logging.getLogger("AuditPDF.Settings")
+_SETTINGS_LOCK = threading.RLock()
 
 def _safe_resolve(file_path: str) -> str:
     """Resolve caminho de arquivo sem lançar exceções em UNC ou caminhos inválidos."""
@@ -62,7 +65,11 @@ class UserSettings(BaseModel):
     
     # OCR e PDF/A
     ocr_mode: Literal["fast", "hybrid", "accurate"] = Field(default="hybrid", description="Modo de OCR: fast, hybrid ou accurate")
-    ocr_language: str = Field(default="por", description="Idioma padrão do Tesseract: por, eng, etc.")
+    ocr_language: str = Field(
+        default="por",
+        pattern=r"^[a-zA-Z0-9_+-]{2,32}$",
+        description="Idioma padrão do Tesseract: por, eng, por+eng, etc.",
+    )
     pdfa_conformance: str = Field(default="PDF/A-2b", description="Perfil de preservação digital")
     auto_deskew_default: bool = Field(default=True, description="Habilitar correção de inclinação por padrão")
     remove_blank_pages_default: bool = Field(default=False, description="Descartar páginas em branco automaticamente")
@@ -71,7 +78,7 @@ class UserSettings(BaseModel):
     selected_model_path: str = Field(default="", description="Caminho do modelo GGUF")
     vlm_acceleration: Literal["auto", "cpu", "gpu"] = Field(default="auto", description="Aceleração de hardware VLM: auto, cpu ou gpu")
     vlm_model_variant: str = Field(default="", description="Nome/variante do modelo VLM local")
-    vlm_ctx_size: int = Field(default=8192, ge=512, le=131072, description="Janela de contexto do VLM local em tokens")
+    vlm_ctx_size: int = Field(default=VLM_CTX, ge=512, le=131072, description="Janela de contexto do VLM local em tokens")
     vlm_temperature: float = Field(default=VLM_DEFAULT_TEMPERATURE, ge=0.0, le=2.0, description="Temperatura de amostragem do VLM local")
     vlm_top_p: float = Field(default=VLM_DEFAULT_TOP_P, ge=0.0, le=1.0, description="Nucleus sampling (top_p) do VLM local")
     vlm_top_k: int = Field(default=VLM_DEFAULT_TOP_K, ge=0, le=500, description="Limite top_k de tokens candidatos do VLM local")
@@ -191,11 +198,14 @@ class UserSettings(BaseModel):
             changed = True
         return changed
 
-    def save(self) -> None:
-        try:
-            write_text_atomic(SETTINGS_PATH, self.model_dump_json(indent=2), encoding="utf-8")
-        except Exception as e:
-            logger.error(f"Erro ao salvar configurações do usuário: {e}")
+    def save(self) -> bool:
+        with _SETTINGS_LOCK:
+            try:
+                write_text_atomic(SETTINGS_PATH, self.model_dump_json(indent=2), encoding="utf-8")
+                return True
+            except Exception as e:
+                logger.error(f"Erro ao salvar configurações do usuário: {e}")
+                return False
 
     @classmethod
     def load(cls) -> "UserSettings":
@@ -227,7 +237,6 @@ class UserSettings(BaseModel):
                             logger.warning(f"Campo '{k}' ignorado por valor inválido: {v!r}")
                     instance = cls(**recovered)
                     migrated = True
-                migrated = cls._apply_env_overrides(instance, set(data.keys())) or migrated
                 discovered_models = get_available_vlm_models()
                 resolved_current = (
                     resolve_model_path(instance.selected_model_path)
@@ -265,13 +274,6 @@ class UserSettings(BaseModel):
                 except Exception:
                     pass
 
-                accel_norm = (getattr(instance, "vlm_acceleration", "auto") or "auto").strip().lower()
-                if accel_norm not in ("auto", "cpu", "gpu"):
-                    accel_norm = "auto"
-                if accel_norm != instance.vlm_acceleration:
-                    instance.vlm_acceleration = accel_norm
-                    migrated = True
-
                 # Garante inicialização sempre travada em modo local (exige ativação explícita nas configurações)
                 if not instance.strict_offline_lock or instance.ai_engine_type != "local":
                     instance.strict_offline_lock = True
@@ -280,6 +282,9 @@ class UserSettings(BaseModel):
 
                 if migrated:
                     instance.save()
+
+                # Aplica overrides de ambiente/.env apenas em memória (sem gravá-los permanentemente em settings.json)
+                cls._apply_env_overrides(instance, set(data.keys()))
                 return instance
             except Exception as e:
                 logger.warning(f"Falha ao ler {SETTINGS_PATH}, recriando padrões: {e}")
@@ -289,12 +294,12 @@ class UserSettings(BaseModel):
                 except Exception:
                     pass
         instance = cls()
-        cls._apply_env_overrides(instance, set())
         discovered_models = get_available_vlm_models()
         if discovered_models:
             instance.selected_model_path = discovered_models[0][1]
             instance.vlm_model_variant = get_model_display_name(instance.selected_model_path)
         instance.save()
+        cls._apply_env_overrides(instance, set())
         return instance
 
 # Singleton global de configurações
