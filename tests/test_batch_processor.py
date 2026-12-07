@@ -158,8 +158,8 @@ def test_batch_process_auditner_exports_xlsx(tmp_path):
 
     assert "CPF" in classes
     assert "VALOR_BRL" in classes
-    # Relatório LGPD mascara PII (CPF) por padrão e preserva valores contábeis
-    assert any("123.***.***-09" in str(v) for v in values)
+    # Relatório LGPD mascara PII (CPF: ***.456.789-**) por padrão e preserva valores contábeis
+    assert any("***.456.789-**" in str(v) for v in values)
     assert not any("123.456.789-09" in str(v) for v in values)
     assert any("1.250,00" in str(v) for v in values)
 

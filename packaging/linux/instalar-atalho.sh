@@ -43,6 +43,12 @@ if [[ -f "${APP_DIR}/_internal/resources/branding/auditpdf_diamond.svg" ]]; then
     cp "${APP_DIR}/_internal/resources/branding/auditpdf_diamond.svg" "${ICON_FILE}"
 fi
 
+APP_DIR_ESCAPED_EXEC="${APP_DIR//\\/\\\\}"
+APP_DIR_ESCAPED_EXEC="${APP_DIR_ESCAPED_EXEC//\"/\\\"}"
+APP_DIR_ESCAPED_EXEC="${APP_DIR_ESCAPED_EXEC//\$/\\\$}"
+APP_DIR_ESCAPED_EXEC="${APP_DIR_ESCAPED_EXEC//\`/\\\`}"
+APP_DIR_ESCAPED_PATH="${APP_DIR//\\/\\\\}"
+
 cat > "${DESKTOP_FILE}" <<EOF
 [Desktop Entry]
 Type=Application
@@ -50,12 +56,12 @@ Version=1.0
 Name=AuditPDF
 GenericName=OCR Inteligente e Análise Documental
 Comment=OCR híbrido offline, transcrição com IA local e auditoria LGPD (CGM-Rio)
-Exec="${APP_DIR}/AuditPDF" %f
-Path=${APP_DIR}
+Exec="${APP_DIR_ESCAPED_EXEC}/AuditPDF" %f
+Path=${APP_DIR_ESCAPED_PATH}
 Icon=auditpdf
 Terminal=false
 Categories=Office;Utility;
-MimeType=application/pdf;
+MimeType=application/pdf;image/png;image/jpeg;image/tiff;image/bmp;image/webp;text/markdown;
 StartupWMClass=AuditPDF
 EOF
 

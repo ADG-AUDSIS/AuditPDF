@@ -73,7 +73,7 @@ def test_discover_vlm_models_auto_discovery(tmp_path):
 def test_model_labels_use_actual_filename_and_keep_mmproj_warning(tmp_path):
     assert get_model_pretty_label("NuExtract3-Q5_K_M.gguf", True) == "NuExtract3-Q5_K_M"
     assert get_model_pretty_label("GLM-OCR-Q8_0.gguf", True) == "GLM-OCR-Q8_0"
-    assert get_model_pretty_label("Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M.gguf", True) == "Huihui-Qwen3-VL-4B-Instruct-abliterated-Q5_K_M"
+    assert get_model_pretty_label("Custom-Qwen3.5-4B-Instruct-Q5_K_M.gguf", True) == "Custom-Qwen3.5-4B-Instruct-Q5_K_M"
     assert get_model_pretty_label("meu-modelo-custom.gguf", True) == "meu-modelo-custom"
 
     # Aviso técnico deve ser mantido quando faltar mmproj
@@ -162,7 +162,7 @@ def test_corrupted_gguf_header_rejected_and_multifamily_mmproj_disambiguation(tm
     bad_ver.write_bytes(b"GGUF\x63\x00\x00\x00" + b"\x00" * 16)  # versão 99 inválida
     assert is_valid_gguf(bad_ver) is False
 
-    model_a = tmp_path / "Qwen3-VL-4B-Q5_K_M.gguf"
+    model_a = tmp_path / "Qwen3.5-4B-Q5_K_M.gguf"
     model_b = tmp_path / "Ministral-3B-Q5_K_M.gguf"
     mmproj_b = tmp_path / "Ministral-3B-Q5_K_M-mmproj-F16.gguf"
     for f in (model_a, model_b, mmproj_b):

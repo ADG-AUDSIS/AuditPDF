@@ -9,6 +9,9 @@ on:
   pull_request:
     branches: ["main"]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Testes (${{ matrix.os }})
@@ -43,7 +46,7 @@ jobs:
           choco install tesseract --no-progress -y
           $tessData = "C:\Program Files\Tesseract-OCR\tessdata"
           New-Item -ItemType Directory -Path $tessData -Force | Out-Null
-          Invoke-WebRequest -Uri "https://github.com/tesseract-ocr/tessdata_fast/raw/main/por.traineddata" -OutFile (Join-Path $tessData "por.traineddata")
+          Invoke-WebRequest -Uri "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/por.traineddata" -OutFile (Join-Path $tessData "por.traineddata")
 
       - name: Instalar dependências Python
         run: |

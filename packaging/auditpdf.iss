@@ -153,8 +153,8 @@ begin
     False,
     False
   );
-  ModelSelectPage.Add('NuExtract3 Q5_K_M + Visão (Recomendado — ~3,6 GB)');
-  ModelSelectPage.Add('Qwen3.5-4B UD-Q4_K_XL + Visão (Alternativo — ~3,4 GB)');
+  ModelSelectPage.Add('NuExtract3 Q5_K_M + Visão (Recomendado p/ Transcrição com IA e Thinking Mode — ~3,6 GB)');
+  ModelSelectPage.Add('Qwen3.5-4B UD-Q4_K_XL + Visão (Recomendado p/ OCR Inteligente — ~3,4 GB)');
   ModelSelectPage.Values[0] := False;
   ModelSelectPage.Values[1] := False;
 

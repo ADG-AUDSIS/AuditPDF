@@ -194,7 +194,12 @@ def test_prompt_rules_builtin_filter_toggle_persistence_and_local_ai_forwarding(
     assert "Preservar Layout de Tabelas" not in prompt_only_ascii
 
     prompt_none = LocalAIEngine._build_rules_system_prompt(active_rules=[])
-    assert "Follow these official transcription guidelines strictly" not in prompt_none
+    assert "Siga rigorosamente estas diretrizes oficiais de transcrição" not in prompt_none
+    assert "NUNCA misture palavras em inglês" in prompt_none
+
+    consolidate_rule = next(r for r in BUILTIN_PROMPT_RULES if r["code"] == "CONSOLIDATE_MD")
+    assert "# Termo" not in consolidate_rule["system_prompt"]
+    assert "sem inventar cabeçalhos ausentes" in consolidate_rule["system_prompt"]
 
     ai_w = AIOptionsWidget()
     try:

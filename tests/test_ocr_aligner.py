@@ -915,3 +915,31 @@ class TestOcrAlignerVisualPrecision:
         )
         assert decision != "rejected_full_page_low_coverage"
         assert ok is True
+
+    def test_orphan_block_expands_uniformly_when_all_vlm_lines_are_long_paragraphs(self):
+        """Quando todos os parágrafos do VLM são longos, distribui tokens por todas as ~14 faixas visuais pautadas."""
+        from src.engines.ocr.aligner import _align_orphan_block
+
+        # Simula 14 linhas pautadas manuscritas (y=20..720, altura 24px, vão 24px)
+        crop = np.full((760, 1000, 3), 255, dtype=np.uint8)
+        for row in range(14):
+            y0 = 20 + row * 48
+            crop[y0 : y0 + 24, 40:920] = 0
+
+        # 5 parágrafos todos longos (70-165 chars) — caso real retornado pelos modelos 4B na Ata C1
+        vlm_text = (
+            "A Secretaria entende que os principais riscos relacionados ao IPTU são:\n"
+            "Maior risco envolve o SIAM por dificuldades de manutenção e atualização, impedindo criação de novas rotinas e evitando erros, falhas e travamentos.\n"
+            "Riscos políticos impedem ajustes que resultem em aumento do tributo cobrado.\n"
+            "Riscos relacionados à informalidade na cidade, construções irregulares, áreas de risco que dificultam ou impedem a atualização cadastral.\n"
+            "Complexidade do universo do IPTU, com isenções em 50% (aproximadamente) do total de contribuintes que correspondem a 2/3 do total de construções."
+        )
+        lines = _align_orphan_block(
+            bbox=BBox(0.0, 0.0, 1000.0, 760.0),
+            vlm_text=vlm_text,
+            crop_bgr=crop,
+        )
+        assert len(lines) >= 12
+        assert lines[0].bbox.y0 <= 45.0
+        assert lines[-1].bbox.y1 >= 600.0
+

@@ -106,7 +106,7 @@ Além dos módulos da biblioteca padrão do Python (licenciados sob a **Python S
 - **Mantenedores:** Andrei Betlen (`llama-cpp-python`) / Georgi Gerganov e contribuidores (`llama.cpp`).
 - **Licença (SPDX):** `MIT`.
 - **Links:** <https://github.com/abetlen/llama-cpp-python>.
-- **Uso no Projeto:** Inferência local em CPU/GPU (Vulkan/CUDA) de modelos multimodais em formato GGUF. Para facilitar a instalação no Windows x64 sem compilador C++, o repositório inclui o pacote binário pré-compilado universal (CPU + GPU Vulkan) em [`resources/wheels/llama_cpp_python-0.3.37-py3-none-win_amd64.whl`](resources/wheels/llama_cpp_python-0.3.37-py3-none-win_amd64.whl), redistribuído sob os mesmos termos da licença MIT original.
+- **Uso no Projeto:** Inferência local em CPU/GPU (Vulkan/CUDA) de modelos multimodais em formato GGUF. Empacotado nos releases oficiais Windows e Linux (ou instalado via `pip` em ambiente de desenvolvimento sob os mesmos termos da licença MIT original).
 
 ### 5.3. Modelos Multimodais Locais Opcionais (`models/`)
 Os pesos binários em formato `.gguf` **não são distribuídos neste repositório Git** (ignorados no [`.gitignore`](.gitignore)) e devem ser obtidos separadamente pelo usuário conforme os termos de cada projeto:
@@ -135,7 +135,9 @@ Os pesos binários em formato `.gguf` **não são distribuídos neste repositór
 ## 7. Ferramentas de Desenvolvimento e Empacotamento (`[project.optional-dependencies].dev`)
 
 - **pytest** — Holger Krekel e equipe pytest-dev. Execução da suíte de testes automatizados em `tests/`. Licenciada sob `MIT`. Veja em: <https://docs.pytest.org/>.
+- **Ruff** — Astral Software Inc. Análise estática e checagem de estilo Python em desenvolvimento e CI. Licenciada sob `MIT`. Veja em: <https://docs.astral.sh/ruff/>.
 - **PyInstaller** — PyInstaller Development Team. Ferramenta de empacotamento standalone para geração das distribuições Windows e Linux (`packaging/auditpdf.spec`). Licenciada sob `GPL-2.0-or-later WITH Bootloader-exception` (com exceção explícita do bootloader permitindo a distribuição sob a licença principal do aplicativo, `AGPL-3.0-or-later`). Veja em: <https://pyinstaller.org/en/stable/license.html>.
+- **Inno Setup 6** — Jordan Russell / Martijn Laan. Gerador dos instaladores Windows (`.exe`) a partir de `packaging/auditpdf.iss`. Licenciada sob a **Inno Setup License** (licença permissiva de redistribuição gratuita para instaladores comerciais e open-source). Veja em: <https://jrsoftware.org/files/is/license.txt>.
 
 ---
 
@@ -151,8 +153,9 @@ Os pesos binários em formato `.gguf` **não são distribuídos neste repositór
 | **Tesseract OCR 5** | Motor OCR (embutido em releases) | `Apache-2.0` | Permissiva com concessão de patentes |
 | **Leptonica** | Biblioteca de Imagem (Tesseract) | `BSD-2-Clause` | Permissiva |
 | **GlyphLessFont** | Fonte Embutida | `Apache-2.0` | Permissiva |
-| **llama-cpp-python** *(ai)* | Inferência GGUF | `MIT` | Permissiva (inclui wheel Win64) |
-| **openpyxl / Pydantic / keyring / jeepney / pytest** | Bibliotecas Python | `MIT` | Permissiva |
+| **llama-cpp-python** *(ai)* | Inferência GGUF | `MIT` | Permissiva (embutido em releases) |
+| **openpyxl / Pydantic / keyring / jeepney / pytest / Ruff** | Bibliotecas Python e Lint | `MIT` | Permissiva |
+| **Inno Setup 6** *(packaging)* | Instalador Windows | `Inno Setup License` | Permissiva para redistribuição de instaladores |
 | **Pillow** | Processamento de Imagem | `MIT-CMU` | Permissiva |
 | **psutil / NumPy / Jinja2 / MarkupSafe / pywin32-ctypes / SecretStorage** | Telemetria / Numérica / Templates / Cofre | `BSD-3-Clause` | Permissiva |
 | **Ícones SVG** | Ativos Visuais | `ISC` / `MIT` | Permissiva |

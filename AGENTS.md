@@ -16,15 +16,14 @@ Guia técnico unificado para agentes de codificação e contribuidores do **Audi
 ## 2. Comandos Essenciais
 
 ```powershell
-# Setup e inicialização automática no Windows (.venv + dependências + app)
-.\iniciar_auditpdf.bat
-
-# Verificar ambiente ou reinstalar dependências
-.\iniciar_auditpdf.bat --check
-.\iniciar_auditpdf.bat --reinstall
-
-# Executar aplicação diretamente (com .venv ativo)
+# Executar aplicação diretamente em desenvolvimento (com .venv ativo)
 python main.py
+
+# Gerar pacote oficial de distribuição Windows (PyInstaller + Inno Setup)
+.\packaging\build_release.ps1 -Target Online
+
+# Verificação estática (Ruff)
+python -m ruff check src tests main.py
 
 # Suíte rápida obrigatória após alterações (exclui testes com VLM real)
 python -m pytest -m "not slow" -q
@@ -67,17 +66,17 @@ python -m pytest -m slow -q
 ```text
 AuditPDF/
 ├── main.py                        # Entry point Qt6, single-instance lock e SQLite init
-├── pyproject.toml                 # Metadados, dependências e configuração do pytest
-├── iniciar_auditpdf.bat           # Bootstrap automático no Windows
+├── pyproject.toml                 # Metadados, dependências e configuração do pytest/ruff
 ├── .env.example                   # Exemplo de variáveis de ambiente
 ├── AGENTS.md / DESIGN.md          # Diretrizes de engenharia e especificação de UI
-├── LICENSE / THIRD_PARTY_NOTICES.md
+├── CHANGELOG.md / LICENSE / THIRD_PARTY_NOTICES.md
+├── .github/workflows/             # CI multiplataforma (ci.yml) e releases (release.yml)
+├── packaging/                     # PyInstaller (auditpdf.spec), Inno Setup Windows e scripts Linux
 ├── resources/
-│   ├── branding/                  # auditpdf_diamond.svg, auditpdf_brand_vertical.svg
+│   ├── branding/                  # auditpdf_diamond.svg, auditpdf_brand_vertical.svg, auditpdf.ico
 │   ├── fonts/                     # GlyphLessFont.ttf, Barlow_Semi_Condensed/, Hepta_Slab/
 │   ├── icons/                     # Ícones SVG vetoriais (Lucide-style)
-│   ├── styles/theme.qss           # Stylesheet Qt com placeholders de tokens
-│   └── wheels/                    # Wheel pré-compilado llama_cpp_python (win_amd64)
+│   └── styles/theme.qss           # Stylesheet Qt com placeholders de tokens
 ├── models/                        # Pesos GGUF locais (ignorados no Git; README.md)
 ├── src/
 │   ├── config/                    # constants.py, settings.py, secrets.py
@@ -87,6 +86,7 @@ AuditPDF/
 │   ├── engines/
 │   │   ├── ocr/                   # models.py, preprocess.py, tesseract_layout.py, region_router.py,
 │   │   │                          # aligner.py, guards.py, text_layer.py, external_vlm_adapter.py, pipeline.py
+│   │   ├── vlm/                   # hardware.py, encoding.py, gguf_header.py, parsers.py
 │   │   ├── providers/             # base.py, local_provider.py, api_provider.py
 │   │   └── *.py                   # ocr_engine.py, local_ai_engine.py, model_discovery.py,
 │   │                              # audit_ner.py, pdf_structural.py
@@ -95,7 +95,7 @@ AuditPDF/
 │   │   ├── theme.py               # Carregamento de fontes, DESIGN_TOKENS e DARK_DESIGN_TOKENS
 │   │   ├── components/            # top_bar.py, left_sidebar.py, center_workspace.py, a4_viewer.py,
 │   │   │                          # page_grid.py, markdown_viewer.py, settings_workspace.py,
-│   │   │                          # batch_modal.py, progress_modal.py, help_modal.py,
+│   │   │                          # batch_modal.py, progress_modal.py, help_modal.py, audit_log_dialog.py,
 │   │   │                          # external_ai_consent.py, footer.py, icon_provider.py, toast.py, etc.
 │   │   └── drawers/               # drawer_manager.py, drawer_catalogue.py, drawer_details.py,
 │   │                              # drawer_library.py, tool_options.py
@@ -119,5 +119,5 @@ AuditPDF/
 
 1. **Planejar antes de editar:** em tarefas com impacto em múltiplos arquivos, definir objetivo, arquivos envolvidos e critério de aceite antes das edições.
 2. **Edição cirúrgica:** ler os trechos-alvo antes de editar e preservar docstrings/comentários não relacionados.
-3. **Verificação obrigatória:** após a edição final, executar `python -m pytest -m "not slow" -q` (e testes específicos da área alterada) e inspecionar o `git diff`.
+3. **Verificação obrigatória:** após a edição final, executar `python -m ruff check src tests main.py` (quando disponível) e `python -m pytest -m "not slow" -q` (além de testes específicos da área alterada) e inspecionar o `git diff`.
 4. **Subagentes opcionais (`.agents/agents/`):** `implementador`, `testador` e `revisor` estão disponíveis sob demanda para isolamento de contexto ou revisão independente de mudanças críticas em `src/core/`, `src/engines/` ou refatorações amplas. Evite colocar dois subagentes editando o mesmo arquivo simultaneamente.

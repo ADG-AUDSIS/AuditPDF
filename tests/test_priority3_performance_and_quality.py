@@ -135,8 +135,8 @@ def test_theme_tokens_parity_and_clean_qss():
 
 def test_mmproj_discovery_supports_brackets_in_filename(tmp_path):
     """Nomes de modelos com '[' e ']' são escapados corretamente no glob de busca de mmproj."""
-    model = tmp_path / "Qwen3-VL[4B]-Q5_K_M.gguf"
-    mmproj = tmp_path / "Qwen3-VL[4B]-Q5_K_M-mmproj-F16.gguf"
+    model = tmp_path / "Qwen3.5[4B]-Q5_K_M.gguf"
+    mmproj = tmp_path / "Qwen3.5[4B]-Q5_K_M-mmproj-F16.gguf"
     model.write_bytes(b"GGUF\x03\x00\x00\x00")
     mmproj.write_bytes(b"GGUF\x03\x00\x00\x00")
 

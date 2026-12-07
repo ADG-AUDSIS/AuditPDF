@@ -440,10 +440,10 @@ def test_sync_from_settings_and_batch_modal_api_option(qapp, tmp_path, isolated_
 
 def test_prompt_rules_compilation_no_key_error(qapp):
     """
-    Valida a compilação de regras institucionais ativas sem KeyError 'instruction'.
+    Valida a compilação real de regras institucionais via compile_prompt_rules_text sem KeyError 'instruction'.
     O banco SQLite armazena 'system_prompt' (e 'description'), nunca 'instruction'.
     """
-    from src.db.repository import get_all_prompt_rules
+    from src.db.repository import compile_prompt_rules_text, get_all_prompt_rules
     from src.db.schema import initialize_database
     from src.db.seed import seed_database
 
@@ -454,15 +454,12 @@ def test_prompt_rules_compilation_no_key_error(qapp):
     assert len(rules_all) > 0
 
     active_rule_codes = [r["code"] for r in rules_all]
+    compiled = compile_prompt_rules_text(active_rule_codes)
+    assert isinstance(compiled, str) and len(compiled.strip()) > 0
+    assert len(compiled.strip().splitlines()) == len(rules_all)
 
-    # Extração resiliente implementada na MainWindow
-    active_rules_list = [
-        r.get("system_prompt") or r.get("description") or r.get("instruction", "")
-        for r in rules_all
-        if r.get("code") in active_rule_codes
-    ]
-    assert len(active_rules_list) == len(rules_all)
-    assert all(isinstance(rule_str, str) and len(rule_str) > 0 for rule_str in active_rules_list)
+    compiled_active = compile_prompt_rules_text(None)
+    assert isinstance(compiled_active, str) and len(compiled_active.strip()) > 0
 
     # Verifica códigos institucionais padrão
     codes = {r["code"] for r in rules_all}

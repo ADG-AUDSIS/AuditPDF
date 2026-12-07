@@ -297,8 +297,9 @@ class TestThinkingModeAndMmprojResolution:
         assert not p_missing.is_file()
 
     def test_compat_create_chat_completion_positional_messages(self):
-        """Valida que o wrapper de compatibilidade aceita mensagens posicionais (*args)."""
+        """Valida que VLMSession.create_chat_completion propaga messages, enable_thinking e eleva temperatura."""
         captured = []
+
         class MockHandler:
             def __call__(self, *, llama, messages, **kwargs):
                 captured.append((messages, kwargs))
@@ -313,34 +314,8 @@ class TestThinkingModeAndMmprojResolution:
 
         session.model = MockBaseModel()
 
-        # Instancia wrapper idêntico ao de __enter__
-        orig_chat = session.model.create_chat_completion
-        def _compat(*args, **call_kwargs):
-            thinking = call_kwargs.pop("thinking_mode", None)
-            if thinking is not None:
-                call_kwargs.setdefault("enable_thinking", bool(thinking))
-                if thinking and call_kwargs.get("temperature", 0.0) == 0.0:
-                    call_kwargs["temperature"] = 0.6
-            enable_th = call_kwargs.get("enable_thinking")
-            if enable_th is not None and session.chat_handler is not None:
-                handler_kwargs = dict(call_kwargs)
-                if args and "messages" not in handler_kwargs:
-                    handler_kwargs["messages"] = args[0]
-                try:
-                    return session.chat_handler(
-                        llama=session.model,
-                        **handler_kwargs,
-                    )
-                except TypeError:
-                    pass
-            call_kwargs.pop("enable_thinking", None)
-            return orig_chat(*args, **call_kwargs)
-
-        session.model.create_chat_completion = _compat
-
-        # Chamada com messages posicional
         test_msgs = [{"role": "user", "content": "teste"}]
-        res = session.model.create_chat_completion(test_msgs, thinking_mode=True)
+        res = session.create_chat_completion(test_msgs, temperature=0.0, thinking_mode=True)
         assert res["choices"][0]["message"]["content"] == "ok"
         assert len(captured) == 1
         msgs_arg, kw_arg = captured[0]
@@ -382,13 +357,13 @@ class TestThinkingModeAndMmprojResolution:
         assert "carimbo" in usr_text
         assert "Rascunho" not in usr_text
 
-        # system deve conter instruções em inglês, regra explícita de idioma, proibições HTML e suprimir hint em carimbo
+        # system deve conter instruções em PT-BR, regra explícita de idioma, proibições HTML e suprimir hint em carimbo
         assert "<table>" in sys_msg["content"]
         assert "<figure>" in sys_msg["content"]
         assert "Rascunho" not in sys_msg["content"]
         assert "Regra CGM" in sys_msg["content"]
-        assert "Brazilian Portuguese (pt-BR)" in sys_msg["content"]
-        assert "Do NOT translate" in sys_msg["content"]
+        assert "Português do Brasil (pt-BR)" in sys_msg["content"]
+        assert "NÃO traduza" in sys_msg["content"]
         assert kwargs.get("temperature") == 0.6
         assert kwargs.get("thinking_mode") is True
 
@@ -531,7 +506,8 @@ class TestVlmHandwritingOptimization:
         usr_m = next(m for m in msgs_m if m["role"] == "user")["content"][0]["text"]
         assert "ruído tesseract" not in sys_m
         assert "ruído tesseract" not in usr_m
-        assert "handwritten" in usr_m.lower()
+        assert "manuscrita" in usr_m.lower()
+        assert "uma quebra de linha para cada linha física" in usr_m.lower()
         assert kw_m.get("max_tokens") == 768
 
         # 2. Assinatura suprime hint
@@ -545,7 +521,7 @@ class TestVlmHandwritingOptimization:
         usr_s = next(m for m in msgs_s if m["role"] == "user")["content"][0]["text"]
         assert "rubrica torta" not in sys_s
         assert "rubrica torta" not in usr_s
-        assert "signature" in usr_s.lower()
+        assert "assinatura" in usr_s.lower()
 
         # 3. Grande recorte órfão escala para 768 tokens mesmo se não for manuscrito
         large_crop = np.zeros((400, 400, 3), dtype=np.uint8)  # 160.000 pixels > 150.000
@@ -558,7 +534,7 @@ class TestVlmHandwritingOptimization:
         assert kw_l.get("max_tokens") == 768
 
     def test_transcribe_crop_language_rule_por_and_eng(self):
-        """Prompts em inglês injetam regra explícita do idioma selecionado ('por' vs 'eng') sem tradução."""
+        """Prompts usam PT-BR homogêneo para 'por' e inglês para 'eng', ambos proibindo tradução e code-switching."""
         captured = []
 
         class MockModel:
@@ -572,9 +548,10 @@ class TestVlmHandwritingOptimization:
 
         session.transcribe_crop(crop_rgb=crop, label="impresso", lang="por")
         sys_por = next(m for m in captured[0] if m["role"] == "system")["content"]
-        assert "Brazilian Portuguese (pt-BR)" in sys_por
+        assert "Português do Brasil (pt-BR)" in sys_por
         assert "[ilegível]" in sys_por
-        assert "Do NOT translate" in sys_por
+        assert "NÃO traduza" in sys_por
+        assert "NUNCA substitua palavras manuscritas incertas por palavras em inglês" in sys_por
 
         session.transcribe_crop(crop_rgb=crop, label="impresso", lang="eng")
         sys_eng = next(m for m in captured[1] if m["role"] == "system")["content"]
@@ -605,11 +582,11 @@ class TestVlmHandwritingOptimization:
         sys_content = next(m for m in msgs if m["role"] == "system")["content"]
         assert kw.get("max_tokens") == 1536
         assert "o s a b c d" not in sys_content
-        assert "parentheses" in sys_content.lower()
-        assert "paraphrase" in sys_content.lower()
+        assert "parênteses" in sys_content.lower()
+        assert "parafraseie" in sys_content.lower()
 
     def test_transcribe_crop_pagina_completa_neutral_prompt(self):
-        """label='pagina_completa' usa instrução neutra de página inteira, suprime hint e escala para 1536 tokens."""
+        """label='pagina_completa' usa instrução neutra de página inteira em PT-BR, suprime hint e escala para 1536 tokens."""
         captured = []
 
         class MockModel:
@@ -633,8 +610,8 @@ class TestVlmHandwritingOptimization:
         usr_text = next(m for m in msgs if m["role"] == "user")["content"][0]["text"]
         assert kw.get("max_tokens") == 1536
         assert "ruído espúrio" not in sys_content
-        assert "printed text, headers, stamps, tables, and handwritten notes" in usr_text
-        assert "every handwritten cursive" not in usr_text.lower()
+        assert "texto impresso, cabeçalhos, carimbos, tabelas e anotações manuscritas" in usr_text
+        assert "NÃO agrupe múltiplas linhas físicas" not in usr_text
 
     def test_parse_vlm_regions_normalizes_administrative_labels(self):
         """Valida que termos administrativos como 'rubrica', 'anotação' e 'selo' são normalizados corretamente."""
@@ -1228,6 +1205,37 @@ class TestVlmHardwareAccelerationDetection:
         assert out == "## Folha 1\nConteúdo final"
         assert len(calls) == 2
         assert calls[0][2] is True and calls[1][2] is False
+
+    def test_pt_br_language_helpers_and_codeswitch_detector(self):
+        """Valida is_portuguese_lang, detect_suspected_english_codeswitch e _build_rules_system_prompt em PT-BR."""
+        from src.engines.local_ai_engine import LocalAIEngine
+        from src.engines.vlm.parsers import (
+            detect_suspected_english_codeswitch,
+            is_portuguese_lang,
+        )
+
+        assert is_portuguese_lang("por") is True
+        assert is_portuguese_lang("pt-BR") is True
+        assert is_portuguese_lang("pt") is True
+        assert is_portuguese_lang("eng") is False
+        assert is_portuguese_lang("spa") is False
+
+        # Detecta vazamento em inglês não-técnico sem penalizar siglas de TI legítimas
+        suspected = detect_suspected_english_codeswitch(
+            "Completeness do inventário de Monitor LED Full HD 16GB RAM SSD 512GB.", lang="por"
+        )
+        assert suspected == ["completeness"]
+        assert detect_suspected_english_codeswitch("Estação 16GB RAM SSD 512GB Full HD", lang="por") == []
+        assert detect_suspected_english_codeswitch("Completeness summary", lang="eng") == []
+
+        sys_pt = LocalAIEngine._build_rules_system_prompt(lang="por", active_rules=[])
+        assert "Português do Brasil (pt-BR)" in sys_pt
+        assert "NUNCA misture palavras em inglês" in sys_pt
+        assert "não omitir" in sys_pt.lower() or "sem omitir cabeçalhos" in sys_pt.lower()
+        assert "You are a specialist" not in sys_pt
+
+        sys_en = LocalAIEngine._build_rules_system_prompt(lang="eng", active_rules=[])
+        assert "You are a specialist public audit document transcription assistant." in sys_en
 
 
 

@@ -66,13 +66,14 @@ WORKDIR /src
 CMD ["bash", "-lc", "\
     set -euo pipefail && \
     rm -rf /tmp/auditpdf-build && mkdir -p /tmp/auditpdf-build && \
-    rsync -a --exclude='.git' --exclude='.venv*' --exclude='build' --exclude='dist' --exclude='models/*.gguf' --exclude='resources/wheels' --exclude='__pycache__' --exclude='.pytest_cache' /src/ /tmp/auditpdf-build/ && \
+    rsync -a --exclude='.git' --exclude='.venv*' --exclude='build' --exclude='dist' --exclude='models/*.gguf' --exclude='models/**/*.gguf' --exclude='models/**/*.bin' --exclude='models/**/*.safetensors' --exclude='resources/wheels' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.env' --exclude='.env.*' --exclude='*.db' --exclude='*.db-*' --exclude='*.sqlite*' --exclude='*.key' --exclude='*.pem' --exclude='*.log' --exclude='*.lnk' --exclude='Pack CGM' --exclude='Qwen3-VL' --exclude='Qwen3.5' --exclude='Qwen3.5-4B' --exclude='docs' --exclude='AUDIT_REPORT.md' /src/ /tmp/auditpdf-build/ && \
     cd /tmp/auditpdf-build && \
     python3 -m venv /tmp/venv-build && \
     /tmp/venv-build/bin/pip install --upgrade pip wheel setuptools && \
-    /tmp/venv-build/bin/pip install -e '.[dev]' jinja2 diskcache secretstorage && \
+    /tmp/venv-build/bin/pip install -e '.[dev]' secretstorage && \
     (/tmp/venv-build/bin/pip install --prefer-binary --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/vulkan 'llama-cpp-python>=0.3.20' && /tmp/venv-build/bin/python -c 'import llama_cpp') || \
     CMAKE_ARGS='-DGGML_VULKAN=on' /tmp/venv-build/bin/pip install --no-binary=llama-cpp-python --no-cache-dir 'llama-cpp-python>=0.2.80' && \
+    /tmp/venv-build/bin/python -m ruff check src tests main.py && \
     /tmp/venv-build/bin/pytest -m 'not slow' -q && \
     chmod +x packaging/linux/*.sh && \
     PYTHON_BIN=/tmp/venv-build/bin/python bash packaging/linux/build_linux.sh && \

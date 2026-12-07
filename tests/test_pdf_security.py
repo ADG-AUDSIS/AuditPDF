@@ -127,19 +127,19 @@ def test_clamp_safe_dpi_protects_giant_page_against_decompression_bomb():
 
 
 def test_history_dialog_escapes_html_injection(qapp, monkeypatch):
-    """Garante que caracteres <script> em registros de auditoria são escapados no QMessageBox."""
-    from PySide6.QtWidgets import QMessageBox
-
+    """Garante que caracteres <script> em registros de auditoria são exibidos como texto literal seguro na tabela."""
+    from src.ui.components.audit_log_dialog import AuditLogDialog
     from src.ui.main_window import MainWindow
 
-    captured_html = []
+    captured_dialogs = []
 
-    def fake_set_text(self, txt):
-        captured_html.append(txt)
+    def fake_exec(dlg_self):
+        captured_dialogs.append(dlg_self)
+        return 1
 
     monkeypatch.setattr(
         "src.ui.main_window.get_recent_audit_logs",
-        lambda limit=25: [
+        lambda limit=500: [
             {
                 "timestamp": "2026-11-18T11:00:00",
                 "action": "<script>alert(1)</script>",
@@ -147,24 +147,24 @@ def test_history_dialog_escapes_html_injection(qapp, monkeypatch):
                 "pages_affected": 1,
                 "duration_ms": 1200,
                 "status": "OK<script>",
+                "details": "detalhe <b>cru</b>",
             }
         ],
     )
-    monkeypatch.setattr(QMessageBox, "setText", fake_set_text)
-    monkeypatch.setattr(QMessageBox, "exec", lambda self: QMessageBox.Ok)
+    monkeypatch.setattr(AuditLogDialog, "exec", fake_exec)
 
     win = MainWindow()
     try:
         win._show_history_dialog()
+        assert len(captured_dialogs) == 1
+        dlg = captured_dialogs[0]
+        assert dlg.table.rowCount() == 1
+        assert dlg.table.item(0, 1).text() == "<script>alert(1)</script>"
+        assert dlg.table.item(0, 2).text() == "doc_<img src=x onerror=alert(2)>.pdf"
+        assert dlg.table.item(0, 5).text() == "OK<script>"
+        assert dlg.table.item(0, 6).text() == "detalhe <b>cru</b>"
     finally:
         win.close()
-
-    assert len(captured_html) == 1
-    rendered = captured_html[0]
-    assert "<script>" not in rendered
-    assert "<img " not in rendered
-    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered
-    assert "doc_&lt;img src=x onerror=alert(2)&gt;.pdf" in rendered
 
 
 def test_session_password_propagation_across_engines(tmp_path):

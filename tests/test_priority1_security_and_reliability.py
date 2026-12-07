@@ -23,7 +23,6 @@ Testes de regressão dedicados para as correções da Prioridade 1 (Segurança, 
 5. Proteção contra DoS em parse_page_selection() com intervalos enormes.
 6. Preservação de transcrição VLM envolvida em cercas Markdown (guards.py / aligner.py / local_ai_engine.py).
 7. Retomada de checkpoint OCR com múltiplas gravações subsequentes sem PermissionError no Windows.
-8. Detecção do wheel local em iniciar_auditpdf.bat antes dos desvios goto.
 """
 import io
 import time
@@ -107,13 +106,35 @@ def test_redaction_destroys_raster_image_pixels_permanently(tmp_path):
         assert len(imgs) >= 1
         extracted = r_doc.extract_image(imgs[0][0])
         arr = np.array(Image.open(io.BytesIO(extracted["image"])).convert("RGB"))
-        # Região central tarjada (y=115..145, x=115..205) deve ter seus pixels originais (220,40,40)
-        # destruídos permanentemente (PyMuPDF limpa os pixels para branco/preto uniforme na imagem embutida)
-        redacted_patch = arr[115:145, 115:205]
-        assert redacted_patch.min() >= 250 or redacted_patch.max() <= 5
-        # Região fora da tarja deve permanecer intacta (vermelho original)
+        # Tarjamento parcial de CPF: extremidades (3 primeiros e 2 últimos dígitos) destruídas;
+        # faixa central (6 dígitos centrais) e área externa preservadas
+        left_strip = arr[115:145, 104:120]
+        right_strip = arr[115:145, 208:218]
+        center_strip = arr[115:145, 145:175]
+        assert left_strip.min() >= 250 or left_strip.max() <= 5
+        assert right_strip.min() >= 250 or right_strip.max() <= 5
+        assert int(center_strip[10, 10, 0]) >= 200 and int(center_strip[10, 10, 1]) <= 60
         untouched_pixel = arr[20, 20]
         assert int(untouched_pixel[0]) >= 200 and int(untouched_pixel[1]) <= 60
+
+    # Tarja manual / não-CPF destrói 100% da região selecionada
+    out_manual = tmp_path / "redacted_manual_img.pdf"
+    manual_ent = NEREntity(
+        entity_type="TARJA_MANUAL",
+        raw_value="",
+        normalized_value="Região tarjada manualmente",
+        is_valid_mod11=True,
+        page_number=1,
+        bbox=(100.0, 100.0, 220.0, 160.0),
+        is_manual=True,
+    )
+    AuditNER.apply_redactions_to_pdf(str(in_pdf), str(out_manual), [manual_ent], redact_types={"TARJA_MANUAL"})
+    with fitz.open(str(out_manual)) as r_doc2:
+        imgs2 = r_doc2[0].get_images(full=True)
+        extracted2 = r_doc2.extract_image(imgs2[0][0])
+        arr2 = np.array(Image.open(io.BytesIO(extracted2["image"])).convert("RGB"))
+        redacted_patch = arr2[115:145, 115:205]
+        assert redacted_patch.min() >= 250 or redacted_patch.max() <= 5
 
 
 def test_redaction_respects_custom_and_empty_redact_types(tmp_path):
@@ -213,7 +234,7 @@ def test_excel_formula_injection_and_lgpd_masking(tmp_path):
     joined = "\n".join(all_vals)
     assert "123.456.789-09" not in joined
     assert "maria@rio.rj.gov.br" not in joined
-    assert "123.***.***-09" in joined
+    assert "***.456.789-**" in joined
     assert "m***@rio.rj.gov.br" in joined
     assert "R$ 2.000,00" in joined
     # Valor com '=' no nome mascarado também sanitizado
@@ -232,7 +253,7 @@ def test_excel_formula_injection_and_lgpd_masking(tmp_path):
             (sid,),
         )
         db_rows = {r["entity_type"]: (r["raw_value"], r["normalized_value"]) for r in cur.fetchall()}
-    assert db_rows["CPF"] == ("123.***.***-09", "123.***.***-09")
+    assert db_rows["CPF"] == ("***.456.789-**", "***.456.789-**")
     assert db_rows["EMAIL"] == ("m***@rio.rj.gov.br", "m***@rio.rj.gov.br")
     assert db_rows["VALOR_BRL"] == ("R$ 2.000,00", "R$ 2.000,00")
 
@@ -444,17 +465,3 @@ def test_checkpoint_resume_subsequent_saves_without_windows_lock_error(tmp_path,
     assert Path(final_out).is_file()
     with fitz.open(final_out) as fdoc:
         assert len(fdoc) == 5
-
-
-def test_iniciar_auditpdf_bat_discovers_local_wheel_before_gotos():
-    """Garante que iniciar_auditpdf.bat detecta LOCAL_LLAMA_WHL antes dos saltos --reinstall/--gpu/--vulkan."""
-    bat_path = Path(__file__).resolve().parent.parent / "iniciar_auditpdf.bat"
-    content = bat_path.read_text(encoding="utf-8", errors="replace")
-    pos_wheel = content.find('set "LOCAL_LLAMA_WHL="')
-    pos_reinstall = content.find('if /i "%ARG1%"=="--reinstall" goto DO_INSTALL')
-    pos_gpu = content.find('if /i "%ARG1%"=="--gpu" goto INSTALL_LLAMA_ONLY')
-    assert pos_wheel != -1
-    assert pos_reinstall != -1
-    assert pos_gpu != -1
-    assert pos_wheel < pos_reinstall
-    assert pos_wheel < pos_gpu

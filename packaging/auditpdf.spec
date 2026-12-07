@@ -33,7 +33,7 @@ ROOT = Path(SPECPATH).resolve().parent
 TESS_STAGE_DIR = ROOT / "build" / "tesseract_runtime"
 ICON_FILE = ROOT / "resources" / "branding" / "auditpdf.ico"
 
-# 1. Ativos estáticos da aplicação (exclui resources/wheels para não inflar o pacote)
+# 1. Ativos estáticos da aplicação
 datas = [
     (str(ROOT / "resources" / "branding"), "resources/branding"),
     (str(ROOT / "resources" / "fonts"), "resources/fonts"),

@@ -1192,10 +1192,29 @@ def test_center_workspace_navigation_and_viewer(qapp):
         assert workspace.stage_content_stack.currentIndex() == 0  # A4
         assert "Ver Grid" in workspace.btn_view_mode.text()
 
-        # Barra de status inferior
+        # Barra de status inferior (sem texto hardcoded '300 DPI' ou 'GlyphLessFont')
         assert workspace.viewer_status_bar.objectName() == "ViewerStatusBar"
-        assert "300 DPI" in workspace.lbl_status_spec.text()
-        assert "GlyphLessFont" in workspace.lbl_status_spec.text()
+        assert "300 DPI" not in workspace.lbl_status_spec.text()
+        assert "GlyphLessFont" not in workspace.lbl_status_spec.text()
+
+        from PySide6.QtGui import QImage
+        dummy_img = QImage(200, 280, QImage.Format_RGB32)
+        workspace.set_a4_page(
+            dummy_img,
+            entities=[],
+            words=[{"text": "Teste", "bbox": (10.0, 10.0, 50.0, 25.0)}],
+            page_size_pt=(595.0, 842.0),
+        )
+        spec_searchable = workspace.lbl_status_spec.text()
+        assert "300 DPI" not in spec_searchable
+        assert "GlyphLessFont" not in spec_searchable
+        assert "210" in spec_searchable and "297" in spec_searchable and "A4" in spec_searchable
+        assert "Pesquisável" in spec_searchable
+
+        workspace.set_a4_page(dummy_img, entities=[], words=[], page_size_pt=(842.0, 1191.0))
+        spec_no_text = workspace.lbl_status_spec.text()
+        assert "A3" in spec_no_text
+        assert "Sem camada de texto" in spec_no_text
 
         # Fechar documento e retornar ao EmptyStage
         closed = []
@@ -1517,19 +1536,191 @@ def test_image_open_ocr_workflow_and_auditlog_time_unit(tmp_path, qapp, monkeypa
             status="SUCCESS",
         )
 
-        captured_html = []
+        from src.ui.components.audit_log_dialog import AuditLogDialog
 
-        def fake_msg_exec(msg_self):
-            captured_html.append(msg_self.text())
-            return 0
+        captured_dialogs = []
 
-        monkeypatch.setattr(QMessageBox, "exec", fake_msg_exec)
+        def fake_dlg_exec(dlg_self):
+            captured_dialogs.append(dlg_self)
+            return 1
+
+        monkeypatch.setattr(AuditLogDialog, "exec", fake_dlg_exec)
         win._show_history_dialog()
-        assert captured_html
-        html = captured_html[0]
-        assert "2.35 s" in html
-        assert "2350ms" not in html
-        assert "<td>" in html and "ms</td>" not in html
+        assert captured_dialogs
+        dlg = captured_dialogs[0]
+        assert dlg.table.rowCount() >= 1
+        durations = [dlg.table.item(r, 4).text() for r in range(dlg.table.rowCount())]
+        assert any("2.35 s" in d for d in durations)
+        assert not any("ms" in d for d in durations)
+    finally:
+        JobController.shutdown(wait_ms=1000)
+        win.close()
+
+
+def test_audit_log_dialog_bounded_scrollable_and_filterable(qapp):
+    """Valida que AuditLogDialog respeita os limites da tela, possui rolagem e filtra >120 registros."""
+    from PySide6.QtWidgets import QApplication
+
+    from src.ui.components.audit_log_dialog import AuditLogDialog
+
+    logs = [
+        {
+            "timestamp": f"2026-12-01T10:{i % 60:02d}:00",
+            "action": "AUDIT_NER_REDACT" if i % 2 == 0 else "OCR_PDFA_GENERATED",
+            "file_name": f"processo_{i:03d}.pdf",
+            "pages_affected": (i % 10) + 1,
+            "duration_ms": 1500 + i * 10,
+            "status": "SUCCESS",
+            "details": f"Detalhe do registro {i}",
+        }
+        for i in range(135)
+    ]
+
+    dlg = AuditLogDialog(logs_loader=lambda limit=500: logs[:limit], limit=500)
+    try:
+        dlg.show()
+        qapp.processEvents()
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            assert dlg.width() <= avail.width()
+            assert dlg.height() <= avail.height()
+
+        assert dlg.table.rowCount() == 135
+        assert dlg.table.verticalScrollBar().maximum() > 0
+
+        dlg.filter_input.setText("processo_042")
+        qapp.processEvents()
+        assert dlg.table.rowCount() == 1
+        assert dlg.table.item(0, 2).text() == "processo_042.pdf"
+
+        dlg.filter_input.setText("AUDIT_NER_REDACT")
+        qapp.processEvents()
+        assert dlg.table.rowCount() == 68
+    finally:
+        dlg.close()
+
+
+def test_auditner_interactive_review_manual_redaction_remove_undo_and_export(tmp_path, qapp, monkeypatch):
+    """
+    Valida o fluxo completo interativo do AuditNER na MainWindow:
+    1. Adicionar tarja manual sem scan prévio + adicionar tarja manual da seleção de texto;
+    2. Executar scan mantendo tarjas manuais, remover bloco individual, remover todas as ocorrências e desfazer (Ctrl+Z);
+    3. Exportar PDF tarjado WYSIWYG (CPF parcial + TARJA_MANUAL) e Excel (.xlsx) sem vazar PII bruto.
+    """
+    import openpyxl
+
+    from src.ui.components.progress_modal import ProgressModal
+    from src.ui.drawers.tool_options import NEROptionsWidget
+
+    initialize_database()
+    seed_database()
+
+    pdf_path = tmp_path / "revisao_auditner.pdf"
+    doc = fitz.open()
+    p1 = doc.new_page(width=595, height=842)
+    p1.insert_text((50, 80), "CPF Titular: 123.456.789-09 | Falso Positivo: R$ 100,00")
+    p1.insert_text((50, 120), "Outro valor repetido: R$ 100,00")
+    p1.insert_text((50, 160), "Dado confidencial manual 998877")
+    p2 = doc.new_page(width=595, height=842)
+    p2.insert_text((50, 80), "Folha 2 com R$ 100,00 e CPF 111.444.777-35")
+    doc.save(str(pdf_path))
+    doc.close()
+
+    orig_exec = ProgressModal.exec
+
+    def auto_exec(modal_self):
+        t0 = QTimer(modal_self)
+        t0.setSingleShot(True)
+        t0.timeout.connect(modal_self.reject)
+        t0.start(8000)
+        try:
+            return orig_exec(modal_self)
+        finally:
+            t0.stop()
+
+    monkeypatch.setattr(ProgressModal, "exec", auto_exec)
+    monkeypatch.setattr(QMessageBox, "information", lambda *args, **kwargs: QMessageBox.Ok)
+
+    win = MainWindow()
+    try:
+        assert win.load_pdf_file(str(pdf_path)) is True
+        win.drawer_manager.open_tool("auditner")
+        qapp.processEvents()
+
+        opt = win.drawer_manager.details.options_widget
+        assert isinstance(opt, NEROptionsWidget)
+        assert win.drawer_manager.details.btn_execute.text().strip() == "Mapear Entidades"
+
+        # 1. Tarja manual sem scan prévio
+        win._on_manual_redaction_added((45.0, 145.0, 260.0, 170.0))
+        assert len(win._ner_entities_cache[1]) == 1
+        assert opt.list_page_entities.count() == 1
+        assert opt.btn_generate_redacted_pdf.isEnabled()
+
+        # Tarja manual a partir de seleção de texto
+        win._on_manual_redaction_from_selection([(45.0, 175.0, 140.0, 190.0)], "Segredo Selecionado")
+        assert len(win._ner_entities_cache[1]) == 2
+
+        # Desfazer (Ctrl+Z) remove a segunda tarja manual
+        win._on_ner_undo()
+        assert len(win._ner_entities_cache[1]) == 1
+
+        # 2. Scan Etapa 1 preserva tarja manual existente
+        opts = opt.get_options()
+        opts["scan_cnpj"] = False
+        opts["scan_data"] = False
+        win._run_ner_task(opts)
+        qapp.processEvents()
+
+        p1_ents = win._ner_entities_cache[1]
+        p2_ents = win._ner_entities_cache[2]
+        assert any(e.entity_type == "TARJA_MANUAL" for e in p1_ents)
+        assert any(e.entity_type == "CPF" for e in p1_ents)
+        assert any(e.entity_type == "VALOR_BRL" for e in p1_ents)
+        assert any(e.entity_type == "VALOR_BRL" for e in p2_ents)
+
+        # Remover todas as ocorrências de "R$ 100,00"
+        val_ent = next(e for e in p1_ents if e.entity_type == "VALOR_BRL")
+        win._on_ner_entity_remove_value(val_ent.entity_type, val_ent.normalized_value)
+        assert not any(e.entity_type == "VALOR_BRL" for e in win._ner_entities_cache[1])
+        assert not any(e.entity_type == "VALOR_BRL" for e in win._ner_entities_cache[2])
+
+        # Desfazer restaura todas as ocorrências removidas e depois remove só 1 bloco
+        win._on_ner_undo()
+        assert any(e.entity_type == "VALOR_BRL" for e in win._ner_entities_cache[2])
+        win._on_ner_entity_remove(val_ent.entity_id)
+        assert all(e.entity_id != val_ent.entity_id for e in win._ner_entities_cache[1])
+
+        # 3. Exportar PDF Tarjado WYSIWYG e Excel (Etapa 2)
+        out_pdf = tmp_path / "saida_revisada.pdf"
+        out_xlsx = tmp_path / "saida_revisada.xlsx"
+        win._export_reviewed_ner_pdf(str(out_pdf))
+        qapp.processEvents()
+        assert out_pdf.is_file()
+
+        with fitz.open(str(out_pdf)) as r_doc:
+            t1 = r_doc[0].get_text()
+            t2 = r_doc[1].get_text()
+            assert "123.456.789-09" not in t1
+            assert "456.789" in t1
+            assert "998877" not in t1
+            assert "111.444.777-35" not in t2
+            assert "444.777" in t2
+
+        win._export_reviewed_ner_excel(str(out_xlsx))
+        qapp.processEvents()
+        assert out_xlsx.is_file()
+
+        wb = openpyxl.load_workbook(str(out_xlsx))
+        ws = wb.active
+        all_cells = [str(ws.cell(r, c).value or "") for r in range(2, ws.max_row + 1) for c in range(1, 7)]
+        joined = "\n".join(all_cells)
+        assert "TARJA_MANUAL" in joined
+        assert "***.456.789-**" in joined
+        assert "123.456.789-09" not in joined
+        assert "Segredo Selecionado" not in joined
+        wb.close()
     finally:
         JobController.shutdown(wait_ms=1000)
         win.close()
