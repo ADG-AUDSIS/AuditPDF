@@ -272,7 +272,7 @@ class HelpModal(QDialog):
             <ul>
                 <li><b>Texto integral da licença:</b> arquivo <code>LICENSE</code> na raiz da instalação/repositório ou em <code>https://www.gnu.org/licenses/</code>.</li>
                 <li><b>Componentes de terceiros:</b> arquivo <code>THIRD_PARTY_NOTICES.md</code>.</li>
-                <li><b>Código-fonte oficial:</b> <code>https://github.com/ADG-AUDISIS/AuditPDF</code>.</li>
+                <li><b>Código-fonte oficial:</b> <code>https://github.com/ADG-AUDSIS/AuditPDF</code>.</li>
                 <li><b>Marcas e símbolos oficiais (Seção 7(e)):</b> esta licença não autoriza o uso de brasões, emblemas ou marcas institucionais da Prefeitura da Cidade do Rio de Janeiro ou da CGM-Rio para promover versões derivadas de terceiros.</li>
             </ul>
         """

@@ -146,7 +146,7 @@ Para contribuidores e desenvolvedores que desejam executar testes ou gerar build
 
 ```powershell
 # 1. Clonar o repositório
-git clone https://github.com/ADG-AUDISIS/AuditPDF.git
+git clone https://github.com/ADG-AUDSIS/AuditPDF.git
 cd AuditPDF
 
 # 2. Criar e ativar o ambiente virtual
@@ -274,4 +274,4 @@ O texto integral da licença está disponível em [`LICENSE`](LICENSE).
 Com os pacotes de distribuição oficiais (Windows e Linux), você tem um ambiente completo de OCR e análise documental pronto para operar localmente com privacidade e zero configuração.
 
 Encontrou algum bug? Tem sugestão ou melhoria?  
-→ Por favor, abra uma [issue](https://github.com/ADG-AUDISIS/AuditPDF/issues) ou mande sua ideia!
+→ Por favor, abra uma [issue](https://github.com/ADG-AUDSIS/AuditPDF/issues) ou mande sua ideia!
